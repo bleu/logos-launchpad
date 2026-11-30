@@ -1,0 +1,412 @@
+use common::{HashType, block::TransactionReceipt};
+use lee_core::account::Actor;
+use wallet::WalletSequencerClient;
+
+use crate::{
+    ClientError, CurveTrade, ProgramHandle, TradeBound, TradeLimit, WriteTransport,
+    prepare_curve_trade, quote_curve_trade,
+};
+
+use super::{
+    fixtures::{matching_factory_pool, pool_snapshot, sale, valid_factory_state},
+    launchpad_transport::{FixtureTransport, write_wallet},
+};
+
+fn trade_state() -> (factory_core::FactoryState, curve_core::PoolAccount) {
+    let mut state = valid_factory_state(sale());
+    state.virtual_collateral_reserve = 1_000;
+    state.sell_fee_bps = 500;
+    let pool = matching_factory_pool(&state);
+    (state, pool)
+}
+
+fn save_clock(transport: &mut FixtureTransport, block_id: u64) {
+    transport.save(
+        clock_core::clock_actor(),
+        borsh::to_vec(&clock_core::ClockAccountData {
+            block_id,
+            timestamp: 1_000,
+        })
+        .unwrap(),
+    );
+}
+
+fn capped_trade_fixture() -> FixtureTransport {
+    let mut transport = trade_fixture();
+    let (mut state, mut pool) = trade_state();
+    state.per_block_token_limit = Some(500);
+    pool.block_allocation.limit = Some(500);
+    pool.block_allocation.observed_block = Some(12);
+    pool.block_allocation.tokens_sold = 200;
+    save_trade_state(&mut transport, &state, &pool);
+    transport
+}
+
+#[tokio::test]
+async fn a_capped_buy_rejects_a_clock_read_older_than_the_pool_allocation() {
+    let mut transport = capped_trade_fixture();
+    save_clock(&mut transport, 11);
+    let result = quote_curve_trade(
+        &transport,
+        sale(),
+        CurveTrade::BuyExactOutput { tokens: 400 },
+        None,
+        1,
+    )
+    .await;
+    assert!(
+        matches!(result, Err(ClientError::CurveAllocationClockBehind)),
+        "{result:?}"
+    );
+}
+
+fn save_trade_state(
+    transport: &mut FixtureTransport,
+    state: &factory_core::FactoryState,
+    pool: &curve_core::PoolAccount,
+) {
+    let sale = sale();
+    let owner = factory_core::compute_factory_pda(
+        sale.namespace,
+        sale.factory_program_id,
+        sale.launch_salt,
+    );
+    transport.save(
+        Actor::new(owner, sale.factory_program_id),
+        borsh::to_vec(state).unwrap(),
+    );
+    transport.save(
+        Actor::new(state.pool_id, sale.curve_program_id),
+        borsh::to_vec(pool).unwrap(),
+    );
+}
+
+fn trade_fixture() -> FixtureTransport {
+    let (state, pool) = trade_state();
+    let mut transport = FixtureTransport::default();
+    save_trade_state(&mut transport, &state, &pool);
+    save_namespace_config(&mut transport, &config_with_fee(200));
+    transport
+}
+
+fn config_with_fee(bps: u16) -> curve_core::Config {
+    let (_, mut config) = pool_snapshot();
+    config.protocol_fee_bps = bps;
+    config
+}
+
+fn namespace_config_actor() -> Actor {
+    let sale = sale();
+    Actor::new(
+        curve_core::compute_config_pda(sale.namespace, sale.curve_program_id),
+        sale.curve_program_id,
+    )
+}
+
+fn save_namespace_config(transport: &mut FixtureTransport, config: &curve_core::Config) {
+    transport.save(namespace_config_actor(), borsh::to_vec(config).unwrap());
+}
+
+#[tokio::test]
+async fn exact_output_buy_defaults_to_one_percent_of_the_full_debit() {
+    let quote = quote_curve_trade(
+        &trade_fixture(),
+        sale(),
+        CurveTrade::BuyExactOutput { tokens: 400 },
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(quote.limit, TradeLimit::SlippageBps(100));
+    assert_eq!(quote.bound, TradeBound::MaxInput(258));
+    assert_eq!(quote.amounts.amount_in, 256);
+    assert_eq!(quote.amounts.amount_out, 400);
+    assert_eq!(quote.amounts.protocol_fee, 6);
+}
+
+#[tokio::test]
+async fn an_allowlisted_buy_can_be_quoted_but_not_prepared_without_membership() {
+    let sale = sale();
+    let mut transport = trade_fixture();
+    let (mut state, mut pool) = trade_state();
+    let policy = crate::AllowlistPolicy {
+        version: 1,
+        namespace: *sale.namespace.value(),
+        sale_policy_id: *state.pool_id.value(),
+        root: [19; 32],
+    };
+    state.buy_policy = crate::BuyPolicy::Allowlist(policy);
+    pool.buy_policy = state.buy_policy.clone();
+    save_trade_state(&mut transport, &state, &pool);
+    let trade = CurveTrade::BuyExactOutput { tokens: 400 };
+    assert_eq!(
+        quote_curve_trade(&transport, sale, trade, None, 1)
+            .await
+            .unwrap()
+            .bound,
+        TradeBound::MaxInput(258)
+    );
+    let participant = lee::AccountId::new([99; 32]);
+    let result = prepare_curve_trade(&transport, sale, participant, trade, None, 1).await;
+    assert!(
+        matches!(result, Err(ClientError::TradeMembershipRequired)),
+        "{result:?}"
+    );
+}
+
+#[tokio::test]
+async fn exact_input_buy_rounds_the_minimum_receipt_up() {
+    let quote = quote_curve_trade(
+        &trade_fixture(),
+        sale(),
+        CurveTrade::BuyExactInput { collateral: 256 },
+        Some(TradeLimit::SlippageBps(133)),
+        1,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(quote.amounts.amount_out, 400);
+    assert_eq!(quote.bound, TradeBound::MinOutput(395));
+}
+
+#[tokio::test]
+async fn slippage_limits_accept_zero_and_9999_but_reject_10000() {
+    let transport = trade_fixture();
+    let trade = CurveTrade::BuyExactInput { collateral: 256 };
+    for (bps, floor) in [(0, 400), (9_999, 1)] {
+        let quote = quote_curve_trade(
+            &transport,
+            sale(),
+            trade,
+            Some(TradeLimit::SlippageBps(bps)),
+            1,
+        )
+        .await
+        .unwrap();
+        assert_eq!(quote.bound, TradeBound::MinOutput(floor));
+    }
+    assert!(matches!(
+        quote_curve_trade(
+            &transport,
+            sale(),
+            trade,
+            Some(TradeLimit::SlippageBps(10_000)),
+            1
+        )
+        .await,
+        Err(ClientError::InvalidTradeSlippage)
+    ));
+}
+
+#[tokio::test]
+async fn capped_buys_use_the_canonical_clock_and_apply_the_remaining_allowance() {
+    let mut transport = capped_trade_fixture();
+    let trade = CurveTrade::BuyExactOutput { tokens: 400 };
+    assert!(matches!(
+        quote_curve_trade(&transport, sale(), trade, None, 1).await,
+        Err(ClientError::ReadClock(_))
+    ));
+
+    save_clock(&mut transport, 12);
+    for trade in [trade, CurveTrade::BuyExactInput { collateral: 256 }] {
+        assert!(matches!(
+            quote_curve_trade(&transport, sale(), trade, None, 1).await,
+            Err(ClientError::CurveBlockAllocationExceeded)
+        ));
+    }
+
+    save_clock(&mut transport, 13);
+    let quote = quote_curve_trade(&transport, sale(), trade, None, 1)
+        .await
+        .unwrap();
+    assert_eq!(quote.amounts.amount_out, 400);
+}
+
+#[tokio::test]
+async fn trades_cannot_spend_more_than_the_real_reserve() {
+    use pool::SwapError::InsufficientRealOutputReserve;
+
+    let transport = trade_fixture();
+    for trade in [
+        CurveTrade::BuyExactOutput { tokens: 801 },
+        CurveTrade::BuyExactInput { collateral: 1_000 },
+        CurveTrade::SellExactInput { tokens: 800 },
+    ] {
+        let result = quote_curve_trade(&transport, sale(), trade, None, 1).await;
+        assert!(
+            matches!(
+                (trade, &result),
+                (
+                    CurveTrade::BuyExactOutput { .. },
+                    Err(ClientError::QuoteBuy(InsufficientRealOutputReserve))
+                ) | (
+                    CurveTrade::BuyExactInput { .. },
+                    Err(ClientError::QuoteBuyWithCollateral(
+                        InsufficientRealOutputReserve
+                    ))
+                ) | (
+                    CurveTrade::SellExactInput { .. },
+                    Err(ClientError::QuoteSell(InsufficientRealOutputReserve))
+                )
+            ),
+            "{trade:?}: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn buy_only_rejects_a_sell_against_valid_saved_state() {
+    let mut transport = trade_fixture();
+    let (mut state, mut pool) = trade_state();
+    state.trade_mode = crate::TradeMode::BuyOnly;
+    pool.allowed_input_token = Some(pool::TokenSide::Token1);
+    save_trade_state(&mut transport, &state, &pool);
+    let trade = CurveTrade::SellExactInput { tokens: 100 };
+    assert!(matches!(
+        quote_curve_trade(&transport, sale(), trade, None, 1).await,
+        Err(ClientError::InputTokenRestricted)
+    ));
+}
+
+#[tokio::test]
+async fn a_paused_frozen_or_ended_sale_cannot_be_quoted() {
+    let trade = CurveTrade::BuyExactOutput { tokens: 400 };
+    let mut transport = trade_fixture();
+    let (mut state, mut pool) = trade_state();
+    state.pause_policy = crate::PausePolicy::AuthorityControlled;
+    pool.trade_control = crate::TradeControl::Paused;
+    save_trade_state(&mut transport, &state, &pool);
+    assert!(matches!(
+        quote_curve_trade(&transport, sale(), trade, None, 1).await,
+        Err(ClientError::PoolPaused)
+    ));
+
+    let mut transport = trade_fixture();
+    let (_, mut config) = pool_snapshot();
+    config.emergency.is_frozen = true;
+    save_namespace_config(&mut transport, &config);
+    assert!(matches!(
+        quote_curve_trade(&transport, sale(), trade, None, 1).await,
+        Err(ClientError::NamespaceFrozen)
+    ));
+
+    let mut transport = trade_fixture();
+    let (mut state, mut pool) = trade_state();
+    state.ending_policy = crate::EndingPolicy::Either;
+    state.end_timestamp = Some(100);
+    pool.pool.ending_policy = state.ending_policy;
+    pool.pool.close_timestamp = state.end_timestamp;
+    save_trade_state(&mut transport, &state, &pool);
+    assert!(matches!(
+        quote_curve_trade(&transport, sale(), trade, None, 100).await,
+        Err(ClientError::QuoteBuy(pool::SwapError::Closed))
+    ));
+}
+
+#[tokio::test]
+async fn quote_rejects_a_pool_owned_by_a_different_factory() {
+    let mut transport = trade_fixture();
+    let (state, mut pool) = trade_state();
+    pool.owner = lee::AccountId::new([99; 32]);
+    save_trade_state(&mut transport, &state, &pool);
+    let trade = CurveTrade::BuyExactOutput { tokens: 400 };
+    assert!(matches!(
+        quote_curve_trade(&transport, sale(), trade, None, 1).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+}
+
+#[tokio::test]
+async fn exact_input_sell_limits_the_net_receipt_after_both_fees() {
+    let quote = quote_curve_trade(
+        &trade_fixture(),
+        sale(),
+        CurveTrade::SellExactInput { tokens: 100 },
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(quote.amounts.raw_amount_out, 47);
+    assert_eq!(quote.amounts.protocol_fee, 1);
+    assert_eq!(quote.amounts.retained_fee, 3);
+    assert_eq!(quote.amounts.amount_out, 43);
+    assert_eq!(quote.bound, TradeBound::MinOutput(43));
+}
+
+#[tokio::test]
+async fn a_fee_change_can_make_an_explicit_buy_cap_stale() {
+    let mut transport = trade_fixture();
+    let trade = CurveTrade::BuyExactOutput { tokens: 400 };
+    let cap = Some(TradeLimit::Absolute(256));
+    let quote = quote_curve_trade(&transport, sale(), trade, cap, 1)
+        .await
+        .unwrap();
+    assert_eq!(quote.bound, TradeBound::MaxInput(256));
+
+    save_namespace_config(&mut transport, &config_with_fee(300));
+    assert!(matches!(
+        quote_curve_trade(&transport, sale(), trade, cap, 1).await,
+        Err(ClientError::QuoteBuy(pool::SwapError::SlippageExceeded))
+    ));
+}
+
+#[tokio::test]
+async fn prepared_buy_sends_the_reviewed_cap_once_after_a_fee_change() {
+    let sale = sale();
+    let mut transport = trade_fixture();
+    let program = ProgramHandle {
+        account_id: sale.curve_program_id,
+        image: programs::clock(),
+    };
+    let hash = HashType([42; 32]);
+    transport.deploy(program.account_id, program.image_id());
+    transport.acknowledge(
+        hash,
+        Some(TransactionReceipt {
+            success: false,
+            ..TransactionReceipt::EXEMPT
+        }),
+    );
+    let home = tempfile::tempdir().unwrap();
+    let (wallet, participant) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let prepared = prepare_curve_trade(
+        wallet.client(),
+        sale,
+        participant,
+        CurveTrade::BuyExactOutput { tokens: 400 },
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    assert_eq!(prepared.quote().bound, TradeBound::MaxInput(258));
+
+    transport.save_live(
+        namespace_config_actor(),
+        borsh::to_vec(&config_with_fee(1_000)).unwrap(),
+    );
+
+    assert!(matches!(
+        prepared.submit(&wallet, &program).await,
+        Err(ClientError::PublicWriteReverted { hash: reverted }) if reverted == hash
+    ));
+    assert_eq!(transport.sent_count(), 1);
+    let (tx, _) = transport.get_transaction(hash).await.unwrap().unwrap();
+    let (_, bytes) = tx.public_call().unwrap();
+    let curve_core::Message::Execute { instruction, .. } = borsh::from_slice(bytes).unwrap() else {
+        panic!("expected a signed curve trade");
+    };
+    assert!(matches!(
+        *instruction,
+        curve_core::Message::SwapExactOutput {
+            amount_out: 400,
+            max_amount_in: 258,
+            ..
+        }
+    ));
+}

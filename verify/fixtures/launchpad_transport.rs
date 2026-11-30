@@ -48,6 +48,17 @@ impl FixtureTransport {
             .set_actor_state(actor.program_account_id, bytes.into());
     }
 
+    /// Updates actor state for all clones, as if another wallet changed it.
+    pub fn save_live(&self, actor: Actor, bytes: Vec<u8>) {
+        self.writes
+            .lock()
+            .unwrap()
+            .committed_actor_states
+            .entry(actor.account_id)
+            .or_default()
+            .insert(actor.program_account_id, bytes.into());
+    }
+
     /// Applies this actor state when a clone reads a successful receipt for `hash`.
     pub fn save_after_receipt(&mut self, hash: HashType, actor: Actor, bytes: Vec<u8>) {
         self.writes

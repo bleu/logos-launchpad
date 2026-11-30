@@ -4,6 +4,7 @@ use launchpad_client::{BuyPolicy, EndingPolicy, PausePolicy, WriteTransport};
 use lee_core::account::Actor;
 use serde_json::Value;
 
+use super::run_command as run_cli;
 use super::{
     SALT,
     curve_fixture::curve_transport,
@@ -11,7 +12,7 @@ use super::{
     launchpad_transport::{self, FixtureTransport},
     lbp_sale, run_sale_info, sale_args,
 };
-use crate::{args::Cli, run_command as run_cli};
+use crate::args::Cli;
 
 #[tokio::test]
 async fn namespace_info_shows_only_the_selected_namespaces_saved_settings() {

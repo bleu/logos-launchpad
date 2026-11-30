@@ -3732,6 +3732,7 @@ dependencies = [
  "eligibility-policy",
  "factory-core",
  "hex",
+ "integer-math",
  "lbp-core",
  "lee",
  "lee_core",

@@ -4,13 +4,14 @@ use launchpad_client::{BuyPolicy, EndingPolicy, WriteTransport};
 use lee_core::account::Actor;
 use serde_json::Value;
 
+use super::run_command as run_cli;
 use super::{
     SALT,
     curve_fixture::{curve_sale, curve_state, curve_write_args, funded_curve_pool},
     id,
     launchpad_transport::{self, FixtureTransport},
 };
-use crate::{args::Cli, run_command as run_cli};
+use crate::args::Cli;
 
 #[tokio::test(start_paused = true)]
 async fn collect_fees_stops_on_pending_and_reports_the_executed_step() {

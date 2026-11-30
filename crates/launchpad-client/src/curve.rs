@@ -11,7 +11,7 @@ use wallet::{WalletCore, WalletSequencerClient};
 use crate::invocation::{
     FactoryPoolAddresses, associated_token_account, clock_actor, invocation, token_actor,
 };
-use crate::wallet_ops::read_actor;
+use crate::wallet_ops::{read_actor, read_actor_with_client};
 use crate::{
     BuyPolicy, ClientError, EndingPolicy, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale,
     GraduationHook, GraduationPolicy, MembershipPath, PausePolicy, PoolFeeTarget, ProgramHandle,
@@ -498,8 +498,16 @@ pub async fn load_curve_config(
     wallet: &WalletCore<impl WalletSequencerClient>,
     curve: AccountId,
 ) -> Result<Config> {
-    let data = read_actor(
-        wallet,
+    read_curve_config(namespace, wallet.client(), curve).await
+}
+
+pub(super) async fn read_curve_config(
+    namespace: AccountId,
+    client: &impl WalletSequencerClient,
+    curve: AccountId,
+) -> Result<Config> {
+    let data = read_actor_with_client(
+        client,
         Actor::new(compute_config_pda(namespace, curve), curve),
     )
     .await
@@ -514,8 +522,15 @@ pub async fn load_factory_state(
     wallet: &WalletCore<impl WalletSequencerClient>,
     sale: FactorySale,
 ) -> Result<FactoryState> {
+    read_factory_state(wallet.client(), sale).await
+}
+
+async fn read_factory_state(
+    client: &impl WalletSequencerClient,
+    sale: FactorySale,
+) -> Result<FactoryState> {
     let a = factory_pool_addresses(sale);
-    let data = read_actor(wallet, Actor::new(a.factory, sale.factory_program_id))
+    let data = read_actor_with_client(client, Actor::new(a.factory, sale.factory_program_id))
         .await
         .map_err(ClientError::ReadFactoryState)?;
     let state = FactoryState::decode(&data).map_err(ClientError::DecodeFactoryState)?;
@@ -526,12 +541,19 @@ pub async fn load_factory_pool(
     wallet: &WalletCore<impl WalletSequencerClient>,
     sale: FactorySale,
 ) -> Result<curve_core::PoolAccount> {
+    read_factory_pool(wallet.client(), sale).await
+}
+
+pub(super) async fn read_factory_pool(
+    client: &impl WalletSequencerClient,
+    sale: FactorySale,
+) -> Result<curve_core::PoolAccount> {
     let a = factory_pool_addresses(sale);
-    let data = read_actor(wallet, Actor::new(a.pool, sale.curve_program_id))
+    let data = read_actor_with_client(client, Actor::new(a.pool, sale.curve_program_id))
         .await
         .map_err(ClientError::ReadFactoryPool)?;
     let state = curve_core::PoolAccount::decode(&data).map_err(ClientError::DecodeFactoryPool)?;
-    let factory = load_factory_state(wallet, sale).await?;
+    let factory = read_factory_state(client, sale).await?;
     validate_factory_pool(sale, &factory, &state)?;
     Ok(state)
 }
