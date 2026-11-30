@@ -76,7 +76,6 @@ impl Cli {
             Command::CreateSale(args) => Some(args.collateral_definition),
             Command::Withdraw(args) | Command::Claim(args) => Some(args.collateral_definition),
             Command::Buy(args) => Some(args.trade.collateral_definition),
-            Command::BuyWithCollateral(args) => Some(args.trade.collateral_definition),
             Command::Sell(args) => Some(args.trade.collateral_definition),
             Command::Price(args) => Some(args.launch.collateral_definition),
             Command::CollectFees(args) => Some(args.collateral_definition),
@@ -90,7 +89,6 @@ impl Cli {
         }
         let participant = match &self.command {
             Command::Buy(args) => Some(args.trade.participant),
-            Command::BuyWithCollateral(args) => Some(args.trade.participant),
             Command::Sell(args) => Some(args.trade.participant),
             _ => None,
         };
@@ -145,11 +143,11 @@ pub(super) enum Command {
         command: DistributionCommand,
     },
     Claim(FactoryLifecycleArgs),
+    /// Buy launch tokens with a fixed token amount or collateral budget.
     Buy(BuyArgs),
-    /// Spend an exact collateral amount, with a minimum launch-token output.
-    BuyWithCollateral(BuyWithCollateralArgs),
     /// Private purchase request; unsupported on the actor development base.
     PrivateBuy(PrivateBuyArgs),
+    /// Sell a fixed amount of launch tokens for collateral.
     Sell(SellArgs),
     Price(PriceArgs),
     /// Read saved sale terms and setup progress.
@@ -715,26 +713,31 @@ pub(super) struct FactoryTradeArgs {
     pub(super) curve_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) curve_program_account: lee::AccountId,
+    /// Slippage in basis points (0 to 9999). Defaults to 100 if no limit is supplied.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(0..=9999))]
+    pub(super) slippage_bps: Option<u16>,
+    /// Submit after showing the quote, without asking for approval.
+    #[arg(long)]
+    pub(super) yes: bool,
 }
 
 #[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("buy-amount").required(true).args(["tokens", "collateral"])))]
 pub(super) struct BuyArgs {
     #[command(flatten)]
     pub(super) trade: FactoryTradeArgs,
+    /// Exact number of launch tokens to receive, in smallest units.
     #[arg(long)]
-    pub(super) tokens: u128,
-    #[arg(long = "max-collateral")]
-    pub(super) max_collateral: u128,
-}
-
-#[derive(Debug, Args)]
-pub(super) struct BuyWithCollateralArgs {
-    #[command(flatten)]
-    pub(super) trade: FactoryTradeArgs,
+    pub(super) tokens: Option<u128>,
+    /// Exact collateral to spend, including the namespace fee, in smallest units.
     #[arg(long)]
-    pub(super) collateral: u128,
-    #[arg(long = "min-tokens")]
-    pub(super) min_tokens: u128,
+    pub(super) collateral: Option<u128>,
+    /// Maximum collateral debit, including the namespace fee. Use with --tokens.
+    #[arg(long, requires = "tokens", conflicts_with_all = ["collateral", "slippage_bps"])]
+    pub(super) max_collateral: Option<u128>,
+    /// Minimum launch tokens to receive. Use with --collateral.
+    #[arg(long, requires = "collateral", conflicts_with_all = ["tokens", "slippage_bps"])]
+    pub(super) min_tokens: Option<u128>,
 }
 
 #[derive(Debug, Args)]
@@ -830,12 +833,8 @@ pub(super) struct LaunchReadArgs {
     pub(super) launch: LaunchArgs,
     #[arg(long = "collateral-definition", value_parser = parse_account_location)]
     pub(super) collateral_definition: AccountLocation,
-    #[arg(long = "factory-program-path")]
-    pub(super) factory_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) factory_program_account: lee::AccountId,
-    #[arg(long = "curve-program-path")]
-    pub(super) curve_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) curve_program_account: lee::AccountId,
 }
@@ -846,8 +845,9 @@ pub(super) struct SellArgs {
     pub(super) trade: FactoryTradeArgs,
     #[arg(long)]
     pub(super) tokens: u128,
-    #[arg(long = "min-collateral")]
-    pub(super) min_collateral: u128,
+    /// Minimum collateral to receive after both fees.
+    #[arg(long, conflicts_with = "slippage_bps")]
+    pub(super) min_collateral: Option<u128>,
 }
 
 #[derive(Debug, Args)]
@@ -863,6 +863,9 @@ pub(super) struct PriceArgs {
     /// Collateral to spend for an exact-input purchase quote.
     #[arg(long)]
     pub(super) collateral: Option<u128>,
+    /// Slippage in basis points (0 to 9999). Defaults to 100.
+    #[arg(long, value_parser = clap::value_parser!(u16).range(0..=9999))]
+    pub(super) slippage_bps: Option<u16>,
 }
 
 #[derive(Debug, Args)]

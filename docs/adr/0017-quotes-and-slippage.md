@@ -8,6 +8,8 @@ Integrations must obtain fresh quotes and set limits from the participant's sele
 
 For all factory engines, exact-input `min_amount_out` limits the participant's receipt after any sell fee. Exact-output buy `max_amount_in` caps the full collateral debit, including fees. SDK quotes and public execution must enforce the same [trade mode](0021-modes-and-open-limits.md#sale-modes).
 
+For public bonding-curve trades, the SDK and CLI accept an explicit amount limit or a slippage tolerance of 0 to 9,999 basis points. If neither is set, use 100 basis points (1%). Round a maximum spend down and a minimum receipt up. After approval, submit the displayed limit once. A changed price or an unknown result must not cause an automatic retry.
+
 The UI must show the tolerance and handle rejected limits without promising the quoted output. Test stale quotes and rejected limits in the SDK, CLI and app. See [curve evidence](../product/curve-contract.md#acceptance-evidence).
 
 ## Sources

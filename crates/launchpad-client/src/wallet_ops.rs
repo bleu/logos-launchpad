@@ -131,10 +131,17 @@ pub(super) async fn read_actor(
     wallet: &WalletCore<impl WalletSequencerClient>,
     actor: Actor,
 ) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
-    let account = wallet
+    read_actor_with_client(wallet.client(), actor).await
+}
+
+pub(super) async fn read_actor_with_client(
+    client: &impl WalletSequencerClient,
+    actor: Actor,
+) -> std::result::Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {
+    let account = client
         .get_account_view(actor)
         .await
-        .map_err(|e| e.into_boxed_dyn_error())?
+        .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?
         .ok_or_else(|| {
             Box::new(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
@@ -294,7 +301,11 @@ pub async fn transfer_authority(
 
 /// Reads the block ID that a transaction in the next block observes from the canonical clock.
 pub async fn load_clock_block_id(wallet: &WalletCore<impl WalletSequencerClient>) -> Result<u64> {
-    let data = read_actor(wallet, clock_actor())
+    read_clock_block_id(wallet.client()).await
+}
+
+pub(super) async fn read_clock_block_id(client: &impl WalletSequencerClient) -> Result<u64> {
+    let data = read_actor_with_client(client, clock_actor())
         .await
         .map_err(ClientError::ReadClock)?;
     borsh::from_slice::<clock_core::ClockAccountData>(&data)

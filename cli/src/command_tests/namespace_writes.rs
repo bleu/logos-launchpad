@@ -10,11 +10,12 @@ use lee::AccountId;
 use lee_core::account::Actor;
 use serde_json::Value;
 
+use super::run_command as run_cli;
 use super::{
     id,
     launchpad_transport::{self, FixtureTransport},
 };
-use crate::{args::Cli, run_command as run_cli};
+use crate::args::Cli;
 
 use ConfigureDeployment::{Clock, HeaderOnly, Missing, MissingSegments};
 

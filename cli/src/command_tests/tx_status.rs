@@ -3,8 +3,8 @@ use common::block::TransactionReceipt;
 use launchpad_client::PublicWriteWallet;
 use serde_json::Value;
 
-use super::{FixtureTransport, namespace_writes::configure_with_lost_reply};
-use crate::{args::Cli, run_command};
+use super::{FixtureTransport, namespace_writes::configure_with_lost_reply, run_command};
+use crate::args::Cli;
 
 #[tokio::test]
 async fn tx_status_checks_the_hash_shown_before_the_lost_reply() {

@@ -33,6 +33,7 @@ pub(super) async fn run_offline(args: Vec<impl Into<OsString> + Clone>) -> (u8, 
         },
         &mut output,
         &mut errors,
+        |_| panic!("allowlist preparation must not ask for trade approval"),
     )
     .await
     .unwrap();

@@ -171,6 +171,13 @@ fn check_curve_allocation(
         let block = observed_block.ok_or(ClientError::BlockIdRequired)?;
         if state
             .block_allocation
+            .observed_block
+            .is_some_and(|previous| block < previous)
+        {
+            return Err(ClientError::CurveAllocationClockBehind);
+        }
+        if state
+            .block_allocation
             .remaining(block)
             .is_some_and(|remaining| amount_out > remaining)
         {

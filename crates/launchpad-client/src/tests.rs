@@ -8,6 +8,7 @@ mod controls;
 mod curve_creation;
 mod curve_creation_journey;
 mod curve_state;
+mod curve_trade_journey;
 mod curve_trades;
 mod fixtures;
 mod graduation;
