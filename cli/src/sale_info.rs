@@ -20,57 +20,63 @@ pub(super) enum Engine {
 }
 
 #[derive(Debug, Args)]
-pub(crate) struct SaleInfoArgs {
+pub(crate) struct SaleIdentityArgs {
     #[arg(long, value_enum)]
-    engine: Engine,
+    pub(super) engine: Engine,
     #[command(flatten)]
-    launch: LaunchArgs,
+    pub(super) launch: LaunchArgs,
     #[arg(long, value_parser = parse_public_account_id)]
-    collateral_definition: AccountId,
+    pub(super) collateral_definition: AccountId,
     #[arg(long, value_parser = parse_public_account_id)]
-    factory_program_account: AccountId,
+    pub(super) factory_program_account: AccountId,
     /// Deployed curve or LBP program account, for the selected engine.
     #[arg(long, value_parser = parse_public_account_id)]
-    engine_program_account: AccountId,
+    pub(super) engine_program_account: AccountId,
     /// Deployed namespace program account for LBP sales.
     #[arg(long, value_parser = parse_public_account_id, required_if_eq_any([("engine", "fixed-price"), ("engine", "weighted")]))]
-    namespace_program_account: Option<AccountId>,
+    pub(super) namespace_program_account: Option<AccountId>,
+}
+
+impl SaleIdentityArgs {
+    pub(super) fn selection(&self, namespace: AccountId) -> Result<SaleSelection> {
+        let sale = match self.engine {
+            Engine::BondingCurve => SaleSelection::BondingCurve(FactorySale {
+                namespace,
+                factory_program_id: self.factory_program_account,
+                curve_program_id: self.engine_program_account,
+                launch_salt: self.launch.launch_salt,
+                collateral_definition: self.collateral_definition,
+            }),
+            Engine::FixedPrice | Engine::Weighted => {
+                let sale = LbpSale {
+                    namespace,
+                    factory_program_id: self.factory_program_account,
+                    namespace_program_id: self.namespace_program_account.ok_or_else(|| {
+                        eyre::eyre!("--namespace-program-account is required for LBP sales")
+                    })?,
+                    lbp_program_id: self.engine_program_account,
+                    launch_salt: self.launch.launch_salt,
+                    collateral_definition: self.collateral_definition,
+                };
+                match self.engine {
+                    Engine::FixedPrice => SaleSelection::FixedPrice(sale),
+                    Engine::Weighted => SaleSelection::Weighted(sale),
+                    Engine::BondingCurve => unreachable!(),
+                }
+            }
+        };
+        Ok(sale)
+    }
 }
 
 pub(crate) async fn show(
     namespace: AccountId,
-    args: SaleInfoArgs,
+    args: SaleIdentityArgs,
     transport: &impl WalletSequencerClient,
     json_output: bool,
     output: &mut impl Write,
 ) -> Result<()> {
-    let selection = match args.engine {
-        Engine::BondingCurve => SaleSelection::BondingCurve(FactorySale {
-            namespace,
-            factory_program_id: args.factory_program_account,
-            curve_program_id: args.engine_program_account,
-            launch_salt: args.launch.launch_salt,
-            collateral_definition: args.collateral_definition,
-        }),
-        Engine::FixedPrice | Engine::Weighted => {
-            let sale = LbpSale {
-                namespace,
-                factory_program_id: args.factory_program_account,
-                namespace_program_id: args.namespace_program_account.ok_or_else(|| {
-                    eyre::eyre!("--namespace-program-account is required for LBP sales")
-                })?,
-                lbp_program_id: args.engine_program_account,
-                launch_salt: args.launch.launch_salt,
-                collateral_definition: args.collateral_definition,
-            };
-            match args.engine {
-                Engine::FixedPrice => SaleSelection::FixedPrice(sale),
-                Engine::Weighted => SaleSelection::Weighted(sale),
-                Engine::BondingCurve => unreachable!(),
-            }
-        }
-    };
-    let view = match load_sale_info(transport, selection).await? {
+    let view = match load_sale_info(transport, args.selection(namespace)?).await? {
         SaleInfo::BondingCurve(info) => json!({
             "engine": "bonding-curve",
             "setup_stage": match info.setup_stage {

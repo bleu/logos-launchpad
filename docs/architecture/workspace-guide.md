@@ -64,7 +64,9 @@ Run upstream private-route probes by hand only when evaluating a candidate depen
 
 For fixed-price creation, pass `--start-now` or `--start-at` with a Unix second and the price ratio in smallest units. For weighted creation, pass `--start-at`, `--end-timestamp`, the collateral seed and both weight endpoints on the `10^18` scale. The program checks chain time. See [fixed-price setup](../adr/0032-fixed-price-lbp-setup.md) and [weighted time and weight bounds](../adr/0026-lbp-clock-and-poke.md).
 
-Buys are open by default. Use `--allowlist-root` to bind an existing 64-character hex root to the sale's pool. Creation checks that setup finished and the pool is funded. A matching retry needs the current creator's signing key. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry.
+Buys are open by default. To make a [sale allowlist](allowlist-proof.md), run `build-allowlist` with a JSON array of approved public trading addresses and the same sale identity as `create-sale`. Pass the bundle to `create-sale --allowlist-bundle` and reuse it on retries. Use `--allowlist-root` for a root made elsewhere. Keep the roster and bundle private. Send each member only their own proof through a private channel.
+
+Creation checks that setup finished and the pool is funded. A matching retry needs the current creator's signing key. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry.
 
 Use `sale-info` with the same engine and deployment accounts to read the saved terms, setup stage and `pool_observation.funded` without opening a wallet. The command does not estimate whether trading is open.
 

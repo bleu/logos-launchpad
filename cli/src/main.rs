@@ -18,6 +18,7 @@ use launchpad_client::{
 };
 use wallet::{WalletCore, WalletSequencerClient};
 
+mod allowlist;
 mod args;
 mod distribution;
 mod lifecycle;
@@ -280,6 +281,10 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::Price(args) => {
             trade::price(namespace, args, &read_client()?, json, output).await?;
+            return Ok(None);
+        }
+        Command::BuildAllowlist(args) => {
+            allowlist::build(namespace, args, json, output)?;
             return Ok(None);
         }
         Command::SaleInfo(args) => {
