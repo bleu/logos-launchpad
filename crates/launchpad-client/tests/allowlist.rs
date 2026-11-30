@@ -45,6 +45,42 @@ fn generated_bundle_proves_only_the_approved_trading_accounts() {
     }
 }
 
+#[test]
+fn rebuilding_the_same_roster_uses_fresh_salts_and_positions() {
+    let sale = SaleSelection::BondingCurve(sale());
+    let roster: Vec<_> = (1..=32)
+        .map(|id| AccountId::new([id; 32]).to_string())
+        .collect();
+    let first = AllowlistBundle::build(sale, &roster).unwrap();
+    let second = AllowlistBundle::build(sale, &roster).unwrap();
+
+    let salts: std::collections::HashSet<_> = first
+        .members
+        .iter()
+        .chain(&second.members)
+        .map(|member| member.path.salt)
+        .collect();
+    assert_eq!(salts.len(), 2 * roster.len(), "a salt was reused");
+
+    let positions_by_address = |mut bundle: AllowlistBundle| {
+        bundle
+            .members
+            .sort_unstable_by_key(|member| *member.address.value());
+        bundle
+            .members
+            .into_iter()
+            .map(|member| member.path.index)
+            .collect::<Vec<_>>()
+    };
+    let first = positions_by_address(first);
+    let second = positions_by_address(second);
+    assert_ne!(first, second, "both builds assigned the same positions");
+    assert!(
+        !first.is_sorted() || !second.is_sorted(),
+        "both builds assigned positions in roster order"
+    );
+}
+
 fn lbp_sale() -> LbpSale {
     let sale = sale();
     LbpSale {
