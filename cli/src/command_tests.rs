@@ -14,6 +14,7 @@ mod curve_fixture;
 mod lifecycle;
 mod namespace_writes;
 mod reads;
+mod tx_status;
 
 use launchpad_transport::FixtureTransport;
 

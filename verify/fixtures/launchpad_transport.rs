@@ -26,17 +26,28 @@ const DEFAULT_SIGNER_BALANCE: u128 = 1_000_000_000;
 pub struct FixtureTransport {
     accounts: BTreeMap<AccountId, Account>,
     writes: Arc<Mutex<Writes>>,
+    transaction_lookup_fails: bool,
+    transaction_lookup_override: Option<HashType>,
     receipt_lookup_fails: bool,
     signer_balance: Option<u128>,
 }
 
 #[derive(Default)]
 struct Writes {
-    responses: VecDeque<Result<(HashType, Option<TransactionReceipt>), TransportError>>,
+    responses: VecDeque<SendResponse>,
     attempts: usize,
     sent: Vec<(HashType, LeeTransaction, Option<TransactionReceipt>)>,
     pending_actor_states: HashMap<HashType, Vec<(Actor, ActorState)>>,
     committed_actor_states: BTreeMap<AccountId, BTreeMap<AccountId, ActorState>>,
+}
+
+enum SendResponse {
+    Acknowledge(HashType, Option<TransactionReceipt>),
+    LoseReply,
+    AcceptAndLoseReply {
+        receipt: Option<TransactionReceipt>,
+        on_receive: Box<dyn FnOnce(HashType) + Send>,
+    },
 }
 
 impl FixtureTransport {
@@ -68,7 +79,7 @@ impl FixtureTransport {
             .lock()
             .unwrap()
             .responses
-            .push_back(Ok((hash, receipt)));
+            .push_back(SendResponse::Acknowledge(hash, receipt));
     }
 
     pub fn lose_send_response(&mut self) {
@@ -76,7 +87,33 @@ impl FixtureTransport {
             .lock()
             .unwrap()
             .responses
-            .push_back(Err(TransportError));
+            .push_back(SendResponse::LoseReply);
+    }
+
+    #[allow(dead_code)]
+    pub fn accept_and_lose_reply(
+        &mut self,
+        receipt: Option<TransactionReceipt>,
+        on_receive: impl FnOnce(HashType) + Send + 'static,
+    ) {
+        self.writes
+            .lock()
+            .unwrap()
+            .responses
+            .push_back(SendResponse::AcceptAndLoseReply {
+                receipt,
+                on_receive: Box::new(on_receive),
+            });
+    }
+
+    #[allow(dead_code)]
+    pub fn fail_transaction_lookup(&mut self) {
+        self.transaction_lookup_fails = true;
+    }
+
+    #[allow(dead_code)]
+    pub fn return_transaction_for_any_hash(&mut self, hash: HashType) {
+        self.transaction_lookup_override = Some(hash);
     }
 
     pub fn fail_receipt_lookup(&mut self) {
@@ -187,12 +224,22 @@ impl WalletSequencerClient for FixtureTransport {
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error> {
         let mut writes = self.writes.lock().unwrap();
         writes.attempts += 1;
-        let (hash, receipt) = writes
-            .responses
-            .pop_front()
-            .expect("unexpected submission")?;
-        writes.sent.push((hash, tx, receipt));
-        Ok(hash)
+        match writes.responses.pop_front().expect("unexpected submission") {
+            SendResponse::Acknowledge(hash, receipt) => {
+                writes.sent.push((hash, tx, receipt));
+                Ok(hash)
+            }
+            SendResponse::LoseReply => Err(TransportError),
+            SendResponse::AcceptAndLoseReply {
+                receipt,
+                on_receive,
+            } => {
+                let hash = tx.hash();
+                on_receive(hash);
+                writes.sent.push((hash, tx, receipt));
+                Err(TransportError)
+            }
+        }
     }
 
     async fn get_block(&self, _: BlockId) -> Result<Option<Block>, Self::Error> {
@@ -215,6 +262,10 @@ impl WalletSequencerClient for FixtureTransport {
         &self,
         hash: HashType,
     ) -> Result<Option<(LeeTransaction, BlockId)>, Self::Error> {
+        if self.transaction_lookup_fails {
+            return Err(TransportError);
+        }
+        let hash = self.transaction_lookup_override.unwrap_or(hash);
         Ok(self
             .writes
             .lock()

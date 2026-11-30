@@ -24,7 +24,7 @@ async fn public_write_stays_pending_without_a_receipt_even_when_included() {
 
     let result = submit_public_invocation(&wallet, &program, call).await;
     assert!(
-        matches!(result, Err(ClientError::PublicWritePending { hash: Some(known), .. }) if known == hash),
+        matches!(result, Err(ClientError::PublicWritePending { hash: known, acknowledged: true, .. }) if known == hash),
         "{result:?}"
     );
     assert_eq!(transport.sent_count(), 1);
@@ -48,14 +48,14 @@ async fn public_write_keeps_the_hash_when_receipt_lookup_fails() {
 
     let result = submit_public_invocation(&wallet, &program, call).await;
     assert!(
-        matches!(result, Err(ClientError::PublicWritePending { hash: Some(known), .. }) if known == hash),
+        matches!(result, Err(ClientError::PublicWritePending { hash: known, acknowledged: true, .. }) if known == hash),
         "{result:?}"
     );
     assert_eq!(transport.sent_count(), 1);
 }
 
 #[tokio::test]
-async fn public_write_with_a_lost_send_response_is_pending_without_a_hash() {
+async fn public_write_with_a_lost_send_response_is_pending_without_acknowledgement() {
     let program = ProgramHandle {
         account_id: AccountId::new([42; 32]),
         image: programs::clock(),
@@ -72,7 +72,10 @@ async fn public_write_with_a_lost_send_response_is_pending_without_a_hash() {
     assert!(
         matches!(
             result,
-            Err(ClientError::PublicWritePending { hash: None, .. })
+            Err(ClientError::PublicWritePending {
+                acknowledged: false,
+                ..
+            })
         ),
         "{result:?}"
     );

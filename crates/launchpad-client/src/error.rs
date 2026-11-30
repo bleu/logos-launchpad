@@ -138,7 +138,8 @@ pub enum ClientError {
     PublicWriteRejected(#[source] Box<wallet::ExecutionFailureKind>),
     #[error("public transaction outcome is not known")]
     PublicWritePending {
-        hash: Option<common::HashType>,
+        hash: common::HashType,
+        acknowledged: bool,
         #[source]
         source: Box<dyn Error + Send + Sync>,
     },

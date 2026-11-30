@@ -230,7 +230,7 @@ async fn lbp_creation_keeps_the_hash_until_funded_setup_is_verified() {
             let actual = load_sale_info(&transport, selection).await;
             match receipt {
                 None => assert!(
-                    matches!(result, Err(ClientError::PublicWritePending { hash: Some(hash), .. }) if hash == HASH),
+                    matches!(result, Err(ClientError::PublicWritePending { hash, acknowledged: true, .. }) if hash == HASH),
                     "{selection:?}: {result:?}"
                 ),
                 Some(receipt) if !receipt.success => assert!(

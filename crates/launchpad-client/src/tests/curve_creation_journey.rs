@@ -229,7 +229,7 @@ async fn creation_preserves_the_hash_without_claiming_funded_setup() {
             None => assert!(
                 matches!(
                     result,
-                    Err(ClientError::PublicWritePending { hash: Some(hash), .. }) if hash == HASH
+                    Err(ClientError::PublicWritePending { hash, acknowledged: true, .. }) if hash == HASH
                 ),
                 "{result:?}"
             ),

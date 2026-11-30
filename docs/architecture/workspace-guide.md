@@ -70,7 +70,11 @@ Creation checks that setup finished and the pool is funded. A matching retry nee
 
 Use `sale-info` with the same engine and deployment accounts to read the saved terms, setup stage and `pool_observation.funded` without opening a wallet. The command does not estimate whether trading is open.
 
-A public write reports `executed` only after a successful receipt. An already-complete command can report `no_change`. Both exit `0`. Preparation failure, rejection before send and a reverted receipt exit `1`. Invalid command arguments exit `2`. A write with an unknown outcome reports `pending` and exits `3`. It includes the transaction hash if the sequencer acknowledged the send. A pending stage stops later writes. The result keeps hashes of earlier steps with successful receipts. Check the pending result before you retry.
+Before each public send, the CLI prints `signed tx_hash=<hash>` to stderr. This is the hash of the signed transaction. It does not show that the node received it. With `--json`, stdout still contains one result.
+
+A public write reports `executed` only after a successful receipt. An already-complete command can report `no_change`. Both exit `0`. Preparation failure, rejection before send and a reverted receipt exit `1`. Invalid command arguments exit `2`. A write with an unknown outcome reports `pending` and exits `3`. It includes the hash even if the node did not reply. A pending stage stops later writes. The result keeps hashes of earlier steps with successful receipts.
+
+Run `launchpad tx-status <hash>` against the same configured node. It checks one hash without opening a signing wallet or sending a transaction. It reports `executed` (exit `0`), `reverted` (exit `1`), `included` when the block is known but execution is unknown (exit `3`), or `unknown` (exit `3`). An unknown result does not show that the transaction was never sent. The command does not verify base-chain finality.
 
 ## CI
 

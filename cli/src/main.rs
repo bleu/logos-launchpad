@@ -7,6 +7,7 @@
 use std::{
     io::{self, Write},
     path::Path,
+    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -24,6 +25,7 @@ mod distribution;
 mod lifecycle;
 mod sale_info;
 mod trade;
+mod tx_status;
 mod write_result;
 
 use args::{Cli, Command, ConfigArgs, DistributionCommand};
@@ -60,7 +62,7 @@ async fn main() -> std::process::ExitCode {
     match result {
         Ok(code) => std::process::ExitCode::from(code),
         Err(error) => {
-            eprintln!("Error writing command result: {error}");
+            let _ = writeln!(io::stderr(), "Error writing command result: {error}");
             std::process::ExitCode::FAILURE
         }
     }
@@ -80,9 +82,23 @@ fn read_client() -> Result<impl WalletSequencerClient> {
 }
 
 fn open_wallet() -> Result<PublicWriteWallet<impl WalletSequencerClient>> {
-    WalletCore::from_env_with_client(WriteTransport::new(read_client()?))
+    WalletCore::from_env_with_client(public_write_transport(read_client()?, io::stderr()))
         .map_err(|error| eyre::eyre!(error.into_boxed_dyn_error()))
         .context("opening the project wallet")
+}
+
+fn public_write_transport<C>(
+    client: C,
+    progress: impl Write + Send + 'static,
+) -> WriteTransport<C> {
+    let progress = Mutex::new(progress);
+    WriteTransport::new(client).with_before_send(move |hash| {
+        let mut progress = progress
+            .lock()
+            .map_err(|_| io::Error::other("cannot access transaction hash output"))?;
+        writeln!(progress, "signed tx_hash={hash}")?;
+        progress.flush()
+    })
 }
 
 async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
@@ -113,7 +129,15 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
                     | DistributionCommand::Remaining { .. },
             }
     );
-    match run(json, cli, read_client, open_wallet, output).await {
+    let result = if let Command::TxStatus { hash } = cli.command {
+        match read_client() {
+            Ok(client) => return tx_status::show(&client, hash, json, output).await,
+            Err(error) => Err(error),
+        }
+    } else {
+        run(json, cli, read_client, open_wallet, output).await
+    };
+    match result {
         Ok(result) => {
             if let Some(result) = result {
                 result.write(json, output)?;
@@ -133,13 +157,15 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
                 source => (source, &[][..]),
             };
             let write_failure = match source {
-                Some(ClientError::PublicWritePending { hash, .. }) => {
-                    let submission = if hash.is_some() {
+                Some(ClientError::PublicWritePending {
+                    hash, acknowledged, ..
+                }) => {
+                    let submission = if *acknowledged {
                         "acknowledged"
                     } else {
                         "unknown"
                     };
-                    Some(("pending", submission, *hash, 3))
+                    Some(("pending", submission, Some(*hash), 3))
                 }
                 Some(ClientError::PublicWriteReverted { hash }) => {
                     Some(("reverted", "acknowledged", Some(*hash), 1))
@@ -246,6 +272,7 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
             allowlist::build(namespace, args, json, output)?;
             return Ok(None);
         }
+        Command::TxStatus { .. } => unreachable!(),
         Command::SaleInfo(args) => {
             sale_info::show(namespace, args, &read_client()?, json, output).await?;
             return Ok(None);
