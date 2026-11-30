@@ -22,6 +22,7 @@ common.workspace = true
 clock_core.workspace = true
 curve-core.workspace = true
 factory-core.workspace = true
+integer-math.workspace = true
 lbp-core.workspace = true
 lee.workspace = true
 program_loader_core.workspace = true

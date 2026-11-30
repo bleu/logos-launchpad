@@ -5,7 +5,7 @@
 #![cfg_attr(not(test), warn(unused_crate_dependencies))]
 
 use std::{
-    io::{self, Write},
+    io::{self, IsTerminal, Write},
     path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -13,7 +13,7 @@ use std::{
 use clap::Parser;
 use eyre::{Context, Result};
 use launchpad_client::{
-    FactorySale, NamespaceAction, ProgramHandle, PublicWriteWallet, WriteTransport,
+    CurveTrade, FactorySale, NamespaceAction, ProgramHandle, PublicWriteWallet, WriteTransport,
     load_curve_config, submit_namespace_action,
 };
 use wallet::{WalletCore, WalletSequencerClient};
@@ -54,6 +54,11 @@ async fn main() -> std::process::ExitCode {
         open_wallet,
         &mut io::stdout(),
         &mut io::stderr(),
+        |review| {
+            let stdin = io::stdin();
+            let input = (stdin.is_terminal() && io::stderr().is_terminal()).then(|| stdin.lock());
+            trade::confirm(review, input)
+        },
     )
     .await;
     match result {
@@ -90,6 +95,7 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
     output: &mut impl Write,
     errors: &mut impl Write,
+    approve: impl FnOnce(&mut dyn Write) -> Result<bool>,
 ) -> io::Result<u8> {
     let json = cli.json;
     let public_write = matches!(
@@ -105,14 +111,13 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
             | Command::Claim(_)
             | Command::CollectFees(_)
             | Command::Buy(_)
-            | Command::BuyWithCollateral(_)
             | Command::Sell(_)
             | Command::Distribution {
                 command: DistributionCommand::Initialize { .. }
                     | DistributionCommand::Remaining { .. },
             }
     );
-    match run(json, cli, read_client, open_wallet, output).await {
+    match run(cli, read_client, open_wallet, output, errors, approve).await {
         Ok(result) => {
             if let Some(result) = result {
                 result.write(json, output)?;
@@ -149,6 +154,7 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
                 Some(ClientError::PublicWriteRejected(_)) => {
                     Some(("rejected", "not_sent", None, 1))
                 }
+                _ if error.is::<trade::TradeDeclined>() => Some(("cancelled", "not_sent", None, 1)),
                 _ if public_write => Some(("preparation_failed", "not_sent", None, 1)),
                 _ => None,
             };
@@ -200,12 +206,14 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
 }
 
 async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
-    json: bool,
     cli: Cli,
     read_client: impl FnOnce() -> Result<R>,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
     output: &mut impl Write,
+    errors: &mut impl Write,
+    approve: impl FnOnce(&mut dyn Write) -> Result<bool>,
 ) -> Result<Option<WriteSuccess>> {
+    let json = cli.json;
     cli.validate_route()?;
     let router = cli.authority_router_path.as_deref();
     if let Command::Distribution { command } = &cli.command
@@ -232,15 +240,48 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         Command::Claim(args) => {
             lifecycle::claim_creator_allocation(namespace, args, open_wallet).await?
         }
-        Command::Buy(args) => trade::buy(namespace, args, open_wallet).await?,
-        Command::BuyWithCollateral(args) => {
-            trade::buy_with_collateral(namespace, args, open_wallet).await?
+        Command::Buy(args) => {
+            let (trade, limit) = match (args.tokens, args.collateral) {
+                (Some(tokens), None) => {
+                    (CurveTrade::BuyExactOutput { tokens }, args.max_collateral)
+                }
+                (None, Some(collateral)) => {
+                    (CurveTrade::BuyExactInput { collateral }, args.min_tokens)
+                }
+                _ => eyre::bail!("provide exactly one of --tokens or --collateral"),
+            };
+            trade::execute(
+                namespace,
+                args.trade,
+                trade,
+                limit,
+                open_wallet,
+                errors,
+                approve,
+            )
+            .await?
         }
         Command::PrivateBuy(args) => {
             return trade::private_buy(namespace, args).await.map(|()| None);
         }
-        Command::Sell(args) => trade::sell(namespace, args, open_wallet).await?,
-        Command::Price(args) => return trade::price(namespace, json, args).await.map(|()| None),
+        Command::Sell(args) => {
+            trade::execute(
+                namespace,
+                args.trade,
+                CurveTrade::SellExactInput {
+                    tokens: args.tokens,
+                },
+                args.min_collateral,
+                open_wallet,
+                errors,
+                approve,
+            )
+            .await?
+        }
+        Command::Price(args) => {
+            trade::price(namespace, args, &read_client()?, json, output).await?;
+            return Ok(None);
+        }
         Command::SaleInfo(args) => {
             sale_info::show(namespace, args, &read_client()?, json, output).await?;
             return Ok(None);

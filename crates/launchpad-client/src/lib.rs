@@ -3,6 +3,7 @@
 #![cfg_attr(not(test), warn(unused_crate_dependencies))]
 
 mod curve;
+mod curve_trade;
 mod error;
 mod graduation;
 mod invocation;
@@ -33,6 +34,10 @@ pub use curve::{
 pub use curve_core::{
     AllowlistPolicy, BuyPolicy, EndingPolicy, MembershipPath, PausePolicy,
     TOKEN_PROGRAM_ACCOUNT_ID, TradeControl,
+};
+pub use curve_trade::{
+    CurveTrade, CurveTradeQuote, PreparedCurveTrade, TradeBound, TradeLimit, prepare_curve_trade,
+    quote_curve_trade,
 };
 pub use error::{ClientError, Result};
 pub use factory_core::{

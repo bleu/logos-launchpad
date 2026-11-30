@@ -68,6 +68,14 @@ Buys are open by default. Use `--allowlist-root` to bind an existing 64-characte
 
 Use `sale-info` with the same engine and deployment accounts to read the saved terms, setup stage and `pool_observation.funded` without opening a wallet. The command does not estimate whether trading is open.
 
+For bonding-curve sales, `price` uses deployed account IDs and needs no wallet or local program files. For writes, add the required sale and participant flags to one of these forms:
+
+- `buy --tokens 400 --max-collateral 258` fixes the number of launch tokens to receive.
+- `buy --collateral 256 --min-tokens 395` fixes the collateral to spend.
+- `sell --tokens 100 --min-collateral 40` fixes the number of launch tokens to sell.
+
+`buy` and `sell` preview the limit on standard error and ask for approval. For scripts, pass `--yes` to skip the prompt. A decline reports `cancelled` and exits `1` without sending. With `--json`, standard output contains one result. See [ADR 0017](../adr/0017-quotes-and-slippage.md) for limit options and the default.
+
 A public write reports `executed` only after a successful receipt. An already-complete command can report `no_change`. Both exit `0`. Preparation failure, rejection before send and a reverted receipt exit `1`. Invalid command arguments exit `2`. A write with an unknown outcome reports `pending` and exits `3`. It includes the transaction hash if the sequencer acknowledged the send. A pending stage stops later writes. The result keeps hashes of earlier steps with successful receipts. Check the pending result before you retry.
 
 ## CI

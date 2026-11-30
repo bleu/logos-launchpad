@@ -8,6 +8,7 @@ use lee::AccountId;
 use lee_core::account::Actor;
 use serde_json::Value;
 
+use super::run_command as run_cli;
 use super::{
     SALT,
     curve_fixture::{curve_sale, curve_state, curve_write_args, funded_curve_pool},
@@ -17,7 +18,7 @@ use super::{
     reads::lbp_state,
     run_sale_info, sale_args,
 };
-use crate::{args::Cli, run_command as run_cli};
+use crate::args::Cli;
 
 fn create_sale_args(path: &Path, creator: AccountId, root: Option<&str>) -> Vec<String> {
     let mut args = curve_write_args("create-sale", path, creator);

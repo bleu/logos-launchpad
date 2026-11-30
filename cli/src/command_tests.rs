@@ -1,7 +1,7 @@
 use launchpad_client::PublicWriteWallet;
 use lee::AccountId;
 
-use crate::{args::Cli, run_command};
+use crate::args::Cli;
 
 #[path = "../../verify/fixtures/launchpad_transport.rs"]
 mod launchpad_transport;
@@ -13,6 +13,7 @@ mod curve_fixture;
 mod lifecycle;
 mod namespace_writes;
 mod reads;
+mod trades;
 
 use launchpad_transport::FixtureTransport;
 
@@ -41,6 +42,19 @@ fn sale_args(engine: &str) -> Vec<String> {
         id(3).to_string(),
     ]
     .into()
+}
+
+async fn run_command(
+    cli: Cli,
+    read_client: impl FnOnce() -> eyre::Result<FixtureTransport>,
+    open_wallet: impl FnOnce() -> eyre::Result<PublicWriteWallet<FixtureTransport>>,
+    output: &mut impl std::io::Write,
+    errors: &mut impl std::io::Write,
+) -> std::io::Result<u8> {
+    crate::run_command(cli, read_client, open_wallet, output, errors, |_| {
+        panic!("this command must not ask for trade approval")
+    })
+    .await
 }
 
 async fn run_sale_info(

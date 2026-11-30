@@ -70,6 +70,8 @@ pub enum ClientError {
     SubmitPrivateBuy(#[source] Box<wallet::ExecutionFailureKind>),
     #[error("input token is restricted by the pool")]
     InputTokenRestricted,
+    #[error("this buy requires a sale allowlist membership proof")]
+    TradeMembershipRequired,
     #[error("namespace is frozen")]
     NamespaceFrozen,
     #[error("pool funding is pending")]
@@ -87,10 +89,16 @@ pub enum ClientError {
     QuoteBuyWithCollateral(#[source] pool::SwapError),
     #[error("cannot quote LBP trade: {0}")]
     QuoteLbpTrade(#[source] lbp_core::Error),
-    #[error("a capped LBP buy quote needs the observed block ID")]
+    #[error("slippage must be between 0 and 9999 basis points")]
+    InvalidTradeSlippage,
+    #[error("trade limit exceeds the supported amount range")]
+    TradeBoundOverflow,
+    #[error("a capped buy quote needs the observed block ID")]
     BlockIdRequired,
     #[error("purchase exceeds the sale token allowance for this block")]
     CurveBlockAllocationExceeded,
+    #[error("the canonical clock is older than the pool's saved block allocation")]
+    CurveAllocationClockBehind,
     #[error("reading the canonical clock")]
     #[strum(serialize = "read_clock")]
     ReadClock(#[source] Box<dyn Error + Send + Sync>),

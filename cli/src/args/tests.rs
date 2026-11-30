@@ -283,7 +283,7 @@ fn namespace_admin_commands_accept_public_initialization_and_renunciation() {
 
 #[test]
 fn launchpad_exposes_creator_and_participant_commands() {
-    let help = Cli::command().render_help().to_string();
+    let cli = Cli::command();
     for command in [
         "create-sale",
         "withdraw",
@@ -293,17 +293,17 @@ fn launchpad_exposes_creator_and_participant_commands() {
         "price",
         "sale-info",
     ] {
-        assert!(help.contains(command), "missing command: {command}");
+        assert!(
+            cli.find_subcommand(command).is_some(),
+            "missing command: {command}"
+        );
     }
-    assert!(
-        !Cli::command()
-            .get_subcommands()
-            .any(|command| command.get_name() == "close")
-    );
+    assert!(cli.find_subcommand("close").is_none());
+    assert!(cli.find_subcommand("buy-with-collateral").is_none());
 }
 
 #[test]
-fn buy_requires_exact_output_and_collateral_cap() {
+fn buy_accepts_an_exact_output_and_explicit_collateral_cap() {
     let cli = Cli::try_parse_from([
         "launchpad",
         "buy",
@@ -330,8 +330,9 @@ fn buy_requires_exact_output_and_collateral_cap() {
     assert!(matches!(
         cli.command,
         Command::Buy(BuyArgs {
-            tokens: 25,
-            max_collateral: 100,
+            tokens: Some(25),
+            collateral: None,
+            max_collateral: Some(100),
             ..
         })
     ));
@@ -419,7 +420,7 @@ fn sell_accepts_the_factory_and_curve_context() {
 fn collateral_buy_accepts_a_collateral_budget_and_token_floor() {
     let cli = Cli::try_parse_from([
         "launchpad",
-        "buy-with-collateral",
+        "buy",
         "--launch-salt",
         &"11".repeat(32),
         "--collateral",
@@ -440,7 +441,15 @@ fn collateral_buy_accepts_a_collateral_budget_and_token_floor() {
         "11111111111111111111111111111111",
     ])
     .expect("collateral buy command should parse");
-    assert!(matches!(cli.command, Command::BuyWithCollateral(_)));
+    assert!(matches!(
+        cli.command,
+        Command::Buy(BuyArgs {
+            tokens: None,
+            collateral: Some(25),
+            min_tokens: Some(100),
+            ..
+        })
+    ));
 }
 
 #[test]
@@ -812,7 +821,7 @@ fn close_command_is_not_available() {
 }
 
 #[test]
-fn price_accepts_an_exact_output_buy_quote_with_live_program_context() {
+fn price_accepts_an_exact_output_buy_quote_with_deployed_accounts() {
     let cli = Cli::try_parse_from([
         "launchpad",
         "price",
@@ -822,12 +831,8 @@ fn price_accepts_an_exact_output_buy_quote_with_live_program_context() {
         "25",
         "--collateral-definition",
         "11111111111111111111111111111111",
-        "--factory-program-path",
-        "factory.bin",
         "--factory-program-account",
         "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
         "--curve-program-account",
         "11111111111111111111111111111111",
     ])
