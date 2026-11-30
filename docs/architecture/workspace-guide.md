@@ -64,7 +64,11 @@ Run upstream private-route probes by hand only when evaluating a candidate depen
 
 For fixed-price creation, pass `--start-now` or `--start-at` with a Unix second and the price ratio in smallest units. For weighted creation, pass `--start-at`, `--end-timestamp`, the collateral seed and both weight endpoints on the `10^18` scale. The program checks chain time. See [fixed-price setup](../adr/0032-fixed-price-lbp-setup.md) and [weighted time and weight bounds](../adr/0026-lbp-clock-and-poke.md).
 
-Buys are open by default. Use `--allowlist-root` to bind an existing 64-character hex root to the sale's pool. Creation checks that setup finished and the pool is funded. A matching retry needs the current creator's signing key. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry.
+Buys are open by default. To make a [sale allowlist](allowlist-proof.md), put the approved public trading addresses in a nonempty JSON array of strings. Run `launchpad build-allowlist --addresses-file approved.json --output allowlist.json` with the same namespace, engine, program accounts, launch salt and collateral definition as `create-sale`. This command needs no wallet or node and does not replace an existing file.
+
+Keep both files in a protected local directory. Pass `--allowlist-bundle allowlist.json` to `create-sale` and reuse the same bundle on retries. Share only each member's own proof data through a private channel. Do not publish the bundle. For roots made elsewhere, use `--allowlist-root` with 64 hex characters instead of `--allowlist-bundle`.
+
+Creation checks that setup finished and the pool is funded. A matching retry needs the current creator's signing key. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry.
 
 Use `sale-info` with the same engine and deployment accounts to read the saved terms, setup stage and `pool_observation.funded` without opening a wallet. The command does not estimate whether trading is open.
 

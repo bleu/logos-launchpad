@@ -8,6 +8,7 @@ mod launchpad_transport;
 #[path = "../../verify/fixtures/lbp_sale.rs"]
 mod lbp_sale;
 
+mod allowlist;
 mod creation;
 mod curve_fixture;
 mod lifecycle;

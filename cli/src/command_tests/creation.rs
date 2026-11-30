@@ -80,6 +80,146 @@ fn create_sale_requires_exactly_64_hex_characters_for_an_allowlist_root() {
     }
 }
 
+#[tokio::test]
+async fn create_sale_uses_only_the_bundle_policy_in_each_engines_transaction() {
+    use launchpad_client::{LbpSale, SaleSelection, allowlist::AllowlistBundle};
+    use wallet::WalletSequencerClient;
+
+    let curve = curve_sale();
+    let lbp = LbpSale {
+        namespace: curve.namespace,
+        factory_program_id: curve.factory_program_id,
+        namespace_program_id: id(5),
+        lbp_program_id: curve.curve_program_id,
+        launch_salt: curve.launch_salt,
+        collateral_definition: curve.collateral_definition,
+    };
+    for (engine, selection, extra_args) in [
+        ("bonding-curve", SaleSelection::BondingCurve(curve), &[][..]),
+        (
+            "fixed-price",
+            SaleSelection::FixedPrice(lbp),
+            FIXED_PRICE_ARGS,
+        ),
+        ("weighted", SaleSelection::Weighted(lbp), WEIGHTED_ARGS),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let program = programs::clock();
+        let path = home.path().join("guest.elf");
+        std::fs::write(&path, program.elf()).unwrap();
+        let bundle = AllowlistBundle::build(selection, &[id(21).to_string()]).unwrap();
+        let file = tempfile::NamedTempFile::new_in(home.path()).unwrap();
+        serde_json::to_writer(file.as_file(), &bundle).unwrap();
+        let hash = HashType([50; 32]);
+        let mut transport = FixtureTransport::default();
+        transport.deploy(curve.factory_program_id, program.id());
+        transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+        let (wallet, creator) =
+            launchpad_transport::write_wallet(home.path(), transport.clone(), WriteTransport::new);
+        let mut args = if engine == "bonding-curve" {
+            create_sale_args(&path, creator, None)
+        } else {
+            lbp_create_args(engine, &path, creator)
+        };
+        args.extend(extra_args.iter().map(|arg| (*arg).to_owned()));
+        args.extend([
+            "--allowlist-bundle".into(),
+            file.path().to_str().unwrap().into(),
+        ]);
+        let mut stdout = Vec::new();
+        run_cli(
+            Cli::try_parse_from(args).unwrap(),
+            || -> eyre::Result<FixtureTransport> { panic!("create-sale uses the wallet") },
+            || Ok(wallet),
+            &mut stdout,
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+
+        let (tx, _) = transport
+            .get_transaction(hash)
+            .await
+            .unwrap()
+            .unwrap_or_else(|| {
+                panic!(
+                    "{engine} did not send a creation transaction: {}",
+                    String::from_utf8_lossy(&stdout)
+                )
+            });
+        let (_, bytes) = tx.public_call().unwrap();
+        let policy = match borsh::from_slice(bytes).unwrap() {
+            factory_core::Message::CreateFactoryPool { buy_policy, .. } => buy_policy,
+            factory_core::Message::CreateFixedPriceLbp { inputs } => inputs.buy_policy,
+            factory_core::Message::CreateWeightedLbp { inputs } => inputs.buy_policy,
+            _ => panic!("expected initial sale creation"),
+        };
+        assert_eq!(policy, BuyPolicy::Allowlist(bundle.policy), "{engine}");
+    }
+}
+
+#[tokio::test]
+async fn create_sale_rejects_bad_bundles_before_opening_a_wallet_or_loading_programs() {
+    use launchpad_client::{SaleSelection, allowlist::AllowlistBundle};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("allowlist.json");
+    let mut args = create_sale_args(Path::new("unused.elf"), id(8), None);
+    args.extend(["--allowlist-bundle".into(), path.to_str().unwrap().into()]);
+    let address = id(21).to_string();
+    let mut bundle = AllowlistBundle::build(
+        SaleSelection::BondingCurve(curve_sale()),
+        std::slice::from_ref(&address),
+    )
+    .unwrap();
+    bundle.members[0].path.siblings[0][0] ^= 1;
+    let tampered = serde_json::to_vec(&bundle).unwrap();
+    bundle.members[0].path.siblings[0][0] ^= 1;
+    let SaleSelection::BondingCurve(ref mut other) = bundle.sale else {
+        unreachable!()
+    };
+    other.namespace = id(88);
+    let wrong_sale = serde_json::to_vec(&bundle).unwrap();
+    for (contents, message) in [
+        (None, "opening allowlist bundle"),
+        (
+            Some(serde_json::to_vec(&address).unwrap()),
+            "invalid allowlist bundle JSON",
+        ),
+        (
+            Some(wrong_sale),
+            "allowlist bundle belongs to a different sale",
+        ),
+        (Some(tampered), "allowlist membership proof failed"),
+    ] {
+        if let Some(contents) = contents {
+            std::fs::write(&path, contents).unwrap();
+        }
+        let (code, output, errors) = super::allowlist::run_offline(args.clone()).await;
+        assert_eq!(code, 1);
+        assert!(errors.is_empty());
+        assert!(!String::from_utf8_lossy(&output).contains(&address));
+        let result: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(result["status"], "preparation_failed");
+        assert_eq!(result["submission"], "not_sent");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(message),
+            "{result}"
+        );
+    }
+}
+
+#[test]
+fn create_sale_rejects_two_allowlist_sources() {
+    let mut args = create_sale_args(Path::new("unused.elf"), id(8), Some(&"a".repeat(64)));
+    args.extend(["--allowlist-bundle".into(), "unused.json".into()]);
+    let error = Cli::try_parse_from(args).unwrap_err();
+    assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+}
+
 async fn run_create_sale(
     mut transport: FixtureTransport,
     root: Option<&str>,
@@ -471,6 +611,7 @@ async fn create_sale_uses_the_explicit_weighted_schedule_and_seed() {
     };
     assert_eq!((inputs.start_timestamp, inputs.end_timestamp), (9, 100));
     assert_eq!(inputs.collateral_seed, 100);
+    assert_eq!(inputs.buy_policy, BuyPolicy::Open);
     assert_eq!(inputs.pause_policy, PausePolicy::AuthorityControlled);
     assert_eq!(
         inputs.allocation_release,
