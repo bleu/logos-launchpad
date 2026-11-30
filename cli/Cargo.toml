@@ -21,6 +21,7 @@ launchpad-client.workspace = true
 pool.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["arbitrary_precision"] }
+tempfile.workspace = true
 tokio.workspace = true
 wallet.workspace = true
 
@@ -37,7 +38,6 @@ lez-compat-core.workspace = true
 program_loader_core.workspace = true
 programs.workspace = true
 risc0-binfmt = "3.0.6"
-tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]

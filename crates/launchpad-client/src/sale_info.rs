@@ -13,7 +13,8 @@ use crate::{
     GraduationPolicy, LbpSale, PausePolicy, Result, SettlementStage, TradeMode,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(tag = "engine", rename_all = "kebab-case")]
 pub enum SaleSelection {
     BondingCurve(FactorySale),
     FixedPrice(LbpSale),

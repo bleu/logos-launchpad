@@ -153,7 +153,11 @@ fn creation_saves_valid_rules_and_requires_one_configuration_source() {
     let Command::CreateSale(args) = cli.command else {
         panic!("create sale")
     };
-    let request = args.prepared_sale_request(args.sale(lee::AccountId::new([40; 32])));
+    let sale = args.sale_selection(lee::AccountId::new([40; 32])).unwrap();
+    let launchpad_client::SaleSelection::BondingCurve(sale) = sale else {
+        panic!("expected bonding-curve selection");
+    };
+    let request = args.prepared_sale_request(sale, launchpad_client::BuyPolicy::Open);
     std::fs::remove_file(file).unwrap();
     let saved = request.unwrap().graduation_hook.unwrap();
     assert_eq!(saved.program_id, lee::AccountId::new([9; 32]));

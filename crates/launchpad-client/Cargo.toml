@@ -21,6 +21,7 @@ strum.workspace = true
 common.workspace = true
 clock_core.workspace = true
 curve-core.workspace = true
+eligibility-policy.workspace = true
 factory-core.workspace = true
 lbp-core.workspace = true
 lee.workspace = true
@@ -30,6 +31,8 @@ pool.workspace = true
 wallet.workspace = true
 sequencer_service_rpc.workspace = true
 hex.workspace = true
+rand = "0.8"
+serde.workspace = true
 tokio = { workspace = true, features = ["time"] }
 
 [lints]

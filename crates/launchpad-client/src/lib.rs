@@ -19,6 +19,7 @@ mod write_transport;
 #[cfg(test)]
 mod tests;
 
+pub mod allowlist;
 pub mod distribution;
 
 pub use curve::{

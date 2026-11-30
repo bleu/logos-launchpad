@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use clap::{Args, Parser, Subcommand, builder::Styles};
 use eyre::Result;
 use launchpad_client::{
-    AccountLocation, CreateSaleRequest, CreatorAllocationRelease, FixedPrice, FixedPriceInputs,
-    LbpSale, PrivateAccountId, SaleStart, WeightedInputs,
+    AccountLocation, BuyPolicy, CreateSaleRequest, CreatorAllocationRelease, FixedPrice,
+    FixedPriceInputs, LbpSale, PrivateAccountId, SaleStart, WeightedInputs,
 };
 use serde::Serialize;
 
@@ -153,7 +153,9 @@ pub(super) enum Command {
     Sell(SellArgs),
     Price(PriceArgs),
     /// Read saved sale terms and setup progress.
-    SaleInfo(sale_info::SaleInfoArgs),
+    SaleInfo(sale_info::SaleIdentityArgs),
+    /// Build a private allowlist bundle for a sale without opening a wallet.
+    BuildAllowlist(super::allowlist::BuildAllowlistArgs),
     /// Collect one or more pools in this namespace (sequential, resumable).
     CollectFees(CollectFeesArgs),
     /// Initialize a namespace once, using its signing AccountId as administrator.
@@ -357,6 +359,9 @@ pub(super) struct CreateSaleArgs {
     /// Optional sale allowlist root (64 hexadecimal characters).
     #[arg(long, value_parser = parse_allowlist_root)]
     pub(super) allowlist_root: Option<[u8; 32]>,
+    /// Private allowlist bundle built for this sale.
+    #[arg(long, conflicts_with = "allowlist_root")]
+    pub(super) allowlist_bundle: Option<PathBuf>,
     /// Collateral retained by the sale on sells, in basis points.
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u16).range(0..10_000))]
     sell_fee_bps: u16,
@@ -537,6 +542,7 @@ impl CreateSaleArgs {
         &self,
         sale: LbpSale,
         creator: lee::AccountId,
+        buy_policy: BuyPolicy,
     ) -> Result<FixedPriceInputs> {
         let start = match (self.start_now, self.start_at) {
             (Some(timestamp), None) => SaleStart::Now { timestamp },
@@ -544,7 +550,7 @@ impl CreateSaleArgs {
             _ => eyre::bail!("fixed-price sales require --start-now or --start-at"),
         };
         Ok(FixedPriceInputs {
-            buy_policy: launchpad_client::lbp_buy_policy(sale, self.allowlist_root),
+            buy_policy,
             pause_policy: self.pause_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
@@ -580,9 +586,10 @@ impl CreateSaleArgs {
         &self,
         sale: LbpSale,
         creator: lee::AccountId,
+        buy_policy: BuyPolicy,
     ) -> Result<WeightedInputs> {
         Ok(WeightedInputs {
-            buy_policy: launchpad_client::lbp_buy_policy(sale, self.allowlist_root),
+            buy_policy,
             pause_policy: self.pause_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),

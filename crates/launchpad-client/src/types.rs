@@ -4,6 +4,21 @@ use lee::AccountId;
 
 use crate::{ClientError, Result};
 
+pub(super) fn parse_base58_account_id(address: &str) -> Option<AccountId> {
+    // A 32-byte account ID uses at most 44 Base58 characters.
+    if address.len() > 44 {
+        return None;
+    }
+    address.parse().ok()
+}
+
+pub(super) fn deserialize_base58_account_id<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<AccountId, D::Error> {
+    let address = <String as serde::Deserialize>::deserialize(deserializer)?;
+    parse_base58_account_id(&address).ok_or_else(|| serde::de::Error::custom("invalid account ID"))
+}
+
 /// An account ID and the ledger where its holding exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccountLocation {
@@ -100,23 +115,32 @@ impl FromStr for PrivateAccountId {
 }
 
 /// Stable identifiers for one factory-created curve sale.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct FactorySale {
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub namespace: AccountId,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub factory_program_id: AccountId,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub curve_program_id: AccountId,
     pub launch_salt: [u8; 32],
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub collateral_definition: AccountId,
 }
 
 /// Stable identifiers for one factory-created fixed-price or weighted sale.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct LbpSale {
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub namespace: AccountId,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub namespace_program_id: AccountId,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub factory_program_id: AccountId,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub lbp_program_id: AccountId,
     pub launch_salt: [u8; 32],
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub collateral_definition: AccountId,
 }
 
