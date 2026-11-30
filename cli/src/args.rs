@@ -154,6 +154,11 @@ pub(super) enum Command {
     SaleInfo(sale_info::SaleIdentityArgs),
     /// Build a private allowlist bundle for a sale without opening a wallet.
     BuildAllowlist(super::allowlist::BuildAllowlistArgs),
+    /// Check a transaction on the configured node without opening a wallet.
+    TxStatus {
+        /// Signed transaction hash (64 hex characters).
+        hash: common::HashType,
+    },
     /// Collect one or more pools in this namespace (sequential, resumable).
     CollectFees(CollectFeesArgs),
     /// Initialize a namespace once, using its signing AccountId as administrator.

@@ -15,6 +15,7 @@ mod lifecycle;
 mod namespace_writes;
 mod reads;
 mod trades;
+mod tx_status;
 
 use launchpad_transport::FixtureTransport;
 

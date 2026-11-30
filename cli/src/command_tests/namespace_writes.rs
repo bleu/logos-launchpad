@@ -1,4 +1,10 @@
+use std::{
+    io::{self, Write},
+    sync::{Arc, Mutex},
+};
+
 use clap::Parser;
+use common::block::TransactionReceipt;
 use launchpad_client::{PublicWriteWallet, WriteTransport};
 use lee::AccountId;
 use lee_core::account::Actor;
@@ -41,21 +47,130 @@ async fn configure_reports_pending_when_receipt_lookup_fails() {
 }
 
 #[tokio::test]
-async fn configure_reports_unknown_submission_without_a_hash() {
+async fn configure_reports_unknown_submission_when_the_node_does_not_reply() {
     let mut transport = FixtureTransport::default();
     transport.lose_send_response();
     let (code, result) = run_configure(transport.clone(), HeaderOnly).await;
     assert_eq!(code, 3, "{result}");
     assert_eq!(result["status"], "pending");
     assert_eq!(result["submission"], "unknown");
-    assert!(result["transaction_hash"].is_null());
+    assert!(
+        result["transaction_hash"]
+            .as_str()
+            .unwrap()
+            .parse::<common::HashType>()
+            .is_ok()
+    );
     assert_eq!(transport.sent_count(), 1);
+}
+
+#[derive(Clone, Default)]
+struct Progress(Arc<Mutex<ProgressBuffer>>);
+
+#[derive(Default)]
+struct ProgressBuffer {
+    pending: Vec<u8>,
+    flushed: Vec<u8>,
+}
+
+impl Write for Progress {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().pending.write(bytes)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let mut buffer = self.0.lock().unwrap();
+        let pending = std::mem::take(&mut buffer.pending);
+        buffer.flushed.extend(pending);
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn configure_flushes_the_signed_hash_before_the_node_loses_the_reply() {
+    let mut transport = FixtureTransport::default();
+    let (code, result, hash) = configure_with_lost_reply(&mut transport, None).await;
+    assert_eq!(code, 3, "{result}");
+    assert_eq!(result["status"], "pending");
+    assert_eq!(result["submission"], "unknown");
+    assert_eq!(result["transaction_hash"], hash);
+    assert_eq!(transport.sent_count(), 1);
+}
+
+pub(super) async fn configure_with_lost_reply(
+    transport: &mut FixtureTransport,
+    receipt: Option<TransactionReceipt>,
+) -> (u8, Value, String) {
+    let progress = Progress::default();
+    let at_node = progress.clone();
+    transport.accept_and_lose_reply(receipt, move |hash| {
+        assert_eq!(
+            std::str::from_utf8(&at_node.0.lock().unwrap().flushed).unwrap(),
+            format!("signed tx_hash={}\n", hex::encode(hash))
+        );
+    });
+
+    let (code, result) = run_configure_with_transport(transport.clone(), HeaderOnly, |node| {
+        crate::public_write_transport(node, progress.clone())
+    })
+    .await;
+    let flushed = &progress.0.lock().unwrap().flushed;
+    let hash = std::str::from_utf8(flushed)
+        .unwrap()
+        .strip_prefix("signed tx_hash=")
+        .unwrap()
+        .trim_end()
+        .to_owned();
+    (code, result, hash)
+}
+
+#[tokio::test]
+async fn configure_does_not_send_when_the_hash_cannot_be_written() {
+    assert_hash_output_failure(BrokenProgress::Write).await;
+}
+
+#[tokio::test]
+async fn configure_does_not_send_when_the_hash_cannot_be_flushed() {
+    assert_hash_output_failure(BrokenProgress::Flush).await;
+}
+
+enum BrokenProgress {
+    Write,
+    Flush,
+}
+
+impl Write for BrokenProgress {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        match self {
+            Self::Write => Err(io::ErrorKind::BrokenPipe.into()),
+            Self::Flush => Ok(bytes.len()),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Self::Write => panic!("cannot flush a failed write"),
+            Self::Flush => Err(io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+}
+
+async fn assert_hash_output_failure(progress: BrokenProgress) {
+    let mut transport = FixtureTransport::default();
+    transport.lose_send_response();
+    let (code, result) = run_configure_with_transport(transport.clone(), HeaderOnly, |node| {
+        crate::public_write_transport(node, progress)
+    })
+    .await;
+    assert_eq!(transport.sent_count(), 0);
+    assert_eq!(code, 1, "{result}");
+    assert_eq!(result["status"], "preparation_failed");
+    assert_eq!(result["submission"], "not_sent");
+    assert!(result["transaction_hash"].is_null());
 }
 
 #[tokio::test]
 async fn configure_reports_execution_after_a_successful_receipt() {
-    use common::block::TransactionReceipt;
-
     let hash = common::HashType([22; 32]);
     let mut transport = FixtureTransport::default();
     transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
@@ -68,8 +183,6 @@ async fn configure_reports_execution_after_a_successful_receipt() {
 
 #[tokio::test]
 async fn configure_reports_a_reverted_receipt_as_failure() {
-    use common::block::TransactionReceipt;
-
     let hash = common::HashType([23; 32]);
     let mut transport = FixtureTransport::default();
     transport.acknowledge(
@@ -128,8 +241,16 @@ enum ConfigureDeployment {
 }
 
 async fn run_configure(
+    transport: FixtureTransport,
+    deployment: ConfigureDeployment,
+) -> (u8, Value) {
+    run_configure_with_transport(transport, deployment, WriteTransport::new).await
+}
+
+async fn run_configure_with_transport(
     mut transport: FixtureTransport,
     deployment: ConfigureDeployment,
+    wrap: impl FnOnce(FixtureTransport) -> WriteTransport<FixtureTransport>,
 ) -> (u8, Value) {
     let program = programs::clock();
     let program_account = id(7);
@@ -162,8 +283,7 @@ async fn run_configure(
             transport.deploy(program_account, program.id());
         }
     }
-    let (mut wallet, signer) =
-        launchpad_transport::write_wallet(home.path(), transport, WriteTransport::new);
+    let (mut wallet, signer) = launchpad_transport::write_wallet(home.path(), transport, wrap);
     if matches!(deployment, Clock | MissingSegments) {
         wallet.set_fee_params(wallet::FeeParams::default());
     }
@@ -262,8 +382,6 @@ async fn submitted_namespace_message(
 
 #[tokio::test]
 async fn update_fee_accepts_a_rate_without_a_treasury() {
-    use common::block::TransactionReceipt;
-
     let hash = common::HashType([25; 32]);
     let mut transport = FixtureTransport::default();
     transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
@@ -286,8 +404,6 @@ async fn update_fee_accepts_a_rate_without_a_treasury() {
 
 #[tokio::test]
 async fn update_treasury_accepts_an_account_without_a_fee_rate() {
-    use common::block::TransactionReceipt;
-
     let hash = common::HashType([26; 32]);
     let mut transport = FixtureTransport::default();
     transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
@@ -337,8 +453,6 @@ async fn fee_and_treasury_updates_report_reverted_receipts_as_failure() {
 
 #[tokio::test(start_paused = true)]
 async fn transfer_admin_names_the_successor_only_after_execution() {
-    use common::block::TransactionReceipt;
-
     let hash = common::HashType([27; 32]);
     let reverted = TransactionReceipt {
         success: false,

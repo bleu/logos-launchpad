@@ -183,7 +183,6 @@ pub async fn submit_public_invocation<I: BorshSerialize>(
         .position(|a| *a == call.destination)
         .ok_or(ClientError::InvocationDestinationMissing)?;
     let actors = call.account_mentions();
-    // TODO(LOG-66): Save the signed transaction in the wallet before broadcast and recover its receipt after restart.
     let hash = wallet
         .send_pub_tx_paid_by(actors, root, message, call.fee_payer)
         .await
@@ -193,14 +192,17 @@ pub async fn submit_public_invocation<I: BorshSerialize>(
 }
 
 fn public_send_error(source: wallet::ExecutionFailureKind) -> ClientError {
+    if let Some(hash) = write_transport::attempted_hash(&source) {
+        return ClientError::PublicWritePending {
+            hash,
+            acknowledged: false,
+            source: Box::new(source),
+        };
+    }
     match source {
         wallet::ExecutionFailureKind::SimulatedRevert(_) => {
             ClientError::PublicWriteRejected(Box::new(source))
         }
-        source if write_transport::is_send_failure(&source) => ClientError::PublicWritePending {
-            hash: None,
-            source: Box::new(source),
-        },
         source => ClientError::PublicWritePreparation(Box::new(source)),
     }
 }
@@ -221,11 +223,13 @@ async fn wait_for_execution(
     })
     .await
     .map_err(|source| ClientError::PublicWritePending {
-        hash: Some(hash),
+        hash,
+        acknowledged: true,
         source: Box::new(source),
     })?
     .map_err(|source| ClientError::PublicWritePending {
-        hash: Some(hash),
+        hash,
+        acknowledged: true,
         source,
     })?;
     if !receipt.success {

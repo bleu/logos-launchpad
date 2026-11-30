@@ -474,7 +474,7 @@ async fn pending_trade_reports_the_original_submission_without_repeating_it() {
         if acknowledged {
             transport.acknowledge(hash, None);
         } else {
-            transport.lose_send_response();
+            transport.accept_and_lose_reply(None, |_| {});
         }
         let (wallet, participant) =
             write_wallet(home.path(), transport.clone(), WriteTransport::new);
@@ -501,7 +501,12 @@ async fn pending_trade_reports_the_original_submission_without_repeating_it() {
             assert_eq!(result["transaction_hash"], hex::encode(hash));
         } else {
             assert_eq!(result["submission"], "unknown");
-            assert!(result["transaction_hash"].is_null());
+            let hash = result["transaction_hash"]
+                .as_str()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(transport.get_transaction(hash).await.unwrap().is_some());
         }
     }
 }
