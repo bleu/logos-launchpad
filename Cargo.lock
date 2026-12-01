@@ -3697,6 +3697,7 @@ version = "0.1.0"
 dependencies = [
  "borsh",
  "clap",
+ "clock_core",
  "common",
  "curve-core",
  "eyre",

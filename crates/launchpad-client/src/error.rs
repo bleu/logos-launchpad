@@ -91,6 +91,14 @@ pub enum ClientError {
     QuoteBuyWithCollateral(#[source] pool::SwapError),
     #[error("cannot quote LBP trade: {0}")]
     QuoteLbpTrade(#[source] lbp_core::Error),
+    #[error("reading the pool holding {holding}")]
+    ReadTradeHolding {
+        holding: AccountId,
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+    #[error("invalid pool holding {0}")]
+    InvalidTradeHolding(AccountId),
     #[error("slippage must be between 0 and 9999 basis points")]
     InvalidTradeSlippage,
     #[error("trade limit exceeds the supported amount range")]
@@ -101,6 +109,8 @@ pub enum ClientError {
     CurveBlockAllocationExceeded,
     #[error("the canonical clock is older than the pool's saved block allocation")]
     CurveAllocationClockBehind,
+    #[error("saved chain second {second} is outside the sale window")]
+    WeightedQuoteOutsideWindow { second: u64 },
     #[error("reading the canonical clock")]
     #[strum(serialize = "read_clock")]
     ReadClock(#[source] Box<dyn Error + Send + Sync>),

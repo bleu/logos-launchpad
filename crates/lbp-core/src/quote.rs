@@ -16,6 +16,10 @@ pub enum QuoteRequest {
         tokens_in: u128,
         min_collateral_out: u128,
     },
+    SellExactOutput {
+        collateral_out: u128,
+        max_tokens_in: u128,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,31 +34,10 @@ pub struct TradeQuote {
 
 impl QuoteRequest {
     pub fn is_sell(self) -> bool {
-        matches!(self, Self::SellExactInput { .. })
-    }
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum ActorTradeRequest {
-    Snapshot(QuoteRequest),
-    SellExactOutput {
-        collateral_out: u128,
-        max_tokens_in: u128,
-    },
-}
-
-impl From<QuoteRequest> for ActorTradeRequest {
-    fn from(request: QuoteRequest) -> Self {
-        Self::Snapshot(request)
-    }
-}
-
-impl ActorTradeRequest {
-    fn is_sell(self) -> bool {
-        match self {
-            Self::Snapshot(request) => request.is_sell(),
-            Self::SellExactOutput { .. } => true,
-        }
+        matches!(
+            self,
+            Self::SellExactInput { .. } | Self::SellExactOutput { .. }
+        )
     }
 }
 
@@ -62,15 +45,6 @@ impl ActorTradeRequest {
 pub fn quote_trade(
     state: &PoolAccount,
     request: QuoteRequest,
-    namespace_bps: u16,
-    pricing_time: u64,
-) -> Result<TradeQuote, Error> {
-    quote_actor_trade(state, request.into(), namespace_bps, pricing_time)
-}
-
-pub(crate) fn quote_actor_trade(
-    state: &PoolAccount,
-    request: ActorTradeRequest,
     namespace_bps: u16,
     pricing_time: u64,
 ) -> Result<TradeQuote, Error> {
@@ -115,10 +89,10 @@ pub(crate) fn quote_actor_trade(
         None
     };
     let quote = match request {
-        ActorTradeRequest::Snapshot(QuoteRequest::BuyExactInput {
+        QuoteRequest::BuyExactInput {
             collateral_in,
             min_tokens_out,
-        }) => {
+        } => {
             let collateral = rate.split(collateral_in).map_err(fee_error)?;
             let out = if let Some((coll_w, token_w)) = weights {
                 try_calc_out_given_in(
@@ -144,10 +118,10 @@ pub(crate) fn quote_actor_trade(
                 retained_fee: 0,
             }
         }
-        ActorTradeRequest::Snapshot(QuoteRequest::BuyExactOutput {
+        QuoteRequest::BuyExactOutput {
             tokens_out,
             max_collateral_in,
-        }) => {
+        } => {
             let net = if let Some((coll_w, token_w)) = weights {
                 try_calc_in_given_out(
                     state.recorded_collateral,
@@ -173,10 +147,10 @@ pub(crate) fn quote_actor_trade(
                 retained_fee: 0,
             }
         }
-        ActorTradeRequest::Snapshot(QuoteRequest::SellExactInput {
+        QuoteRequest::SellExactInput {
             tokens_in,
             min_collateral_out,
-        }) => {
+        } => {
             let gross = if let Some((coll_w, token_w)) = weights {
                 try_calc_out_given_in(
                     state.remaining_inventory,
@@ -205,7 +179,7 @@ pub(crate) fn quote_actor_trade(
                 retained_fee: collateral.retained_fee,
             }
         }
-        ActorTradeRequest::SellExactOutput {
+        QuoteRequest::SellExactOutput {
             collateral_out,
             max_tokens_in,
         } => {

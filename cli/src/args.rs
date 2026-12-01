@@ -75,8 +75,8 @@ impl Cli {
         let collateral = match &self.command {
             Command::CreateSale(args) => Some(args.collateral_definition),
             Command::Withdraw(args) | Command::Claim(args) => Some(args.collateral_definition),
-            Command::Buy(args) => Some(args.trade.collateral_definition),
-            Command::Sell(args) => Some(args.trade.collateral_definition),
+            Command::Buy(args) => Some(args.trade.launch.collateral_definition),
+            Command::Sell(args) => Some(args.trade.launch.collateral_definition),
             Command::Price(args) => Some(args.launch.collateral_definition),
             _ => None,
         };
@@ -697,20 +697,14 @@ pub(super) struct LaunchArgs {
 #[derive(Debug, Args)]
 pub(super) struct FactoryTradeArgs {
     #[command(flatten)]
-    pub(super) launch: LaunchArgs,
-    #[arg(long = "collateral-definition", value_parser = parse_account_location)]
-    pub(super) collateral_definition: AccountLocation,
+    pub(super) launch: LaunchReadArgs,
     /// Public account that authorizes the trade.
     #[arg(long, value_parser = parse_account_location)]
     pub(super) participant: AccountLocation,
-    #[arg(long = "factory-program-path")]
+    #[arg(long)]
     pub(super) factory_program_path: PathBuf,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) factory_program_account: lee::AccountId,
-    #[arg(long = "curve-program-path")]
-    pub(super) curve_program_path: PathBuf,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) curve_program_account: lee::AccountId,
+    #[arg(long, alias = "curve-program-path")]
+    pub(super) engine_program_path: PathBuf,
     /// Slippage in basis points (0 to 9999). Defaults to 100 if no limit is supplied.
     #[arg(long, value_parser = clap::value_parser!(u16).range(0..=9999))]
     pub(super) slippage_bps: Option<u16>,
@@ -829,14 +823,34 @@ pub(super) struct CollectFeesArgs {
 
 #[derive(Debug, Args)]
 pub(super) struct LaunchReadArgs {
+    #[arg(long, value_enum, default_value = "bonding-curve")]
+    pub(super) engine: Engine,
     #[command(flatten)]
     pub(super) launch: LaunchArgs,
     #[arg(long = "collateral-definition", value_parser = parse_account_location)]
     pub(super) collateral_definition: AccountLocation,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) factory_program_account: lee::AccountId,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) curve_program_account: lee::AccountId,
+    #[arg(long, alias = "curve-program-account", value_parser = parse_public_account_id)]
+    pub(super) engine_program_account: lee::AccountId,
+    #[arg(long, value_parser = parse_public_account_id, required_if_eq_any([("engine", "fixed-price"), ("engine", "weighted")]))]
+    pub(super) namespace_program_account: Option<lee::AccountId>,
+}
+
+impl LaunchReadArgs {
+    pub(super) fn selection(
+        &self,
+        namespace: lee::AccountId,
+    ) -> Result<launchpad_client::SaleSelection> {
+        self.engine.selection(
+            namespace,
+            self.launch.launch_salt,
+            self.collateral_definition.account_id(),
+            self.factory_program_account,
+            self.engine_program_account,
+            self.namespace_program_account,
+        )
+    }
 }
 
 #[derive(Debug, Args)]

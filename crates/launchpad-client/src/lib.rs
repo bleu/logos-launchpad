@@ -14,6 +14,7 @@ mod namespace;
 mod namespace_builders;
 mod quotes;
 mod sale_info;
+mod trade;
 mod types;
 mod wallet_ops;
 mod write_transport;
@@ -38,8 +39,7 @@ pub use curve_core::{
     TOKEN_PROGRAM_ACCOUNT_ID, TradeControl,
 };
 pub use curve_trade::{
-    CurveTrade, CurveTradeQuote, PreparedCurveTrade, TradeBound, TradeLimit, prepare_curve_trade,
-    quote_curve_trade,
+    CurveTradeQuote, PreparedCurveTrade, prepare_curve_trade, quote_curve_trade,
 };
 pub use error::{ClientError, Result};
 pub use factory_core::{
@@ -58,8 +58,9 @@ pub use invocation::PublicInvocation;
 pub use lbp::{
     build_create_fixed_price_invocation, build_create_weighted_invocation,
     build_fixed_price_buy_invocation, build_fixed_price_buy_with_collateral_invocation,
-    build_fixed_price_sell_invocation, build_set_lbp_paused_invocation,
-    build_weighted_buy_invocation, build_weighted_buy_with_collateral_invocation,
+    build_fixed_price_sell_exact_output_invocation, build_fixed_price_sell_invocation,
+    build_set_lbp_paused_invocation, build_weighted_buy_invocation,
+    build_weighted_buy_with_collateral_invocation, build_weighted_sell_exact_output_invocation,
     build_weighted_sell_invocation, lbp_buy_policy,
 };
 pub use lifecycle::{
@@ -74,6 +75,11 @@ pub use quotes::{quote_buy, quote_buy_with_collateral, quote_lbp_trade, quote_se
 pub use sale_info::{
     CurvePoolObservation, CurveSaleInfo, FixedPriceSaleInfo, LbpPoolObservation, LbpSaleInfo,
     SaleInfo, SaleSelection, SavedSaleTerms, WeightedSaleInfo, load_sale_info,
+};
+pub use trade::Trade as CurveTrade;
+pub use trade::{
+    PreparedTrade, Trade, TradeAmounts, TradeBound, TradeLimit, TradeQuote, prepare_trade,
+    quote_trade,
 };
 pub use types::{
     AccountLocation, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale, LbpSale,

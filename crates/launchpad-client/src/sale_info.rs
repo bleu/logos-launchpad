@@ -119,37 +119,22 @@ pub async fn load_sale_info(
             (sale.namespace, sale.factory_program_id, sale.launch_salt)
         }
     };
-    let factory = compute_factory_pda(namespace, deployment, salt);
-    let actor = Actor::new(factory, deployment);
-    let account = transport
-        .get_account_view(actor)
-        .await
-        .map_err(|error| ClientError::ReadFactoryState(Box::new(error)))?
-        .ok_or(ClientError::FactoryLaunchMissing)?;
-    let bytes = account.data.actor_state(deployment);
-    if bytes.is_empty() {
-        return Err(ClientError::FactoryLaunchMissing);
-    }
+    let (factory, bytes) = read_sale_factory(transport, namespace, deployment, salt).await?;
     match selection {
         SaleSelection::BondingCurve(sale) => {
-            curve_sale_info(transport, sale, factory, bytes.as_ref()).await
+            curve_sale_info(transport, sale, factory, &bytes).await
         }
         SaleSelection::FixedPrice(sale) | SaleSelection::Weighted(sale) => {
-            let state = LbpLaunchState::decode(bytes.as_ref()).map_err(|error| {
-                if FactoryState::decode(bytes.as_ref()).is_ok() {
-                    ClientError::SaleEngineMismatch
-                } else {
-                    ClientError::DecodeFactoryState(error)
-                }
-            })?;
-            validate_lbp_factory_state(sale, &state)?;
-            match (selection, state.mode) {
-                (SaleSelection::FixedPrice(_), LbpSetupMode::FixedPrice)
-                | (SaleSelection::Weighted(_), LbpSetupMode::Weighted { .. }) => {}
-                _ => return Err(ClientError::SaleEngineMismatch),
-            }
+            let weighted = matches!(selection, SaleSelection::Weighted(_));
+            let state = decode_lbp_launch(sale, weighted, &bytes)?;
             let pool = if state.creation_stage == LbpCreationStage::Complete {
-                Some(load_lbp_pool(transport, sale, &state, factory).await?)
+                let state = load_lbp_pool(transport, sale, &state, factory).await?;
+                Some(LbpPoolObservation {
+                    funded: state.funded,
+                    paused: state.trade_control.is_paused(),
+                    closure_observed: state.closure_observed,
+                    settlement_progress: state.settlement_progress,
+                })
             } else {
                 None
             };
@@ -255,12 +240,66 @@ async fn curve_sale_info(
     }))
 }
 
+async fn read_sale_factory(
+    transport: &impl WalletSequencerClient,
+    namespace: AccountId,
+    deployment: AccountId,
+    salt: [u8; 32],
+) -> Result<(AccountId, Vec<u8>)> {
+    let factory = compute_factory_pda(namespace, deployment, salt);
+    let actor = Actor::new(factory, deployment);
+    let account = transport
+        .get_account_view(actor)
+        .await
+        .map_err(|error| ClientError::ReadFactoryState(Box::new(error)))?
+        .ok_or(ClientError::FactoryLaunchMissing)?;
+    let bytes = account.data.actor_state(deployment);
+    if bytes.is_empty() {
+        return Err(ClientError::FactoryLaunchMissing);
+    }
+    Ok((factory, bytes.to_vec()))
+}
+
+fn decode_lbp_launch(sale: LbpSale, weighted: bool, bytes: &[u8]) -> Result<LbpLaunchState> {
+    let state = LbpLaunchState::decode(bytes).map_err(|error| {
+        if FactoryState::decode(bytes).is_ok() {
+            ClientError::SaleEngineMismatch
+        } else {
+            ClientError::DecodeFactoryState(error)
+        }
+    })?;
+    validate_lbp_factory_state(sale, &state)?;
+    if weighted != matches!(state.mode, LbpSetupMode::Weighted { .. }) {
+        return Err(ClientError::SaleEngineMismatch);
+    }
+    Ok(state)
+}
+
+pub(super) async fn read_lbp_trade_pool(
+    transport: &impl WalletSequencerClient,
+    sale: LbpSale,
+    weighted: bool,
+) -> Result<lbp_core::PoolAccount> {
+    let (factory, bytes) = read_sale_factory(
+        transport,
+        sale.namespace,
+        sale.factory_program_id,
+        sale.launch_salt,
+    )
+    .await?;
+    let launch = decode_lbp_launch(sale, weighted, &bytes)?;
+    if launch.creation_stage != LbpCreationStage::Complete {
+        return Err(ClientError::PoolFundingPending);
+    }
+    load_lbp_pool(transport, sale, &launch, factory).await
+}
+
 pub(super) async fn load_lbp_pool(
     transport: &impl WalletSequencerClient,
     sale: LbpSale,
     launch: &LbpLaunchState,
     factory: AccountId,
-) -> Result<LbpPoolObservation> {
+) -> Result<lbp_core::PoolAccount> {
     let pool_actor = Actor::new(launch.pool_id, sale.lbp_program_id);
     let account = transport
         .get_account_view(pool_actor)
@@ -320,12 +359,7 @@ pub(super) async fn load_lbp_pool(
     {
         return Err(ClientError::FactorySaleMismatch);
     }
-    Ok(LbpPoolObservation {
-        funded: state.funded,
-        paused: state.trade_control.is_paused(),
-        closure_observed: state.closure_observed,
-        settlement_progress: state.settlement_progress,
-    })
+    Ok(state)
 }
 
 fn lbp_sale_info(

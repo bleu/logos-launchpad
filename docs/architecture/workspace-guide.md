@@ -70,12 +70,14 @@ Creation checks that setup finished and the pool is funded. A matching retry nee
 
 Use `sale-info` with the same engine and deployment accounts to read the saved terms, setup stage and `pool_observation.funded` without opening a wallet. The command does not estimate whether trading is open.
 
-For bonding-curve sales, `price` uses deployed account IDs and needs no wallet or local program files. For writes, add the required sale and participant flags to one of these forms:
+`price`, `buy` and `sell` accept all three engines and default to `bonding-curve`. Use the same deployment account IDs as `sale-info`. `price` needs no wallet or local program files. Sells require `BuyAndSell`. For writes, add the required sale, participant and program file flags to one of these forms:
 
 - `buy --tokens 400 --max-collateral 258` fixes the number of launch tokens to receive.
 - `buy --collateral 256 --min-tokens 395` fixes the collateral to spend.
 - `sell --tokens 100 --min-collateral 40` fixes the number of launch tokens to sell.
 - `sell --collateral 40 --max-tokens 100` fixes the collateral to receive after both fees. Use `price --sell --collateral 40` to quote it without a wallet.
+
+Weighted quotes and previews show the saved chain second used for pricing. The program checks the inclusion window separately. `price` can quote an allowlisted buy. The CLI does not yet accept membership proofs for submission.
 
 `buy` and `sell` preview the limit on standard error and ask for approval. For scripts, pass `--yes` to skip the prompt. A decline reports `cancelled` and exits `1` without sending. See [ADR 0017](../adr/0017-quotes-and-slippage.md) for limit options and the default.
 
@@ -97,7 +99,7 @@ The [sale tests](../../methods/tests/actor_sale.rs) and [SDK builder tests](../.
 
 Host tests do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet/service integration, package loading or DEX liquidity. Adapter-initiated reentry lacks focused guest tests. General adapter size/cost and live DEX integration remain unverified. Private routes are unsupported because compatibility token holdings are public only. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
 
-Ordinary post-close settlement has local execution coverage. The separate delayed-settlement scope item remains unresolved. SDK and CLI creation tests use scripted receipts and saved state. The live CLI-to-sequencer creation path remains unverified.
+Ordinary post-close settlement has local execution coverage. The separate delayed-settlement scope item remains unresolved. SDK and CLI tests for public creation and trades use scripted node replies. The live CLI-to-sequencer paths remain unverified.
 
 For stable release image IDs, the build script requires `/tmp/logos-launchpad-release/source` with `--release`. Build paths can change guest binaries and IDs; cross-OS identity remains unverified. See [verification boundaries](../adr/0022-verification-boundaries.md).
 

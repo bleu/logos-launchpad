@@ -1,7 +1,14 @@
 use curve_core::Config;
+use lee::AccountId;
+use lee_core::account::Actor;
+use lez_compat_core::token::{self, TokenKind, TokenState};
+use wallet::WalletSequencerClient;
 
-use crate::lbp::validate_lbp_pool_binding;
-use crate::{ClientError, LbpQuoteRequest, LbpSale, LbpTradeQuote, Result};
+use crate::lbp::{lbp_addresses, validate_lbp_pool_binding};
+use crate::wallet_ops::read_actor_with_client;
+use crate::{
+    ClientError, LbpQuoteRequest, LbpSale, LbpTradeQuote, Result, TOKEN_PROGRAM_ACCOUNT_ID,
+};
 
 /// Quotes use the live namespace rate and freeze state. Weighted pricing time is not inclusion proof.
 /// Capped buys need `observed_block` from [`load_clock_block_id`](crate::load_clock_block_id). The allowance check holds only
@@ -23,19 +30,65 @@ pub fn quote_lbp_trade(
     }
     let quote = lbp_core::quote_trade(pool_account, request, config.protocol_fee_bps, pricing_time)
         .map_err(ClientError::QuoteLbpTrade)?;
-    if !request.is_sell() && pool_account.block_allocation.limit.is_some() {
+    let mut allocation = pool_account.block_allocation;
+    if !request.is_sell() && allocation.limit.is_some() {
         let block = observed_block.ok_or(ClientError::BlockIdRequired)?;
-        if pool_account
-            .block_allocation
-            .remaining(block)
-            .is_some_and(|remaining| quote.amount_out > remaining)
-        {
-            return Err(ClientError::QuoteLbpTrade(
-                lbp_core::Error::BlockAllocationExceeded,
-            ));
-        }
+        allocation
+            .record(block, quote.amount_out)
+            .map_err(|error| ClientError::QuoteLbpTrade(error.into()))?;
     }
     Ok(quote)
+}
+
+pub(super) async fn check_lbp_backing(
+    client: &impl WalletSequencerClient,
+    sale: LbpSale,
+    pool: &lbp_core::PoolAccount,
+    quote: &LbpTradeQuote,
+    sell: bool,
+) -> Result<()> {
+    let owner = lbp_addresses(sale).pool;
+    let collateral = read_pool_holding(client, owner, pool.collateral_definition_id).await?;
+    let tokens = read_pool_holding(client, owner, pool.token_definition_id).await?;
+    let arithmetic = ClientError::QuoteLbpTrade(lbp_core::Error::Arithmetic);
+    let liabilities = pool
+        .recorded_collateral
+        .checked_add(pool.accrued_fees)
+        .ok_or(arithmetic)?;
+    let required_tokens = if sell || matches!(pool.mode, lbp_core::PoolMode::Weighted { .. }) {
+        pool.remaining_inventory
+    } else {
+        quote.amount_out
+    };
+    if collateral < liabilities || tokens < required_tokens {
+        return Err(ClientError::QuoteLbpTrade(lbp_core::Error::Underfunded));
+    }
+    let input_vault = if sell { tokens } else { collateral };
+    input_vault
+        .checked_add(quote.amount_in)
+        .ok_or(ClientError::QuoteLbpTrade(lbp_core::Error::Arithmetic))?;
+    Ok(())
+}
+
+async fn read_pool_holding(
+    client: &impl WalletSequencerClient,
+    owner: AccountId,
+    definition: AccountId,
+) -> Result<u128> {
+    let holding = token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition);
+    let actor = Actor::new(holding, TOKEN_PROGRAM_ACCOUNT_ID);
+    let data = read_actor_with_client(client, actor)
+        .await
+        .map_err(|source| ClientError::ReadTradeHolding { holding, source })?;
+    match TokenState::decode(&data) {
+        Ok(TokenState::Holding {
+            owner: saved_owner,
+            definition: saved_definition,
+            kind: TokenKind::Fungible,
+            balance,
+        }) if saved_owner == owner && saved_definition == definition => Ok(balance),
+        _ => Err(ClientError::InvalidTradeHolding(holding)),
+    }
 }
 
 /// Quotes an exact-output purchase against a snapshot of the current pool and fee config.

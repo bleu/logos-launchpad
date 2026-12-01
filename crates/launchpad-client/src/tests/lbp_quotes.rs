@@ -119,6 +119,10 @@ fn capped_lbp_buy_quotes_check_the_observed_block_allowance() {
             Err(ClientError::BlockIdRequired)
         ));
         assert!(matches!(
+            quote(buy, Some(6)),
+            Err(ClientError::QuoteLbpTrade(lbp_core::Error::InvalidState))
+        ));
+        assert!(matches!(
             quote(buy, Some(7)),
             Err(ClientError::QuoteLbpTrade(
                 lbp_core::Error::BlockAllocationExceeded

@@ -322,7 +322,7 @@ impl PoolAccount {
             .inclusion_bounds()
             .at_least)
     }
-    fn trade_bounds(&self) -> Result<TimeBounds, Error> {
+    pub fn trade_bounds(&self) -> Result<TimeBounds, Error> {
         self.ending_policy
             .trade_bounds(
                 Some(self.start_timestamp),

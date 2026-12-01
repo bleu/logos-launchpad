@@ -305,10 +305,14 @@ pub async fn load_clock_block_id(wallet: &WalletCore<impl WalletSequencerClient>
 }
 
 pub(super) async fn read_clock_block_id(client: &impl WalletSequencerClient) -> Result<u64> {
+    Ok(read_clock(client).await?.block_id)
+}
+
+pub(super) async fn read_clock(
+    client: &impl WalletSequencerClient,
+) -> Result<clock_core::ClockAccountData> {
     let data = read_actor_with_client(client, clock_actor())
         .await
         .map_err(ClientError::ReadClock)?;
-    borsh::from_slice::<clock_core::ClockAccountData>(&data)
-        .map(|clock| clock.block_id)
-        .map_err(ClientError::DecodeClock)
+    borsh::from_slice(&data).map_err(ClientError::DecodeClock)
 }

@@ -4,6 +4,7 @@ use super::{ErrorCategory, error_category};
 fn json_error_categories_are_stable() {
     for (category, expected) in [
         (ErrorCategory::SlippageFloor, "slippage_floor"),
+        (ErrorCategory::SlippageCap, "slippage_cap"),
         (
             ErrorCategory::SaleReserveOvershoot,
             "sale_reserve_overshoot",
@@ -28,7 +29,7 @@ fn quote_error_variants_select_categories() {
     for (error, category) in [
         (
             ClientError::QuoteBuy(SwapError::SlippageExceeded),
-            ErrorCategory::SlippageFloor,
+            ErrorCategory::SlippageCap,
         ),
         (
             ClientError::QuoteSell(SwapError::SlippageExceeded),

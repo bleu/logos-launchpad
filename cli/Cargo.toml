@@ -30,6 +30,7 @@ standalone-test = ["launchpad-client/standalone-test"]
 
 [dev-dependencies]
 borsh.workspace = true
+clock_core.workspace = true
 curve-core.workspace = true
 factory-core.workspace = true
 lbp-core.workspace = true
