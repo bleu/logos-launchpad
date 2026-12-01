@@ -225,7 +225,7 @@ fn payout_mode_matches(saved: LbpSetupMode, pool: lbp_core::PoolMode) -> bool {
 }
 
 impl LbpLaunchState {
-    fn validate_factory(&self, factory: Actor) -> Result<(), Error> {
+    pub(in crate::lbp_setup) fn validate_factory(&self, factory: Actor) -> Result<(), Error> {
         self.validate_terms()?;
         if factory.account_id
             != compute_factory_pda(self.namespace, factory.program_account_id, self.launch_salt)
@@ -262,6 +262,18 @@ impl LbpLaunchState {
         factory: Actor,
         pool: &lbp_core::PoolAccount,
     ) -> Result<(), Error> {
+        self.validate_pool_binding(factory, pool)?;
+        if pool.settlement_progress != self.settlement_progress {
+            return Err(Error::InvalidState);
+        }
+        Ok(())
+    }
+
+    pub(in crate::lbp_setup) fn validate_pool_binding(
+        &self,
+        factory: Actor,
+        pool: &lbp_core::PoolAccount,
+    ) -> Result<(), Error> {
         self.validate_factory(factory)?;
         if pool.graduation_policy != self.graduation_policy
             || pool.graduation_adapter != self.adapter(factory)
@@ -289,7 +301,6 @@ impl LbpLaunchState {
             || pool.start_timestamp != self.start_timestamp
             || pool.end_timestamp != self.end_timestamp
             || pool.creator_allocation_release != self.allocation_release
-            || pool.settlement_progress != self.settlement_progress
         {
             return Err(Error::InvalidState);
         }

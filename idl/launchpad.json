@@ -1936,6 +1936,24 @@
             ],
             "name": "SetPaused",
             "tag": 13
+          },
+          {
+            "fields": [
+              {
+                "name": "namespace",
+                "type": "AccountId"
+              },
+              {
+                "name": "namespace_program",
+                "type": "AccountId"
+              },
+              {
+                "name": "sales",
+                "type": "Vec<AccountId>"
+              }
+            ],
+            "name": "CollectFees",
+            "tag": 14
           }
         ]
       },

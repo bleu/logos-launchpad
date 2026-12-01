@@ -157,10 +157,3 @@ pub struct ExactInputTradeTerms {
     pub amount_in: u128,
     pub min_amount_out: u128,
 }
-
-/// A pool and collateral definition that receive a fee collection call.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PoolFeeTarget {
-    pub pool: AccountId,
-    pub collateral_definition: AccountId,
-}

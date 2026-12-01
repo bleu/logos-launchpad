@@ -255,14 +255,15 @@ async fn curve_sale_info(
     }))
 }
 
-async fn load_lbp_pool(
+pub(super) async fn load_lbp_pool(
     transport: &impl WalletSequencerClient,
     sale: LbpSale,
     launch: &LbpLaunchState,
     factory: AccountId,
 ) -> Result<LbpPoolObservation> {
+    let pool_actor = Actor::new(launch.pool_id, sale.lbp_program_id);
     let account = transport
-        .get_account_view(Actor::new(launch.pool_id, sale.lbp_program_id))
+        .get_account_view(pool_actor)
         .await
         .map_err(|error| ClientError::ReadFactoryPool(Box::new(error)))?
         .ok_or_else(|| {
@@ -275,6 +276,9 @@ async fn load_lbp_pool(
         lbp_core::PoolAccount::decode(account.data.actor_state(sale.lbp_program_id).as_ref())
             .map_err(ClientError::DecodeLbpPool)?;
     validate_lbp_pool_binding(sale, &state)?;
+    state
+        .validate_address(pool_actor)
+        .map_err(|_| ClientError::FactorySaleMismatch)?;
     let mode_matches = match (launch.mode, state.mode) {
         (LbpSetupMode::FixedPrice, lbp_core::PoolMode::FixedPrice) => true,
         (

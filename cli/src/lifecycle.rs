@@ -1,8 +1,8 @@
-use std::path::Path;
+use std::{io::Write, path::Path};
 
 use eyre::Result;
 use launchpad_client::{
-    AccountLocation, BuyPolicy, CreateSaleRequest, FactorySale, LbpCreateRequest, PoolFeeTarget,
+    AccountLocation, BuyPolicy, CreateSaleRequest, FactorySale, LbpCreateRequest,
     PublicWriteWallet, SaleSelection, build_claim_creator_allocation_invocation,
     load_factory_state, submit_public_invocation,
 };
@@ -15,7 +15,7 @@ use super::{
     distribution::read_distribution_configuration,
     factory_sale, load_deployment,
     sale_info::SaleIdentityArgs,
-    write_result::WriteSuccess,
+    write_result::{WriteSuccess, sale_addresses},
 };
 
 #[cfg(test)]
@@ -241,20 +241,24 @@ pub(super) async fn collect_fees<C: WalletSequencerClient>(
     namespace: lee::AccountId,
     args: CollectFeesArgs,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
+    errors: &mut impl Write,
 ) -> Result<WriteSuccess> {
+    let factory = load_deployment(&args.factory_program_path, args.factory_program_account)?;
     let wallet = open_wallet()?;
-    let curve = load_deployment(&args.curve_program_path, args.curve_program_account)?;
-    let collateral_definition = args.collateral_definition.account_id();
-    let pools = args
-        .pool
-        .into_iter()
-        .map(|pool| PoolFeeTarget {
-            pool: pool.account_id(),
-            collateral_definition,
-        })
-        .collect::<Vec<_>>();
-    let hashes =
-        launchpad_client::collect_pool_fees(&wallet, namespace, &curve, &pools, args.fee_payer)
-            .await?;
-    Ok(WriteSuccess::new(hashes))
+    writeln!(
+        errors,
+        "collect-fees sales={}",
+        sale_addresses(&args.sales).join(",")
+    )?;
+    errors.flush()?;
+    let receipt = launchpad_client::collect_fees(
+        &wallet,
+        &factory,
+        namespace,
+        args.namespace_program_account,
+        &args.sales,
+        args.fee_payer,
+    )
+    .await?;
+    Ok(WriteSuccess::fee_collection(receipt))
 }

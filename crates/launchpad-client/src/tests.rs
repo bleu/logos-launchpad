@@ -10,6 +10,7 @@ mod curve_creation_journey;
 mod curve_state;
 mod curve_trade_journey;
 mod curve_trades;
+mod fee_collection;
 mod fixtures;
 mod graduation;
 mod lbp_builders;

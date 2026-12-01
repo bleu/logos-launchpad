@@ -14,6 +14,7 @@ use lez_compat_core::{
 use serde::{Deserialize, Serialize};
 
 mod curve;
+mod fee_collection;
 mod hook;
 mod lbp_setup;
 pub use curve_core::{
@@ -36,6 +37,9 @@ pub use lbp_setup::{
 use curve_core::SellFeeRate;
 pub use curve_core::TradeMode;
 pub use lbp_core::{GraduationPolicy, SettlementPayouts};
+
+pub const MAX_FEE_COLLECTION_SALES: usize = 3;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum CreationStage {
     Minted,
@@ -290,6 +294,11 @@ pub enum Message {
         creator: AccountId,
         paused: bool,
     },
+    CollectFees {
+        namespace: AccountId,
+        namespace_program: AccountId,
+        sales: Vec<AccountId>,
+    },
 }
 pub type Instruction = Message;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,6 +337,8 @@ pub enum Error {
     ManualPayoutStarted,
     Overflow,
     AdapterIntentMismatch,
+    DuplicateFeeCollectionSale(AccountId),
+    TooManyFeeCollectionSales,
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -640,6 +651,11 @@ fn handle_inner(input: &ReceiveInput) -> Result<Response, Error> {
         return Err(Error::Unauthorized);
     }
     match message {
+        Message::CollectFees {
+            namespace,
+            namespace_program,
+            sales,
+        } => fee_collection::begin(input, namespace, namespace_program, sales),
         command @ Message::SetPaused { .. } => {
             if LbpLaunchState::decode(&input.pre_state).is_ok() {
                 lbp_setup::begin_payout(input, command)

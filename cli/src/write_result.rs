@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
 use common::HashType;
-use launchpad_client::{LifecycleReceipt, NamespaceReceipt};
+use launchpad_client::{FeeCollectionReceipt, LifecycleReceipt, NamespaceReceipt};
 use lee::AccountId;
 use serde_json::json;
 
@@ -11,15 +11,17 @@ pub(super) struct WriteSuccess {
     launch_salt: Option<[u8; 32]>,
     authority_holders: Vec<AccountId>,
     creation_stage: Option<&'static str>,
+    sales: Option<Vec<AccountId>>,
 }
 
 impl WriteSuccess {
-    pub(super) fn new(hashes: Vec<HashType>) -> Self {
+    fn new(hashes: Vec<HashType>) -> Self {
         Self {
             hashes,
             launch_salt: None,
             authority_holders: Vec::new(),
             creation_stage: None,
+            sales: None,
         }
     }
 
@@ -33,6 +35,13 @@ impl WriteSuccess {
     pub(super) fn namespace(receipt: NamespaceReceipt) -> Self {
         Self {
             authority_holders: receipt.new_admin.into_iter().collect(),
+            ..Self::single(receipt.transaction_hash, None)
+        }
+    }
+
+    pub(super) fn fee_collection(receipt: FeeCollectionReceipt) -> Self {
+        Self {
+            sales: Some(receipt.sales),
             ..Self::single(receipt.transaction_hash, None)
         }
     }
@@ -59,6 +68,7 @@ impl WriteSuccess {
     pub(super) fn write(self, json_output: bool, output: &mut impl Write) -> io::Result<()> {
         let hashes: Vec<_> = self.hashes.into_iter().map(hex::encode).collect();
         let salt = self.launch_salt.map(hex::encode);
+        let sales = self.sales.as_deref().map(sale_addresses);
         let holders: Vec<_> = self
             .authority_holders
             .iter()
@@ -82,6 +92,9 @@ impl WriteSuccess {
                 view["setup_stage"] = json!(stage);
                 view["funded"] = json!(true);
             }
+            if let Some(sales) = sales {
+                view["sales"] = json!(sales);
+            }
             return writeln!(output, "{view}");
         }
         write!(output, "{status}: submission={submission}")?;
@@ -90,6 +103,9 @@ impl WriteSuccess {
         }
         if let Some(stage) = self.creation_stage {
             write!(output, " setup_stage={stage} funded=true")?;
+        }
+        if let Some(sales) = sales {
+            write!(output, " sales={}", sales.join(","))?;
         }
         writeln!(output)?;
         for (index, hash) in hashes.iter().enumerate() {
@@ -101,4 +117,8 @@ impl WriteSuccess {
         }
         Ok(())
     }
+}
+
+pub(super) fn sale_addresses(sales: &[AccountId]) -> Vec<String> {
+    sales.iter().map(ToString::to_string).collect()
 }

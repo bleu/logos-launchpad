@@ -5,6 +5,7 @@
 mod curve;
 mod curve_trade;
 mod error;
+mod fee_collection;
 mod graduation;
 mod invocation;
 mod lbp;
@@ -28,7 +29,7 @@ pub use curve::{
     build_claim_creator_allocation_invocation, build_collect_fees_invocation,
     build_create_sale_invocation, build_sell_invocation, build_set_curve_paused_invocation,
     build_set_factory_paused_invocation, build_withdraw_factory_proceeds_invocation,
-    collect_pool_fees, curve_buy_policy, load_curve_config, load_factory_pool, load_factory_state,
+    curve_buy_policy, load_curve_config, load_factory_pool, load_factory_state,
     prepare_buy_invocation, prepare_buy_with_collateral_invocation, prepare_fee_collection,
     prepare_sell_invocation,
 };
@@ -43,9 +44,10 @@ pub use curve_trade::{
 pub use error::{ClientError, Result};
 pub use factory_core::{
     CreationStage, CreatorAllocationRelease, FixedPrice, FixedPriceInputs, GraduationHook,
-    GraduationPolicy, LbpCreationStage, SaleStart, SettlementPayouts, SettlementStage, TradeMode,
-    WeightedInputs,
+    GraduationPolicy, LbpCreationStage, MAX_FEE_COLLECTION_SALES, SaleStart, SettlementPayouts,
+    SettlementStage, TradeMode, WeightedInputs,
 };
+pub use fee_collection::{FeeCollectionReceipt, collect_fees};
 pub use lbp_core::{
     QuoteRequest as LbpQuoteRequest, SettlementProgress as LbpSettlementProgress,
     TradeQuote as LbpTradeQuote,
@@ -75,7 +77,7 @@ pub use sale_info::{
 };
 pub use types::{
     AccountLocation, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale, LbpSale,
-    PoolFeeTarget, PrivateAccountId,
+    PrivateAccountId,
 };
 
 pub use wallet_ops::{

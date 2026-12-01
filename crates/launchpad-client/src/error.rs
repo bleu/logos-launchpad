@@ -223,14 +223,20 @@ pub enum ClientError {
     #[error("initializing treasury collateral ATA")]
     #[strum(serialize = "initialize_treasury_account")]
     InitializeTreasuryAccount(#[source] Box<ClientError>),
-    #[error("reading collection pool")]
-    #[strum(serialize = "read_collection_pool")]
-    ReadCollectionPool(#[source] Box<dyn Error + Send + Sync>),
-    #[error("pool belongs to another program")]
-    PoolProgramMismatch,
-    #[error("decoding collection pool")]
-    #[strum(serialize = "decode_collection_pool")]
-    DecodeCollectionPool(#[source] curve_core::Error),
+    #[error("fee collection requires at least one sale")]
+    EmptyFeeCollection,
+    #[error("fee collection has {count} sales; the maximum is {max}")]
+    TooManyFeeCollectionSales { count: usize, max: usize },
+    #[error("fee collection lists sale {0} more than once")]
+    DuplicateFeeCollectionSale(AccountId),
+    #[error("cannot collect fees for sale {sale}: {source}")]
+    InvalidFeeCollectionSale {
+        sale: AccountId,
+        #[source]
+        source: Box<ClientError>,
+    },
+    #[error("sale belongs to another namespace or namespace program")]
+    FeeCollectionNamespaceMismatch,
     #[error("pool does not match selected namespace or collateral")]
     PoolSelectionMismatch,
     #[error("factory account belongs to another program")]

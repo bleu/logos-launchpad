@@ -2,8 +2,10 @@
 use super::*;
 pub use lbp_core::{CreatorAllocationRelease, FixedPrice};
 
+mod fees;
 mod funding;
 mod post_close;
+pub(super) use fees::begin_fee_collection;
 pub(super) use post_close::{begin_hook, begin_payout};
 
 #[derive(
@@ -637,6 +639,14 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
+        if matches!(pending.command, Message::CollectFees { .. }) {
+            let pool =
+                lbp_core::PoolAccount::decode(&reply.state).map_err(|_| Error::InvalidState)?;
+            state.validate_pool_binding(input.receiver, &pool)?;
+            return Ok(state
+                .response()
+                .send_sync(expected.actor, &lbp_core::Message::CollectFees));
+        }
         pending.values.push(reply.state.to_vec());
         if matches!(pending.command, Message::ExecuteGraduationHook { .. })
             && pending.values.len() == 1

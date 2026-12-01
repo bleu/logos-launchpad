@@ -181,10 +181,29 @@ pub(super) fn curve_factory_env_with_reserve(
     adapter_elf: &'static [u8],
     graduation_reserve: u128,
 ) -> FixedFactoryEnv {
+    curve_factory_env_with_fee(
+        hook,
+        configuration,
+        policy_terms,
+        adapter_elf,
+        graduation_reserve,
+        [24; 32],
+        0,
+    )
+}
+
+pub(super) fn curve_factory_env_with_fee(
+    hook: bool,
+    configuration: Vec<u8>,
+    policy_terms: factory_core::GraduationPolicy,
+    adapter_elf: &'static [u8],
+    graduation_reserve: u128,
+    salt: [u8; 32],
+    protocol_fee_bps: u16,
+) -> FixedFactoryEnv {
     const FACTORY: AccountId = AccountId::new([17; 32]);
     let key = PrivateKey::try_new([23; 32]).unwrap();
     let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
-    let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
     let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
@@ -360,6 +379,9 @@ pub(super) fn curve_factory_env_with_reserve(
     if hook {
         initialize_lbp_adapter(&mut env, factory_core::GraduationIntentKind::Curve);
     }
+    if protocol_fee_bps != 0 {
+        env.state = fixed_config(env.state, protocol_fee_bps, TREASURY, false);
+    }
     let creator = env.creator();
     let mut message = Message::try_new(
         Actor::new(creator, CURVE),
@@ -370,7 +392,7 @@ pub(super) fn curve_factory_env_with_reserve(
             instruction: Box::new(CurveMessage::SwapExactOutput {
                 membership: Some(env.path.clone()),
                 amount_out: 1_000,
-                max_amount_in: 112,
+                max_amount_in: if protocol_fee_bps == 0 { 112 } else { 120 },
                 token_in: COLLATERAL,
                 now: 100,
             }),

@@ -5,7 +5,7 @@ use lee_core::account::Actor;
 use crate::curve::factory_pool_addresses;
 use crate::invocation::{associated_token_account, token_actor};
 use crate::{
-    PoolFeeTarget, build_claim_creator_allocation_invocation, build_collect_fees_invocation,
+    build_claim_creator_allocation_invocation, build_collect_fees_invocation,
     build_withdraw_factory_proceeds_invocation,
 };
 
@@ -175,13 +175,4 @@ fn factory_withdrawal_routes_reserves_through_factory_policy() {
         call.instruction,
         factory_core::Message::WithdrawFactoryProceeds { creator, now: 0 }
     );
-}
-
-#[test]
-fn fee_targets_are_named() {
-    let target = PoolFeeTarget {
-        pool: AccountId::new([1; 32]),
-        collateral_definition: AccountId::new([2; 32]),
-    };
-    assert_ne!(target.pool, target.collateral_definition);
 }

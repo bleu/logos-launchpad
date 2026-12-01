@@ -41,6 +41,8 @@ mod event_fixture;
 mod events;
 #[path = "actor_sale/exact_output_sells.rs"]
 mod exact_output_sells;
+#[path = "actor_sale/fee_batch.rs"]
+mod fee_batch;
 #[path = "actor_sale/fixed_factory.rs"]
 mod fixed_factory;
 #[path = "actor_sale/graduation.rs"]

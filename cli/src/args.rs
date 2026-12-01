@@ -78,12 +78,10 @@ impl Cli {
             Command::Buy(args) => Some(args.trade.collateral_definition),
             Command::Sell(args) => Some(args.trade.collateral_definition),
             Command::Price(args) => Some(args.launch.collateral_definition),
-            Command::CollectFees(args) => Some(args.collateral_definition),
             _ => None,
         };
         if self.namespace.is_some_and(AccountLocation::is_private)
             || collateral.is_some_and(AccountLocation::is_private)
-            || matches!(&self.command, Command::CollectFees(args) if args.pool.iter().any(|pool| pool.is_private()))
         {
             return Err(launchpad_client::ClientError::UnsupportedPrivateRoute.into());
         }
@@ -159,7 +157,7 @@ pub(super) enum Command {
         /// Signed transaction hash (64 hex characters).
         hash: common::HashType,
     },
-    /// Collect one or more pools in this namespace (sequential, resumable).
+    /// Collect accrued fees from explicit sales in one public transaction.
     CollectFees(CollectFeesArgs),
     /// Initialize a namespace once, using its signing AccountId as administrator.
     Configure(ConfigArgs),
@@ -817,14 +815,16 @@ pub(super) struct GraduationArgs {
 pub(super) struct CollectFeesArgs {
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) fee_payer: lee::AccountId,
-    #[arg(long, required = true, num_args = 1.., value_parser = parse_account_location)]
-    pub(super) pool: Vec<AccountLocation>,
-    #[arg(long, value_parser = parse_account_location)]
-    pub(super) collateral_definition: AccountLocation,
+    /// Factory launch account from the `factory` field of `sale-info`. Repeat for each sale.
+    #[arg(long = "sale", required = true, value_parser = parse_public_account_id)]
+    pub(super) sales: Vec<lee::AccountId>,
     #[arg(long)]
-    pub(super) curve_program_path: PathBuf,
+    pub(super) factory_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) curve_program_account: lee::AccountId,
+    pub(super) factory_program_account: lee::AccountId,
+    /// Deployed program account for the namespace configuration.
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) namespace_program_account: lee::AccountId,
 }
 
 #[derive(Debug, Args)]
