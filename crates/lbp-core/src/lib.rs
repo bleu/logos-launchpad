@@ -350,7 +350,7 @@ impl PoolAccount {
             self.end_timestamp,
         )
     }
-    fn validate_address(&self, receiver: Actor) -> Result<(), Error> {
+    pub fn validate_address(&self, receiver: Actor) -> Result<(), Error> {
         self.buy_policy
             .validate_binding(self.namespace.value(), receiver.account_id.value())
             .map_err(|_| Error::InvalidTerms)?;

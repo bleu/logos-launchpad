@@ -130,11 +130,39 @@ pub(super) fn weighted_factory_env_with_reserve(
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
+    weighted_factory_env_with_salt(
+        execute_buy,
+        graduation_hook,
+        trade_mode,
+        sell_fee_bps,
+        graduation_policy,
+        graduation_reserve,
+        [24; 32],
+    )
+}
+
+pub(super) fn weighted_factory_env_with_salt(
+    execute_buy: bool,
+    graduation_hook: Option<factory_core::GraduationHook>,
+    trade_mode: lbp_core::TradeMode,
+    sell_fee_bps: u16,
+    graduation_policy: factory_core::GraduationPolicy,
+    graduation_reserve: u128,
+    salt: [u8; 32],
+) -> (
+    V03State,
+    AccountId,
+    AccountId,
+    AccountId,
+    AccountId,
+    PrivateKey,
+    Vec<Actor>,
+    [u8; 32],
+) {
     use factory_core::{CreatorAllocationRelease, WeightedInputs};
     const FACTORY: AccountId = AccountId::new([17; 32]);
     let key = PrivateKey::try_new([23; 32]).unwrap();
     let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
-    let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
     let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);

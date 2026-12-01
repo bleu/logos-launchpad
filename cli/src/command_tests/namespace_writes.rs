@@ -65,7 +65,13 @@ async fn configure_reports_unknown_submission_when_the_node_does_not_reply() {
 }
 
 #[derive(Clone, Default)]
-struct Progress(Arc<Mutex<ProgressBuffer>>);
+pub(super) struct Progress(Arc<Mutex<ProgressBuffer>>);
+
+impl Progress {
+    pub(super) fn flushed(&self) -> String {
+        String::from_utf8(self.0.lock().unwrap().flushed.clone()).unwrap()
+    }
+}
 
 #[derive(Default)]
 struct ProgressBuffer {
@@ -134,7 +140,7 @@ async fn configure_does_not_send_when_the_hash_cannot_be_flushed() {
     assert_hash_output_failure(BrokenProgress::Flush).await;
 }
 
-enum BrokenProgress {
+pub(super) enum BrokenProgress {
     Write,
     Flush,
 }

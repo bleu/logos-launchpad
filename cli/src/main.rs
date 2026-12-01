@@ -117,6 +117,10 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
     approve: impl FnOnce(&mut dyn Write) -> Result<bool>,
 ) -> io::Result<u8> {
     let json = cli.json;
+    let fee_collection_sales = match &cli.command {
+        Command::CollectFees(args) => Some(args.sales.clone()),
+        _ => None,
+    };
     let public_write = matches!(
         cli.command,
         Command::Configure(_)
@@ -190,6 +194,7 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
             if let Some((status, submission, hash, code)) = write_failure {
                 let hash = hash.map(hex::encode);
                 let executed = executed.iter().map(hex::encode).collect::<Vec<_>>();
+                let sales = fee_collection_sales.filter(|_| hash.is_some());
                 if json {
                     let (category, message) = if executed.is_empty() {
                         (command_error_category(&error), error.to_string())
@@ -197,23 +202,38 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
                         let cause = source.expect("interrupted write has a cause");
                         (cause.into(), cause.to_string())
                     };
-                    let view = serde_json::json!({
+                    let mut view = serde_json::json!({
                         "status": status,
                         "submission": submission,
                         "transaction_hash": hash,
                         "executed_transaction_hashes": executed,
                         "error": { "category": category, "message": message },
                     });
+                    if let Some(sales) = &sales {
+                        view["sales"] = serde_json::json!(write_result::sale_addresses(sales));
+                    }
                     writeln!(output, "{view}")?;
                 } else {
                     write!(errors, "{status}: submission={submission}")?;
-                    if let Some(hash) = hash {
+                    if let Some(hash) = &hash {
                         write!(errors, " tx_hash={hash}")?;
+                    }
+                    if let Some(sales) = &sales {
+                        write!(
+                            errors,
+                            " sales={}",
+                            write_result::sale_addresses(sales).join(",")
+                        )?;
                     }
                     writeln!(errors, ": {error:#}")?;
                     for executed_hash in executed {
                         writeln!(errors, "executed tx_hash={executed_hash}")?;
                     }
+                }
+                if let Some(hash) = hash.filter(|_| status == "pending" && sales.is_some()) {
+                    // A failed hint must not change a pending result into a failure.
+                    let _ = writeln!(errors, "Check this transaction: launchpad tx-status {hash}")
+                        .and_then(|()| errors.flush());
                 }
                 return Ok(code);
             }
@@ -261,7 +281,9 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         Command::CreateSale(args) => {
             lifecycle::create_sale(namespace, *args, router, open_wallet).await?
         }
-        Command::CollectFees(args) => lifecycle::collect_fees(namespace, args, open_wallet).await?,
+        Command::CollectFees(args) => {
+            lifecycle::collect_fees(namespace, args, open_wallet, errors).await?
+        }
         Command::Withdraw(args) => {
             lifecycle::withdraw_factory_proceeds(namespace, args, router, open_wallet).await?
         }

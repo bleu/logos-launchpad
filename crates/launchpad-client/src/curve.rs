@@ -1,4 +1,3 @@
-use common::HashType;
 use curve_core::{Config, Message as CurveInstruction, compute_config_pda, compute_pool_pda};
 use factory_core::{
     FactoryState, Message as FactoryInstruction, compute_definition_pda, compute_escrow_pda,
@@ -11,12 +10,12 @@ use wallet::{WalletCore, WalletSequencerClient};
 use crate::invocation::{
     FactoryPoolAddresses, associated_token_account, clock_actor, invocation, token_actor,
 };
-use crate::wallet_ops::{read_actor, read_actor_with_client};
+use crate::wallet_ops::read_actor_with_client;
 use crate::{
     BuyPolicy, ClientError, EndingPolicy, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale,
-    GraduationHook, GraduationPolicy, MembershipPath, PausePolicy, PoolFeeTarget, ProgramHandle,
-    PublicInvocation, PublicWriteWallet, Result, TOKEN_PROGRAM_ACCOUNT_ID, TradeMode, quote_buy,
-    quote_buy_with_collateral, quote_sell, sale_buy_policy, submit_public_invocation,
+    GraduationHook, GraduationPolicy, MembershipPath, PausePolicy, PublicInvocation, Result,
+    TOKEN_PROGRAM_ACCOUNT_ID, TradeMode, quote_buy, quote_buy_with_collateral, quote_sell,
+    sale_buy_policy,
 };
 
 /// All creation terms are immutable. `now` is a clock lower bound, not a saved sale term.
@@ -672,52 +671,4 @@ pub async fn prepare_fee_collection(
 ) -> Result<AccountId> {
     // The token actor creates the canonical destination during its synchronous credit.
     Ok(load_curve_config(namespace, wallet, curve).await?.treasury)
-}
-pub async fn collect_pool_fees(
-    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
-    namespace: AccountId,
-    curve: &ProgramHandle,
-    targets: &[PoolFeeTarget],
-    payer: AccountId,
-) -> Result<Vec<HashType>> {
-    let mut hashes = Vec::new();
-    for target in targets {
-        match collect_pool_fee(wallet, namespace, curve, target, payer).await {
-            Ok(hash) => hashes.push(hash),
-            Err(error) => return Err(error.after_execution(hashes)),
-        }
-    }
-    Ok(hashes)
-}
-
-async fn collect_pool_fee(
-    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
-    namespace: AccountId,
-    curve: &ProgramHandle,
-    target: &PoolFeeTarget,
-    payer: AccountId,
-) -> Result<HashType> {
-    let data = read_actor(wallet, Actor::new(target.pool, curve.account_id))
-        .await
-        .map_err(ClientError::ReadCollectionPool)?;
-    let pool = curve_core::PoolAccount::decode(&data).map_err(ClientError::DecodeCollectionPool)?;
-    if pool.namespace != namespace || pool.token1_definition_id != target.collateral_definition {
-        return Err(ClientError::PoolSelectionMismatch);
-    }
-    let treasury = prepare_fee_collection(
-        wallet,
-        namespace,
-        curve.account_id,
-        target.collateral_definition,
-    )
-    .await?;
-    let mut call = build_collect_fees_invocation(
-        namespace,
-        curve.account_id,
-        target.pool,
-        target.collateral_definition,
-        treasury,
-    );
-    call.fee_payer = Some(payer);
-    submit_public_invocation(wallet, curve, call).await
 }

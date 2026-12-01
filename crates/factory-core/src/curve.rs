@@ -56,6 +56,34 @@ fn validate_pool(
     Ok(())
 }
 
+pub(super) fn begin_fee_collection(
+    input: &ReceiveInput,
+    command: Message,
+) -> Result<Response, Error> {
+    let mut state = FactoryState::decode(&input.pre_state)?;
+    state.validate(input.receiver)?;
+    let Message::CollectFees {
+        namespace,
+        namespace_program,
+        ..
+    } = &command
+    else {
+        return Err(Error::InvalidMessage);
+    };
+    if state.namespace != *namespace || state.curve_program_id != *namespace_program {
+        return Err(Error::WrongAccount);
+    }
+    if state.creation_stage != CreationStage::Active {
+        return Err(Error::CreationPending);
+    }
+    state.pending = Some(fee_collection::pool_read(
+        command,
+        Actor::new(state.pool_id, state.curve_program_id),
+        &curve_core::Message::ReadState,
+    ));
+    Ok(state.next())
+}
+
 pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
     let mut state: FactoryState = borsh::from_slice(&input.pre_state).ok()?;
     let mut pending = state.pending.take()?;
@@ -122,6 +150,17 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
+        if matches!(pending.command, Message::CollectFees { .. }) {
+            let pool =
+                curve_core::PoolAccount::decode(&reply.state).map_err(|_| Error::InvalidState)?;
+            validate_pool(&state, input.receiver, &pool)?;
+            if !pool.funded {
+                return Err(Error::CreationPending);
+            }
+            return Ok(state
+                .response()
+                .send_sync(expected.actor, &curve_core::Message::CollectFees));
+        }
         pending.values.push(reply.state.to_vec());
         if pending.values.len() < pending.reads.len() {
             state.pending = Some(pending);

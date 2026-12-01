@@ -59,6 +59,32 @@ fn factory_creator_calls_keep_distinct_tags_creator_and_clock_on_wire() {
 }
 
 #[test]
+fn fee_collection_appends_ordered_factory_launches_on_wire() {
+    let [namespace, namespace_program, first, second] =
+        [1, 2, 3, 4].map(|byte| AccountId::new([byte; 32]));
+    assert_wire(
+        factory_core::Message::CollectFees {
+            namespace,
+            namespace_program,
+            sales: vec![first, second],
+        },
+        &format!(
+            "0e{}{}02000000{}{}",
+            "01".repeat(32),
+            "02".repeat(32),
+            "03".repeat(32),
+            "04".repeat(32)
+        ),
+    );
+    assert_eq!(
+        variant("factory", "Message", "CollectFees"),
+        json!({"tag":14,"name":"CollectFees","fields":[
+            {"name":"namespace","type":"AccountId"},{"name":"namespace_program","type":"AccountId"},{"name":"sales","type":"Vec<AccountId>"}
+        ]})
+    );
+}
+
+#[test]
 fn graduation_execution_cannot_override_the_saved_adapter_on_wire() {
     assert_wire(
         factory_core::Message::ExecuteGraduationHook { creator_hint: None },

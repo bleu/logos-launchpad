@@ -10,6 +10,8 @@ All engines charge namespace fees in collateral: buy input or sell output. Curve
 
 Track accrued namespace fees separately from reserves and creator proceeds. Anyone can collect the full amount at any time. Collection is idempotent and pays the current namespace treasury, including fees accrued before a treasury change. The caller cannot redirect payment. Terminal settlement collects the remainder atomically with the relevant payout.
 
+`collect-fees` takes an explicit list of factory launches in one namespace and sends one transaction. The list can mix sale types and include sales with no accrued fees. The command rejects empty lists, duplicates, invalid sales and lists above the limit before it sends. All payouts commit or roll back together. A revert can still cost a network fee. Split large lists across commands. If the reply is lost, check the printed hash with `launchpad tx-status`; the command does not resend.
+
 If the curve pool is the treasury, record and clear the fee liability without self-transfer. Reserve withdrawal leaves those collected tokens in the vault. Do not treat them as liquidity. Fee-rate and treasury updates remain separate [administration operations](0006-namespaces-and-authority.md).
 
 ### Buy fees and fixed-price formulas
