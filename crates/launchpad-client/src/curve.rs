@@ -493,6 +493,23 @@ pub fn build_sell_invocation(
     )
 }
 
+pub(super) fn build_sell_exact_output_invocation(
+    sale: FactorySale,
+    participant: AccountId,
+    terms: ExactOutputTradeTerms,
+    now: u64,
+) -> PublicInvocation<CurveInstruction> {
+    trade_invocation(
+        sale,
+        participant,
+        CurveInstruction::SellExactOutput {
+            amount_out: terms.amount_out,
+            max_amount_in: terms.max_amount_in,
+            now,
+        },
+    )
+}
+
 pub async fn load_curve_config(
     namespace: AccountId,
     wallet: &WalletCore<impl WalletSequencerClient>,

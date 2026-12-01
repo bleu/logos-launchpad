@@ -89,6 +89,43 @@ pub fn quote_sell(
     amount_in: u128,
     now: u64,
 ) -> Result<pool::SwapOutcome> {
+    check_curve_sell(pool_account, config)?;
+    pool_account
+        .pool
+        .validate_policy()
+        .map_err(|_| ClientError::QuoteSell(pool::SwapError::InvalidPolicy))?;
+    let mut pool = pool_account.pool.clone();
+    pool.swap_exact_input(pool::ExactInputSwap {
+        token_in: pool::TokenSide::Token0,
+        amount_in,
+        min_amount_out: 0,
+        pool_fee_bps: 0,
+        protocol_fee_bps: config.protocol_fee_bps,
+        now,
+    })
+    .map_err(ClientError::QuoteSell)
+}
+
+pub(super) fn quote_sell_exact_output(
+    pool_account: &curve_core::PoolAccount,
+    config: &Config,
+    amount_out: u128,
+    now: u64,
+) -> Result<pool::SwapOutcome> {
+    check_curve_sell(pool_account, config)?;
+    pool_account
+        .pool
+        .clone()
+        .sell_exact_output(pool::ExactOutputSell {
+            amount_out,
+            max_amount_in: u128::MAX,
+            protocol_fee_bps: config.protocol_fee_bps,
+            now,
+        })
+        .map_err(ClientError::QuoteSellExactOutput)
+}
+
+fn check_curve_sell(pool_account: &curve_core::PoolAccount, config: &Config) -> Result<()> {
     if config.emergency.is_frozen {
         return Err(ClientError::NamespaceFrozen);
     }
@@ -104,20 +141,7 @@ pub fn quote_sell(
     {
         return Err(ClientError::InputTokenRestricted);
     }
-    pool_account
-        .pool
-        .validate_policy()
-        .map_err(|_| ClientError::QuoteSell(pool::SwapError::InvalidPolicy))?;
-    let mut pool = pool_account.pool.clone();
-    pool.swap_exact_input(pool::ExactInputSwap {
-        token_in: pool::TokenSide::Token0,
-        amount_in,
-        min_amount_out: 0,
-        pool_fee_bps: 0,
-        protocol_fee_bps: config.protocol_fee_bps,
-        now,
-    })
-    .map_err(ClientError::QuoteSell)
+    Ok(())
 }
 
 /// Quotes an exact-input purchase spending collateral against a pool snapshot.

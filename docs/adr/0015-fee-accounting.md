@@ -22,7 +22,7 @@ Weighted seed-inclusive accounting follows [ADR 0030](0030-lbp-pricing-collatera
 
 ### Retained sell fees
 
-All three sale types accept an immutable creator-selected `sell_fee_bps` in `0..=9_999`, defaulting to zero. Calculate the namespace and retained sell fees separately as `ceil(gross_output * rate / 10_000)`. Pay gross output minus both fees. See [curve pricing](0009-curve-arithmetic.md) for the effect on the curve constant.
+All three sale types accept an immutable creator-selected `sell_fee_bps` in `0..=9_999`, defaulting to zero. Calculate the namespace and retained sell fees separately as `ceil(gross_output * rate / 10_000)`. Pay gross output minus both fees. For an exact-output sell, use the smallest gross amount that pays the requested net amount. Check gross output against the collateral available for sells before deducting fees. See [curve pricing](0009-curve-arithmetic.md) for the effect on the curve constant.
 
 Before each sell, require the current namespace rate plus the saved retained sell rate to be below 10,000 basis points. Reject rounding that leaves no net output. Buys only use the namespace rate. Retained collateral stays in reserves or recorded proceeds and is excluded from the treasury claim.
 

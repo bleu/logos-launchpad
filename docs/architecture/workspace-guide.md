@@ -75,6 +75,7 @@ For bonding-curve sales, `price` uses deployed account IDs and needs no wallet o
 - `buy --tokens 400 --max-collateral 258` fixes the number of launch tokens to receive.
 - `buy --collateral 256 --min-tokens 395` fixes the collateral to spend.
 - `sell --tokens 100 --min-collateral 40` fixes the number of launch tokens to sell.
+- `sell --collateral 40 --max-tokens 100` fixes the collateral to receive after both fees. Use `price --sell --collateral 40` to quote it without a wallet.
 
 `buy` and `sell` preview the limit on standard error and ask for approval. For scripts, pass `--yes` to skip the prompt. A decline reports `cancelled` and exits `1` without sending. See [ADR 0017](../adr/0017-quotes-and-slippage.md) for limit options and the default.
 

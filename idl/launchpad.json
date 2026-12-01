@@ -515,6 +515,24 @@
             ],
             "name": "SetPaused",
             "tag": 17
+          },
+          {
+            "fields": [
+              {
+                "name": "amount_out",
+                "type": "u128"
+              },
+              {
+                "name": "max_amount_in",
+                "type": "u128"
+              },
+              {
+                "name": "now",
+                "type": "u64"
+              }
+            ],
+            "name": "SellExactOutput",
+            "tag": 18
           }
         ]
       },
@@ -2565,6 +2583,38 @@
             ],
             "name": "SellWeightedExactInput",
             "tag": 19
+          },
+          {
+            "fields": [
+              {
+                "name": "amount_out",
+                "type": "u128"
+              },
+              {
+                "name": "max_amount_in",
+                "type": "u128"
+              },
+              {
+                "name": "now",
+                "type": "u64"
+              }
+            ],
+            "name": "SellExactOutput",
+            "tag": 20
+          },
+          {
+            "fields": [
+              {
+                "name": "amount_out",
+                "type": "u128"
+              },
+              {
+                "name": "max_amount_in",
+                "type": "u128"
+              }
+            ],
+            "name": "SellWeightedExactOutput",
+            "tag": 21
           }
         ]
       },

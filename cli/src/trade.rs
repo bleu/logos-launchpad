@@ -41,6 +41,7 @@ fn write_preview(
         CurveTrade::BuyExactOutput { .. } => ("buy_exact_output", "collateral", "launch tokens"),
         CurveTrade::BuyExactInput { .. } => ("buy_exact_input", "collateral", "launch tokens"),
         CurveTrade::SellExactInput { .. } => ("sell_exact_input", "launch tokens", "collateral"),
+        CurveTrade::SellExactOutput { .. } => ("sell_exact_output", "launch tokens", "collateral"),
     };
     let preview = TradePreview {
         namespace: namespace.to_string(),
@@ -76,7 +77,10 @@ fn write_preview(
             "  Spend {} {input}; receive {} {receipt}. This quote does not reserve a price.",
             preview.amount_in, preview.amount_out
         )?;
-        let fee_treatment = if matches!(quote.trade, CurveTrade::SellExactInput { .. }) {
+        let fee_treatment = if matches!(
+            quote.trade,
+            CurveTrade::SellExactInput { .. } | CurveTrade::SellExactOutput { .. }
+        ) {
             "Receipt is after both fees."
         } else {
             "Spend includes the namespace fee."
@@ -119,6 +123,7 @@ pub(super) async fn price(
     let trade = match (args.tokens, args.collateral) {
         (Some(tokens), None) if args.sell => CurveTrade::SellExactInput { tokens },
         (Some(tokens), None) => CurveTrade::BuyExactOutput { tokens },
+        (None, Some(collateral)) if args.sell => CurveTrade::SellExactOutput { collateral },
         (None, Some(collateral)) => CurveTrade::BuyExactInput { collateral },
         _ => eyre::bail!("provide exactly one of --tokens or --collateral"),
     };

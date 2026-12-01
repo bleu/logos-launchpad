@@ -78,6 +78,33 @@ impl SellFeeRate {
             retained_fee,
         })
     }
+
+    /// Finds the smallest gross collateral that pays exactly `net` after both sell fees.
+    pub fn gross_up(self, net: u128, namespace_bps: u16) -> Result<SellCollateralSplit, FeeError> {
+        let combined = u128::from(self.0)
+            .checked_add(u128::from(namespace_bps))
+            .ok_or(FeeError::Arithmetic)?;
+        let divisor = BASIS_POINTS
+            .checked_sub(combined)
+            .filter(|divisor| *divisor > 0)
+            .ok_or(FeeError::RateAboveDenominator)?;
+        if net == 0 {
+            return Err(FeeError::InputConsumedByFees);
+        }
+        let mut gross = mul_div(net, BASIS_POINTS, divisor, Rounding::Ceil)
+            .map_err(|_| FeeError::Arithmetic)?;
+        // Separate ceilings can cost one extra unit. Within this many steps the combined net
+        // rises by at least one, and the split net cannot skip the target on the way up.
+        for _ in 0..=BASIS_POINTS {
+            match self.split(gross, namespace_bps) {
+                Ok(split) if split.net == net => return Ok(split),
+                Ok(_) | Err(FeeError::InputConsumedByFees) => {}
+                Err(error) => return Err(error),
+            }
+            gross = gross.checked_add(1).ok_or(FeeError::Arithmetic)?;
+        }
+        Err(FeeError::Arithmetic)
+    }
 }
 
 impl FeeRate {

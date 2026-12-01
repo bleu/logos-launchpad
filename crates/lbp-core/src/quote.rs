@@ -34,10 +34,43 @@ impl QuoteRequest {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum ActorTradeRequest {
+    Snapshot(QuoteRequest),
+    SellExactOutput {
+        collateral_out: u128,
+        max_tokens_in: u128,
+    },
+}
+
+impl From<QuoteRequest> for ActorTradeRequest {
+    fn from(request: QuoteRequest) -> Self {
+        Self::Snapshot(request)
+    }
+}
+
+impl ActorTradeRequest {
+    fn is_sell(self) -> bool {
+        match self {
+            Self::Snapshot(request) => request.is_sell(),
+            Self::SellExactOutput { .. } => true,
+        }
+    }
+}
+
 /// Quote a snapshot. The actor still checks authority, live freeze, custody and inclusion bounds.
 pub fn quote_trade(
     state: &PoolAccount,
     request: QuoteRequest,
+    namespace_bps: u16,
+    pricing_time: u64,
+) -> Result<TradeQuote, Error> {
+    quote_actor_trade(state, request.into(), namespace_bps, pricing_time)
+}
+
+pub(crate) fn quote_actor_trade(
+    state: &PoolAccount,
+    request: ActorTradeRequest,
     namespace_bps: u16,
     pricing_time: u64,
 ) -> Result<TradeQuote, Error> {
@@ -82,10 +115,10 @@ pub fn quote_trade(
         None
     };
     let quote = match request {
-        QuoteRequest::BuyExactInput {
+        ActorTradeRequest::Snapshot(QuoteRequest::BuyExactInput {
             collateral_in,
             min_tokens_out,
-        } => {
+        }) => {
             let collateral = rate.split(collateral_in).map_err(fee_error)?;
             let out = if let Some((coll_w, token_w)) = weights {
                 try_calc_out_given_in(
@@ -111,10 +144,10 @@ pub fn quote_trade(
                 retained_fee: 0,
             }
         }
-        QuoteRequest::BuyExactOutput {
+        ActorTradeRequest::Snapshot(QuoteRequest::BuyExactOutput {
             tokens_out,
             max_collateral_in,
-        } => {
+        }) => {
             let net = if let Some((coll_w, token_w)) = weights {
                 try_calc_in_given_out(
                     state.recorded_collateral,
@@ -140,10 +173,10 @@ pub fn quote_trade(
                 retained_fee: 0,
             }
         }
-        QuoteRequest::SellExactInput {
+        ActorTradeRequest::Snapshot(QuoteRequest::SellExactInput {
             tokens_in,
             min_collateral_out,
-        } => {
+        }) => {
             let gross = if let Some((coll_w, token_w)) = weights {
                 try_calc_out_given_in(
                     state.remaining_inventory,
@@ -161,6 +194,37 @@ pub fn quote_trade(
                 .split(gross, namespace_bps)
                 .map_err(fee_error)?;
             if collateral.net < min_collateral_out {
+                return Err(Error::Slippage);
+            }
+            TradeQuote {
+                amount_in: tokens_in,
+                amount_out: collateral.net,
+                gross_collateral: collateral.gross,
+                net_collateral: collateral.net,
+                protocol_fee: collateral.protocol_fee,
+                retained_fee: collateral.retained_fee,
+            }
+        }
+        ActorTradeRequest::SellExactOutput {
+            collateral_out,
+            max_tokens_in,
+        } => {
+            let collateral = SellFeeRate::new(state.sell_fee_bps)
+                .and_then(|rate| rate.gross_up(collateral_out, namespace_bps))
+                .map_err(fee_error)?;
+            let tokens_in = if let Some((coll_w, token_w)) = weights {
+                try_calc_in_given_out(
+                    state.remaining_inventory,
+                    token_w,
+                    state.recorded_collateral,
+                    coll_w,
+                    collateral.gross,
+                )
+                .map_err(math_error)?
+            } else {
+                state.price.sell_amount_in(collateral.gross)?
+            };
+            if tokens_in > max_tokens_in {
                 return Err(Error::Slippage);
             }
             TradeQuote {

@@ -34,6 +34,36 @@ fn curve_exact_input_keeps_token_direction_and_minimum_output_on_wire() {
 }
 
 #[test]
+fn curve_exact_output_sell_keeps_net_collateral_and_maximum_tokens_on_wire() {
+    assert_wire(
+        curve_core::Message::Execute {
+            pool: AccountId::new([3; 32]),
+            instruction: Box::new(curve_core::Message::SellExactOutput {
+                amount_out: 40,
+                max_amount_in: 100,
+                now: 9,
+            }),
+        },
+        concat!(
+            "07",
+            "0303030303030303030303030303030303030303030303030303030303030303",
+            "12",
+            "28000000000000000000000000000000",
+            "64000000000000000000000000000000",
+            "0900000000000000"
+        ),
+    );
+    assert_eq!(
+        variant("curve", "Message", "SellExactOutput"),
+        json!({"tag":18,"name":"SellExactOutput","fields":[
+            {"name":"amount_out","type":"u128"},
+            {"name":"max_amount_in","type":"u128"},
+            {"name":"now","type":"u64"}
+        ]})
+    );
+}
+
+#[test]
 fn curve_fee_collection_has_no_caller_selected_treasury_on_wire() {
     assert_wire(curve_core::Message::CollectFees, "03");
     assert_eq!(

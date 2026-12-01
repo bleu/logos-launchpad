@@ -36,7 +36,8 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Settlement | Post-close collection of remaining fees and permitted transfers of allocations or proceeds. |
 | Ending policy | Immutable `Manual`, `Scheduled`, `Depletion` or `Either` rule. Supported choices depend on the sale type. |
 | Pause policy | Immutable choice to disable pause or allow the creator or direct pool owner to stop and resume trades. |
-| Trade mode | Immutable `BuyOnly` or `BuyAndSell` choice for a factory sale. Both allow exact-input and exact-output buys; the latter also allows exact-input sells. |
+| Trade mode | Immutable factory sale rule. `BuyOnly` permits both buy forms. `BuyAndSell` also permits both sell forms. See [trade modes](docs/adr/0021-modes-and-open-limits.md#sale-modes). |
+| Exact-output sell | Trade that pays a specified net collateral amount and caps the launch-token debit. |
 | Graduation hook | Public post-close call to an adapter saved at creation. |
 | Adapter custody | Adapter-owned PDA whose canonical ATAs receive hook payouts. |
 | Sale event | Versioned public program output for a committed change. It identifies the namespace, pricing engine and pool or launch. It does not prove indexer delivery or stored history. |

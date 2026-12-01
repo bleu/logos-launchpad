@@ -84,6 +84,8 @@ pub enum ClientError {
     #[error("cannot quote sale: {0}")]
     #[strum(serialize = "quote_sell")]
     QuoteSell(#[source] pool::SwapError),
+    #[error("cannot quote an exact collateral receipt: {0}")]
+    QuoteSellExactOutput(#[source] pool::SwapError),
     #[error("cannot quote collateral purchase: {0}")]
     #[strum(serialize = "quote_buy_with_collateral")]
     QuoteBuyWithCollateral(#[source] pool::SwapError),

@@ -39,6 +39,8 @@ mod distribution;
 mod event_fixture;
 #[path = "actor_sale/events.rs"]
 mod events;
+#[path = "actor_sale/exact_output_sells.rs"]
+mod exact_output_sells;
 #[path = "actor_sale/fixed_factory.rs"]
 mod fixed_factory;
 #[path = "actor_sale/graduation.rs"]

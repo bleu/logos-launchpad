@@ -145,6 +145,34 @@ async fn price_quotes_a_sell_with_the_requested_slippage() {
     assert_eq!(transport.sent_count(), 0);
 }
 
+#[tokio::test]
+async fn price_quotes_an_exact_collateral_receipt_without_opening_a_wallet() {
+    let transport = trade_fixture();
+    let mut args = trade_args("price");
+    args.extend(["--sell", "--collateral", "40", "--slippage-bps", "1000"].map(str::to_owned));
+    let mut output = Vec::new();
+    let code = run_command::<_, FixtureTransport>(
+        Cli::try_parse_from(args).unwrap(),
+        || Ok(transport.clone()),
+        || panic!("price must not open a wallet"),
+        &mut output,
+        &mut Vec::new(),
+        |_| panic!("price must not ask for trade approval"),
+    )
+    .await
+    .unwrap();
+
+    let quote: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(code, 0, "{quote}");
+    assert_eq!(quote["operation"], "sell_exact_output");
+    assert_eq!(quote["amount_in"], 93);
+    assert_eq!(quote["amount_out"], 40);
+    assert_eq!(quote["slippage_bps"], 1000);
+    assert_eq!(quote["max_amount_in"], 102);
+    assert!(quote.get("min_amount_out").is_none());
+    assert_eq!(transport.sent_count(), 0);
+}
+
 fn write_args(command: &str, path: &std::path::Path, participant: lee::AccountId) -> Vec<String> {
     let mut args = trade_args(command);
     let path = path.to_str().unwrap();
@@ -515,7 +543,19 @@ async fn pending_trade_reports_the_original_submission_without_repeating_it() {
 async fn invalid_trades_stop_before_review_and_report_why() {
     use factory_core::TradeMode::{BuyAndSell, BuyOnly};
 
-    let cases: [(_, _, &[&str], _); 5] = [
+    let cases: [(_, _, &[&str], _); 7] = [
+        (
+            BuyAndSell,
+            "sell",
+            &["--collateral", "96"],
+            "collateral_reserve_overshoot",
+        ),
+        (
+            BuyAndSell,
+            "sell",
+            &["--collateral", "40", "--max-tokens", "92"],
+            "slippage_cap",
+        ),
         (
             BuyOnly,
             "sell",
@@ -613,14 +653,140 @@ fn buy_rejects_missing_or_conflicting_amount_flags() {
     }
 }
 
-#[test]
-fn sell_does_not_accept_a_fixed_collateral_receipt() {
-    let mut args = write_args("sell", std::path::Path::new("guest.elf"), id(10));
-    args.extend(["--collateral", "40", "--max-tokens", "100"].map(str::to_owned));
-    assert_eq!(
-        Cli::try_parse_from(args).unwrap_err().kind(),
-        clap::error::ErrorKind::UnknownArgument
+#[tokio::test]
+async fn exact_output_sell_sends_the_reviewed_cap_once_after_a_fee_change() {
+    use launchpad_client::{ClientError, CurveTrade, TradeLimit, quote_curve_trade};
+
+    let (mut transport, home, path) = write_setup();
+    let hash = HashType([48; 32]);
+    transport.acknowledge(
+        hash,
+        Some(TransactionReceipt {
+            success: false,
+            ..TransactionReceipt::EXEMPT
+        }),
     );
+    let (wallet, participant) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let mut args = write_args("sell", &path, participant);
+    args.extend(["--collateral", "40", "--max-tokens", "100"].map(str::to_owned));
+    let mut output = Vec::new();
+    let flushed = Cell::new(false);
+    let mut review = ReviewOutput {
+        bytes: Vec::new(),
+        flushed: &flushed,
+    };
+    let code = run_command::<FixtureTransport, _>(
+        Cli::try_parse_from(args).unwrap(),
+        || panic!("sell must quote through the write wallet client"),
+        || Ok(wallet),
+        &mut output,
+        &mut review,
+        |_| {
+            assert!(flushed.get());
+            assert_eq!(transport.sent_count(), 0);
+            let (actor, bytes) = namespace_config(1_000);
+            transport.save_live(actor, bytes);
+            Ok(true)
+        },
+    )
+    .await
+    .unwrap();
+
+    let result: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(code, 1, "{result}");
+    assert_eq!(result["status"], "reverted");
+    let preview = String::from_utf8(review.bytes).unwrap();
+    assert!(preview.contains("Spend 93 launch tokens; receive 40 collateral"));
+    assert!(preview.contains("Receipt is after both fees"));
+    assert!(preview.contains("Maximum spend: 100 launch tokens (explicit limit)"));
+    assert_eq!(transport.sent_count(), 1);
+    assert!(matches!(
+        sent_instruction(&transport, hash).await,
+        curve_core::Message::SellExactOutput {
+            amount_out: 40,
+            max_amount_in: 100,
+            ..
+        }
+    ));
+    assert!(matches!(
+        quote_curve_trade(
+            &transport,
+            curve_sale(),
+            CurveTrade::SellExactOutput { collateral: 40 },
+            Some(TradeLimit::Absolute(100)),
+            1,
+        )
+        .await,
+        Err(ClientError::QuoteSellExactOutput(
+            pool::SwapError::SlippageExceeded
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn exact_output_sell_uses_the_cap_from_the_requested_slippage() {
+    let (mut transport, home, path) = write_setup();
+    let hash = HashType([49; 32]);
+    transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+    let (wallet, participant) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let mut args = write_args("sell", &path, participant);
+    args.extend(["--collateral", "40", "--slippage-bps", "1000", "--yes"].map(str::to_owned));
+    let mut output = Vec::new();
+    let mut review = Vec::new();
+    let code = run_command::<FixtureTransport, _>(
+        Cli::try_parse_from(args).unwrap(),
+        || panic!("sell must quote through the write wallet client"),
+        || Ok(wallet),
+        &mut output,
+        &mut review,
+        |_| panic!("--yes must skip the prompt"),
+    )
+    .await
+    .unwrap();
+
+    let result: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(code, 0, "{result}");
+    assert!(
+        String::from_utf8(review)
+            .unwrap()
+            .contains("Maximum spend: 102 launch tokens (1000 bps slippage)")
+    );
+    assert_eq!(transport.sent_count(), 1);
+    assert!(matches!(
+        sent_instruction(&transport, hash).await,
+        curve_core::Message::SellExactOutput {
+            amount_out: 40,
+            max_amount_in: 102,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn sell_rejects_missing_or_conflicting_amount_flags() {
+    use clap::error::ErrorKind::{ArgumentConflict, MissingRequiredArgument};
+
+    let cases: &[(&[&str], _)] = &[
+        (&[], MissingRequiredArgument),
+        (&["--tokens", "100", "--collateral", "40"], ArgumentConflict),
+        (
+            &["--tokens", "100", "--max-tokens", "110"],
+            ArgumentConflict,
+        ),
+        (
+            &["--collateral", "40", "--min-collateral", "30"],
+            ArgumentConflict,
+        ),
+    ];
+    for &(flags, expected) in cases {
+        let mut args = write_args("sell", std::path::Path::new("guest.elf"), id(10));
+        args.extend(flags.iter().copied().map(str::to_owned));
+        assert_eq!(
+            Cli::try_parse_from(args).unwrap_err().kind(),
+            expected,
+            "{flags:?}"
+        );
+    }
 }
 
 #[test]
@@ -631,6 +797,7 @@ fn numeric_limits_conflict_with_slippage_for_each_trade_form() {
         ("buy", "--tokens", "--max-collateral"),
         ("buy", "--collateral", "--min-tokens"),
         ("sell", "--tokens", "--min-collateral"),
+        ("sell", "--collateral", "--max-tokens"),
     ] {
         let mut args = write_args(command, std::path::Path::new("guest.elf"), id(10));
         args.extend([input, "100", absolute, "50", "--slippage-bps", "100"].map(str::to_owned));

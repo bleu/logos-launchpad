@@ -7,8 +7,10 @@ use crate::{
     BuyPolicy, ClientError, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale,
     ProgramHandle, PublicInvocation, PublicWriteWallet, Result, build_buy_invocation,
     build_buy_with_collateral_invocation, build_sell_invocation,
-    curve::{read_curve_config, read_factory_pool},
-    quote_buy, quote_buy_with_collateral, quote_sell, submit_public_invocation,
+    curve::{build_sell_exact_output_invocation, read_curve_config, read_factory_pool},
+    quote_buy, quote_buy_with_collateral, quote_sell,
+    quotes::quote_sell_exact_output,
+    submit_public_invocation,
     wallet_ops::read_clock_block_id,
 };
 
@@ -20,11 +22,21 @@ pub enum CurveTrade {
     BuyExactOutput { tokens: u128 },
     BuyExactInput { collateral: u128 },
     SellExactInput { tokens: u128 },
+    SellExactOutput { collateral: u128 },
+}
+
+impl CurveTrade {
+    fn is_buy(self) -> bool {
+        matches!(
+            self,
+            Self::BuyExactOutput { .. } | Self::BuyExactInput { .. }
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TradeLimit {
-    /// Maximum input for an exact-output buy, minimum receipt for an exact-input trade.
+    /// Maximum input for an exact-output trade, minimum receipt for an exact-input trade.
     Absolute(u128),
     SlippageBps(u16),
 }
@@ -69,9 +81,7 @@ async fn observe_trade(
     }
     let pool = read_factory_pool(client, sale).await?;
     let config = read_curve_config(sale.namespace, client, sale.curve_program_id).await?;
-    let observed_block = if !matches!(trade, CurveTrade::SellExactInput { .. })
-        && pool.block_allocation.limit.is_some()
-    {
+    let observed_block = if trade.is_buy() && pool.block_allocation.limit.is_some() {
         Some(read_clock_block_id(client).await?)
     } else {
         None
@@ -84,6 +94,9 @@ async fn observe_trade(
             quote_buy_with_collateral(&pool, &config, collateral, now, observed_block)?
         }
         CurveTrade::SellExactInput { tokens } => quote_sell(&pool, &config, tokens, now)?,
+        CurveTrade::SellExactOutput { collateral } => {
+            quote_sell_exact_output(&pool, &config, collateral, now)?
+        }
     };
     let bound = resolve_bound(trade, &amounts, limit)?;
     Ok((
@@ -129,9 +142,7 @@ pub async fn prepare_curve_trade(
     now: u64,
 ) -> Result<PreparedCurveTrade> {
     let (quote, buy_policy) = observe_trade(client, sale, trade, limit, now).await?;
-    if !matches!(trade, CurveTrade::SellExactInput { .. })
-        && matches!(buy_policy, BuyPolicy::Allowlist(_))
-    {
+    if trade.is_buy() && matches!(buy_policy, BuyPolicy::Allowlist(_)) {
         return Err(ClientError::TradeMembershipRequired);
     }
     let bound = match quote.bound {
@@ -167,6 +178,15 @@ pub async fn prepare_curve_trade(
             },
             now,
         ),
+        CurveTrade::SellExactOutput { collateral } => build_sell_exact_output_invocation(
+            sale,
+            participant,
+            ExactOutputTradeTerms {
+                amount_out: collateral,
+                max_amount_in: bound,
+            },
+            now,
+        ),
     };
     Ok(PreparedCurveTrade { quote, invocation })
 }
@@ -176,7 +196,10 @@ fn resolve_bound(
     amounts: &pool::SwapOutcome,
     limit: TradeLimit,
 ) -> Result<TradeBound> {
-    let exact_output = matches!(trade, CurveTrade::BuyExactOutput { .. });
+    let exact_output = matches!(
+        trade,
+        CurveTrade::BuyExactOutput { .. } | CurveTrade::SellExactOutput { .. }
+    );
     let amount = match limit {
         TradeLimit::Absolute(amount) => amount,
         TradeLimit::SlippageBps(bps) => {
@@ -201,7 +224,10 @@ fn resolve_bound(
         CurveTrade::SellExactInput { .. } if amounts.amount_out < amount => {
             Err(ClientError::QuoteSell(exceeded))
         }
-        CurveTrade::BuyExactOutput { .. } => Ok(TradeBound::MaxInput(amount)),
+        CurveTrade::SellExactOutput { .. } if amounts.amount_in > amount => {
+            Err(ClientError::QuoteSellExactOutput(exceeded))
+        }
+        _ if exact_output => Ok(TradeBound::MaxInput(amount)),
         _ => Ok(TradeBound::MinOutput(amount)),
     }
 }

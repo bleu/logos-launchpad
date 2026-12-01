@@ -208,6 +208,15 @@ pub enum Message {
         amount_in: u128,
         min_amount_out: u128,
     },
+    SellExactOutput {
+        amount_out: u128,
+        max_amount_in: u128,
+        now: u64,
+    },
+    SellWeightedExactOutput {
+        amount_out: u128,
+        max_amount_in: u128,
+    },
 }
 pub type Instruction = Message;
 
@@ -948,6 +957,8 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                         | Message::BuyWeightedExactOutput { .. }
                         | Message::SellExactInput { .. }
                         | Message::SellWeightedExactInput { .. }
+                        | Message::SellExactOutput { .. }
+                        | Message::SellWeightedExactOutput { .. }
                 )
             {
                 return Err(Error::Unauthorized);
@@ -963,6 +974,8 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
         | Message::BuyWeightedExactOutput { .. }
         | Message::SellExactInput { .. }
         | Message::SellWeightedExactInput { .. }
+        | Message::SellExactOutput { .. }
+        | Message::SellWeightedExactOutput { .. }
         | Message::SettleFixedPrice { .. }
         | Message::CollectFees => trading::begin(input, message),
         Message::SetWeightedPaused { paused } => {

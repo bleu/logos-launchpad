@@ -8,7 +8,7 @@ use lee_core::{
     account::Actor,
     program::{ReceiveInput, Response, SyncMessage},
 };
-use pool::{ExactInputSwap, ExactOutputSwap, TokenSide};
+use pool::{ExactInputSwap, ExactOutputSell, ExactOutputSwap, TokenSide};
 use sale_policy::events::{SaleEventKindV1, TradeFormV1};
 
 pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> {
@@ -34,17 +34,18 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
             token_in,
             membership,
             ..
-        } => (token_in, membership),
+        } => (*token_in, membership.as_ref()),
+        Message::SellExactOutput { .. } => (state.token0_definition_id, None),
         _ => return Err(Error::InvalidMessage),
     };
-    if *token_in == state.token1_definition_id {
+    if token_in == state.token1_definition_id {
         state
             .buy_policy
-            .admit(sender.account_id.value(), membership.as_ref())
+            .admit(sender.account_id.value(), membership)
             .map_err(|_| Error::Unauthorized)?;
     }
     let mut queries = vec![Query::Namespace, Query::Vault0, Query::Vault1];
-    if *token_in == state.token1_definition_id && state.block_allocation.limit.is_some() {
+    if token_in == state.token1_definition_id && state.block_allocation.limit.is_some() {
         queries.push(Query::AllocationBlock);
     }
     Pending::new(state, message, sender.account_id, queries).advance(input.receiver)
@@ -104,6 +105,11 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
     let (token_in, now, form) = match pending.message {
         Message::SwapExactInput { token_in, now, .. } => (token_in, now, TradeFormV1::ExactInput),
         Message::SwapExactOutput { token_in, now, .. } => (token_in, now, TradeFormV1::ExactOutput),
+        Message::SellExactOutput { now, .. } => (
+            pending.state.token0_definition_id,
+            now,
+            TradeFormV1::ExactOutput,
+        ),
         _ => return Err(Error::InvalidMessage),
     };
     let (side, token_out) = if token_in == pending.state.token0_definition_id {
@@ -148,6 +154,16 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
             amount_out,
             max_amount_in,
             pool_fee_bps: 0,
+            protocol_fee_bps: config.protocol_fee_bps,
+            now,
+        }),
+        Message::SellExactOutput {
+            amount_out,
+            max_amount_in,
+            ..
+        } => pending.state.pool.sell_exact_output(ExactOutputSell {
+            amount_out,
+            max_amount_in,
             protocol_fee_bps: config.protocol_fee_bps,
             now,
         }),
