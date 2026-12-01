@@ -34,7 +34,7 @@ The admin app handles namespace administration. The configured-sales app handles
 | Purchase limit per block | Optional | Optional | Optional |
 | Overview | [Fixed-price and weighted sales](lbp-contract.md) | [Bonding-curve sale](curve-contract.md) | [Fixed-price and weighted sales](lbp-contract.md) |
 
-All three factory engines support `BuyOnly` or `BuyAndSell`. Permitted sells use exact input. Namespace fees use collateral buy input or sell output. Selected depletion is final; `Scheduled` waits for its end even when inventory is empty. See [trade modes](../adr/0021-modes-and-open-limits.md), [fees](../adr/0015-fee-accounting.md) and [ending rules](../adr/0025-sale-closing.md).
+All three factory engines support `BuyOnly` or `BuyAndSell`. Where sells are permitted, the programs accept either a fixed launch-token debit or a fixed net collateral receipt with a launch-token cap. See [trade modes](../adr/0021-modes-and-open-limits.md) and [client scope and trade limits](../adr/0017-quotes-and-slippage.md). Namespace fees use collateral buy input or sell output. Selected depletion is final; `Scheduled` waits for its end even when inventory is empty. See [fees](../adr/0015-fee-accounting.md) and [ending rules](../adr/0025-sale-closing.md).
 
 See the architecture [creation and private-purchase sequences](../architecture/sequence-diagrams/README.md) for flows. Fee collection can run before settlement. A sale does not need a final trade to reach its scheduled end.
 

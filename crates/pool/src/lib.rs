@@ -118,6 +118,14 @@ pub struct ExactOutputSwap {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ExactOutputSell {
+    pub amount_out: u128,
+    pub max_amount_in: u128,
+    pub protocol_fee_bps: u16,
+    pub now: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeeSide {
     Input,
     Output,
@@ -280,7 +288,7 @@ impl Pool {
         if effective_input == 0 {
             return Err(SwapError::InputConsumedByFees);
         }
-        let (virtual_in, virtual_out, real_in, real_out) = self.reserves(token_in);
+        let (virtual_in, virtual_out, _, _) = self.reserves(token_in);
         let amount_out = curve_math::exact_input_amount_out_floor(
             virtual_in,
             virtual_out,
@@ -311,6 +319,80 @@ impl Pool {
         if recipient_amount_out < min_amount_out {
             return Err(SwapError::SlippageExceeded);
         }
+        self.apply_swap(
+            token_in,
+            SwapOutcome {
+                amount_in,
+                effective_amount_in: effective_input,
+                raw_amount_out: amount_out,
+                amount_out: recipient_amount_out,
+                protocol_fee,
+                retained_fee,
+                protocol_fee_side,
+            },
+        )
+    }
+
+    pub fn sell_exact_output(
+        &mut self,
+        request: ExactOutputSell,
+    ) -> Result<SwapOutcome, SwapError> {
+        let ExactOutputSell {
+            amount_out,
+            max_amount_in,
+            protocol_fee_bps,
+            now,
+        } = request;
+        self.ensure_swappable(now)?;
+        if amount_out == 0 {
+            return Err(SwapError::ZeroAmount);
+        }
+        let split = SellFeeRate::new(self.sell_fee_bps)
+            .and_then(|rate| rate.gross_up(amount_out, protocol_fee_bps))
+            .map_err(map_fee_error)?;
+        if split.gross > self.real_reserve1 {
+            return Err(SwapError::InsufficientRealOutputReserve);
+        }
+        let amount_in = curve_math::exact_output_amount_in_ceil(
+            self.virtual_reserve0,
+            self.virtual_reserve1,
+            self.k,
+            split.gross,
+        )
+        .map_err(|_| SwapError::Arithmetic)?;
+        if amount_in == 0 {
+            return Err(SwapError::InputTooSmall);
+        }
+        if amount_in > max_amount_in {
+            return Err(SwapError::SlippageExceeded);
+        }
+        self.apply_swap(
+            TokenSide::Token0,
+            SwapOutcome {
+                amount_in,
+                effective_amount_in: amount_in,
+                raw_amount_out: split.gross,
+                amount_out: split.net,
+                protocol_fee: split.protocol_fee,
+                retained_fee: split.retained_fee,
+                protocol_fee_side: FeeSide::Output,
+            },
+        )
+    }
+
+    fn apply_swap(
+        &mut self,
+        token_in: TokenSide,
+        outcome: SwapOutcome,
+    ) -> Result<SwapOutcome, SwapError> {
+        let SwapOutcome {
+            effective_amount_in: effective_input,
+            raw_amount_out: amount_out,
+            protocol_fee,
+            retained_fee,
+            ..
+        } = outcome;
+        let (virtual_in, virtual_out, real_in, real_out) = self.reserves(token_in);
         if amount_out > real_out {
             return Err(SwapError::InsufficientRealOutputReserve);
         }
@@ -321,7 +403,7 @@ impl Pool {
             .checked_sub(amount_out)
             .and_then(|reserve| reserve.checked_add(retained_fee))
             .ok_or(SwapError::Arithmetic)?;
-        let new_k = if is_buy {
+        let new_k = if token_in == TokenSide::Token1 {
             self.k
         } else {
             new_virtual_in
@@ -363,15 +445,7 @@ impl Pool {
         self.k = new_k;
         self.fees_accrued = fees_accrued;
         self.close_if_depleted();
-        Ok(SwapOutcome {
-            amount_in,
-            effective_amount_in: effective_input,
-            raw_amount_out: amount_out,
-            amount_out: recipient_amount_out,
-            protocol_fee,
-            retained_fee,
-            protocol_fee_side,
-        })
+        Ok(outcome)
     }
 
     pub fn swap_exact_output(

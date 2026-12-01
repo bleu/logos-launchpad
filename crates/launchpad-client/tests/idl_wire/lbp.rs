@@ -612,6 +612,63 @@ fn weighted_pool_binds_the_split_and_keeps_seed_in_recorded_collateral() {
 }
 
 #[test]
+fn fixed_price_exact_output_sell_keeps_net_collateral_and_maximum_tokens_on_wire() {
+    assert_wire(
+        lbp_core::Message::Execute {
+            pool: AccountId::new([3; 32]),
+            instruction: Box::new(lbp_core::Message::SellExactOutput {
+                amount_out: 40,
+                max_amount_in: 100,
+                now: 9,
+            }),
+        },
+        concat!(
+            "06",
+            "0303030303030303030303030303030303030303030303030303030303030303",
+            "14",
+            "28000000000000000000000000000000",
+            "64000000000000000000000000000000",
+            "0900000000000000"
+        ),
+    );
+    assert_eq!(
+        variant("lbp", "Message", "SellExactOutput"),
+        json!({"tag":20,"name":"SellExactOutput","fields":[
+            {"name":"amount_out","type":"u128"},
+            {"name":"max_amount_in","type":"u128"},
+            {"name":"now","type":"u64"}
+        ]})
+    );
+}
+
+#[test]
+fn weighted_exact_output_sell_has_no_caller_time_on_wire() {
+    assert_wire(
+        lbp_core::Message::Execute {
+            pool: AccountId::new([3; 32]),
+            instruction: Box::new(lbp_core::Message::SellWeightedExactOutput {
+                amount_out: 40,
+                max_amount_in: 100,
+            }),
+        },
+        concat!(
+            "06",
+            "0303030303030303030303030303030303030303030303030303030303030303",
+            "15",
+            "28000000000000000000000000000000",
+            "64000000000000000000000000000000"
+        ),
+    );
+    assert_eq!(
+        variant("lbp", "Message", "SellWeightedExactOutput"),
+        json!({"tag":21,"name":"SellWeightedExactOutput","fields":[
+            {"name":"amount_out","type":"u128"},
+            {"name":"max_amount_in","type":"u128"}
+        ]})
+    );
+}
+
+#[test]
 fn lbp_sells_append_tags_without_membership_or_weighted_caller_time() {
     for (message, name, tag, timed) in [
         (

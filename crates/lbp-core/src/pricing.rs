@@ -23,6 +23,16 @@ impl FixedPrice {
         .map_err(pricing_error)
     }
 
+    pub(crate) fn sell_amount_in(self, collateral: u128) -> Result<u128, Error> {
+        mul_div(
+            collateral,
+            self.token_units,
+            self.collateral_units,
+            Rounding::Ceil,
+        )
+        .map_err(pricing_error)
+    }
+
     pub(crate) fn amount_in(self, tokens: u128) -> Result<u128, Error> {
         mul_div(
             tokens,

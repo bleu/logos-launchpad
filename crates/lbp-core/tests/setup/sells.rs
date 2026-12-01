@@ -5,6 +5,128 @@ use lbp_core::{FixedPrice, Message, handle};
 use lee_core::account::Actor;
 
 #[test]
+fn fixed_exact_output_sell_pays_requested_collateral_not_the_forward_quote() {
+    use curve_core::events::{SaleEventKindV1, TradeFormV1};
+    let (input, mut state) = funded();
+    state.trade_mode = lbp_core::TradeMode::BuyAndSell;
+    state.price = FixedPrice {
+        collateral_units: 3,
+        token_units: 1,
+    };
+    state.recorded_collateral = 100;
+    state.sell_fee_bps = 250;
+    let response = operation(
+        &input,
+        &state,
+        Message::SellExactOutput {
+            amount_out: 2,
+            max_amount_in: 2,
+            now: 100,
+        },
+        config(250, id(43), false),
+        [100, 800, 2],
+    )
+    .unwrap();
+
+    assert!(matches!(
+        sale_events(&response)[0].kind,
+        SaleEventKindV1::Trade {
+            form: TradeFormV1::ExactOutput,
+            amount_in: 2,
+            gross_output: 4,
+            amount_out: 2,
+            fee_amount: 1,
+            retained_fee: 1,
+            ..
+        }
+    ));
+    let payout: lez_compat_core::token::Message =
+        borsh::from_slice(&response.sync_messages[1].message).unwrap();
+    assert_eq!(
+        payout,
+        lez_compat_core::token::Message::Transfer {
+            definition: id(42),
+            recipient: id(50),
+            amount: 2,
+        }
+    );
+}
+
+#[test]
+fn fixed_exact_output_sell_requires_sell_mode_cap_and_recorded_gross_collateral() {
+    use lbp_core::{Error, TradeMode};
+
+    let (input, mut state) = funded();
+    state.sell_fee_bps = 250;
+    state.accrued_fees = 10;
+    // Net 2 needs gross 4 and a debit of 3 tokens at the saved 3:2 price.
+    for (mode, reserve, cap, expected) in [
+        (
+            TradeMode::BuyOnly,
+            4,
+            3,
+            Some(Error::TradeDirectionUnsupported),
+        ),
+        (TradeMode::BuyAndSell, 3, 3, Some(Error::Underfunded)),
+        (TradeMode::BuyAndSell, 4, 2, Some(Error::Slippage)),
+        (TradeMode::BuyAndSell, 4, 3, None),
+    ] {
+        state.trade_mode = mode;
+        state.recorded_collateral = reserve;
+        assert_eq!(
+            operation(
+                &input,
+                &state,
+                Message::SellExactOutput {
+                    amount_out: 2,
+                    max_amount_in: cap,
+                    now: 100,
+                },
+                config(250, id(43), false),
+                [100, 800, 3],
+            )
+            .err(),
+            expected,
+            "{mode:?}, recorded collateral {reserve}, cap {cap}"
+        );
+    }
+}
+
+#[test]
+fn fixed_exact_output_sell_handles_combined_fees_near_the_limit() {
+    use curve_core::events::SaleEventKindV1;
+    let (input, mut state) = funded();
+    state.trade_mode = lbp_core::TradeMode::BuyAndSell;
+    state.recorded_collateral = 6667;
+    state.sell_fee_bps = 9997;
+    let run = |fee_bps| {
+        operation(
+            &input,
+            &state,
+            Message::SellExactOutput {
+                amount_out: 1,
+                max_amount_in: 4445,
+                now: 100,
+            },
+            config(fee_bps, id(43), false),
+            [6667, 800, 4445],
+        )
+    };
+    let response = run(1).unwrap();
+    assert!(matches!(
+        sale_events(&response)[0].kind,
+        SaleEventKindV1::Trade {
+            gross_output: 6667,
+            amount_out: 1,
+            fee_amount: 1,
+            retained_fee: 6665,
+            ..
+        }
+    ));
+    assert_eq!(run(3).err(), Some(lbp_core::Error::InvalidFee));
+}
+
+#[test]
 fn fixed_sells_use_reverse_floor_and_record_gross_output_fee_separately() {
     use curve_core::events::{SaleEventKindV1, TradeFormV1};
     use lbp_core::{QuoteRequest, quote_trade};

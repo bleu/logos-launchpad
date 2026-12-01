@@ -133,6 +133,11 @@ pub enum Message {
     SetPaused {
         paused: bool,
     },
+    SellExactOutput {
+        amount_out: u128,
+        max_amount_in: u128,
+        now: u64,
+    },
 }
 pub type Instruction = Message;
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -292,6 +297,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                         | Message::SetPaused { .. }
                         | Message::SwapExactInput { .. }
                         | Message::SwapExactOutput { .. }
+                        | Message::SellExactOutput { .. }
                 )
             {
                 return Err(Error::Unauthorized);
@@ -318,9 +324,9 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
         | Message::ClosePool { .. }
         | Message::CollectFees
         | Message::SetPaused { .. } => pool_lifecycle::begin(input, message),
-        Message::SwapExactInput { .. } | Message::SwapExactOutput { .. } => {
-            pool_swap::begin(input, message)
-        }
+        Message::SwapExactInput { .. }
+        | Message::SwapExactOutput { .. }
+        | Message::SellExactOutput { .. } => pool_swap::begin(input, message),
         Message::ActivatePool { .. } => pool_create::activate(input, message),
         Message::CreatePool { .. } => pool_create::begin(input, message),
         Message::TransferEmergencyAuthority { .. } | Message::SetFrozen { .. } => {

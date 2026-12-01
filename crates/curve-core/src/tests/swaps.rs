@@ -7,6 +7,139 @@ use lee_core::account::Actor;
 use lee_core::program::ReceiveInput;
 
 #[test]
+fn direct_pool_exact_output_sell_uses_the_first_gross_that_pays_the_receipt() {
+    let mut state = pool_state();
+    state.allowed_input_token = Some(pool::TokenSide::Token0);
+    state.pool.sell_fee_bps = 250;
+    let mut config = Config::decode(&namespace()).unwrap();
+    config.protocol_fee_bps = 250;
+    let response = answer_reads(
+        start(
+            &state,
+            Message::SellExactOutput {
+                amount_out: 38,
+                max_amount_in: 700,
+                now: 1,
+            },
+        )
+        .unwrap(),
+        &state,
+        borsh::to_vec(&config).unwrap().into(),
+        [800, 100],
+    )
+    .unwrap();
+
+    assert!(matches!(
+        event_kinds(&response).as_slice(),
+        [sale_policy::events::SaleEventKindV1::Trade {
+            form: sale_policy::events::TradeFormV1::ExactOutput,
+            amount_in: 667,
+            gross_output: 40,
+            amount_out: 38,
+            fee_amount: 1,
+            retained_fee: 1,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn exact_output_sell_uses_k_after_a_retained_fee() {
+    let mut state = pool_state();
+    state.pool.sell_fee_bps = 250;
+    let mut config = Config::decode(&namespace()).unwrap();
+    config.protocol_fee_bps = 250;
+    let config: lee_core::account::ActorState = borsh::to_vec(&config).unwrap().into();
+    let sell = |max_amount_in| Message::SellExactOutput {
+        amount_out: 38,
+        max_amount_in,
+        now: 1,
+    };
+    let first = answer_reads(
+        start(&state, sell(667)).unwrap(),
+        &state,
+        config.clone(),
+        [800, 100],
+    )
+    .unwrap();
+    let state = PoolAccount::decode(&first.post_state.unwrap()).unwrap();
+    let second = answer_reads(
+        start(&state, sell(3175)).unwrap(),
+        &state,
+        config,
+        [1467, 62],
+    )
+    .unwrap();
+
+    assert!(matches!(
+        event_kinds(&second).as_slice(),
+        [sale_policy::events::SaleEventKindV1::Trade {
+            amount_in: 3175,
+            amount_out: 38,
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn exact_output_sell_requires_real_reserve_for_the_gross_collateral() {
+    let mut state = pool_state();
+    state.pool.sell_fee_bps = 250;
+    state.pool.fees_accrued = 10;
+    let mut config = Config::decode(&namespace()).unwrap();
+    config.protocol_fee_bps = 250;
+    let message = Message::SellExactOutput {
+        amount_out: 38,
+        max_amount_in: 667,
+        now: 1,
+    };
+    // The receipt and namespace fee fit in 39, but the gross is 40.
+    for (reserve, expected) in [(40, None), (39, Some(crate::Error::InvalidPool))] {
+        state.pool.real_reserve1 = reserve;
+        assert_eq!(
+            answer_reads(
+                start(&state, message.clone()).unwrap(),
+                &state,
+                borsh::to_vec(&config).unwrap().into(),
+                [800, 100],
+            )
+            .err(),
+            expected
+        );
+    }
+}
+
+#[test]
+fn exact_output_sell_keeps_the_approved_cap_after_a_live_fee_change() {
+    let mut state = pool_state();
+    state.pool.sell_fee_bps = 250;
+    let mut config = Config::decode(&namespace()).unwrap();
+    for (fee_bps, cap, expected) in [
+        (250, 667, None),
+        (250, 666, Some(crate::Error::InvalidPool)),
+        (1000, 667, Some(crate::Error::InvalidPool)),
+    ] {
+        config.protocol_fee_bps = fee_bps;
+        let message = Message::SellExactOutput {
+            amount_out: 38,
+            max_amount_in: cap,
+            now: 1,
+        };
+        assert_eq!(
+            answer_reads(
+                start(&state, message).unwrap(),
+                &state,
+                borsh::to_vec(&config).unwrap().into(),
+                [800, 100],
+            )
+            .err(),
+            expected,
+            "namespace fee {fee_bps}, cap {cap}"
+        );
+    }
+}
+
+#[test]
 fn neutral_input_restrictions_apply_to_both_buy_forms_and_sells() {
     let mut state = pool_state();
     state.allowed_input_token = Some(pool::TokenSide::Token0);
@@ -36,26 +169,32 @@ fn neutral_input_restrictions_apply_to_both_buy_forms_and_sells() {
             Err(crate::Error::Restricted)
         ));
     }
+    // Factory BuyOnly pools save this input restriction.
     state.allowed_input_token = Some(pool::TokenSide::Token1);
-    assert!(matches!(
-        answer_reads(
-            start(
+    for message in [
+        Message::SwapExactInput {
+            amount_in: 250,
+            min_amount_out: 0,
+            token_in: TOKEN0,
+            membership: None,
+            now: 1,
+        },
+        Message::SellExactOutput {
+            amount_out: 19,
+            max_amount_in: 250,
+            now: 1,
+        },
+    ] {
+        assert!(matches!(
+            answer_reads(
+                start(&state, message).unwrap(),
                 &state,
-                Message::SwapExactInput {
-                    amount_in: 250,
-                    min_amount_out: 0,
-                    token_in: TOKEN0,
-                    membership: None,
-                    now: 1
-                }
-            )
-            .unwrap(),
-            &state,
-            namespace(),
-            [800, 100]
-        ),
-        Err(crate::Error::Restricted)
-    ));
+                namespace(),
+                [800, 100]
+            ),
+            Err(crate::Error::Restricted)
+        ));
+    }
     state.allowed_input_token = None;
     assert!(
         answer_reads(

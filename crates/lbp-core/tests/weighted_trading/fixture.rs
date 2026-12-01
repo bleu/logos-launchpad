@@ -206,7 +206,9 @@ pub(super) fn operation_at(
             id(50),
             if matches!(
                 message,
-                Message::SellExactInput { .. } | Message::SellWeightedExactInput { .. }
+                Message::SellExactInput { .. }
+                    | Message::SellWeightedExactInput { .. }
+                    | Message::SellWeightedExactOutput { .. }
             ) {
                 id(41)
             } else {

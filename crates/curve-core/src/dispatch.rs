@@ -95,9 +95,9 @@ impl Pending {
         self.state.validate_address(receiver)?;
         let Some(query) = self.queries.first() else {
             return match self.message {
-                Message::SwapExactInput { .. } | Message::SwapExactOutput { .. } => {
-                    crate::pool_swap::finish(self, receiver)
-                }
+                Message::SwapExactInput { .. }
+                | Message::SwapExactOutput { .. }
+                | Message::SellExactOutput { .. } => crate::pool_swap::finish(self, receiver),
                 Message::WithdrawReserves { .. }
                 | Message::ClosePool { .. }
                 | Message::SetPaused { .. }

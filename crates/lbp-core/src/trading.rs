@@ -1,5 +1,6 @@
+use crate::QuoteRequest;
+use crate::quote::{ActorTradeRequest, quote_actor_trade};
 use crate::{Error, Message, PoolAccount, PoolMode, compute_pool_pda_seed};
-use crate::{QuoteRequest, quote_trade};
 use borsh::{BorshDeserialize, BorshSerialize};
 use curve_core::events::{SaleEventKindV1, SettlementStepV1, TradeFormV1};
 use curve_core::{Config, TOKEN_PROGRAM_ACCOUNT_ID};
@@ -64,6 +65,7 @@ impl Pending {
                 Message::BuyWeightedExactInput { .. }
                     | Message::BuyWeightedExactOutput { .. }
                     | Message::SellWeightedExactInput { .. }
+                    | Message::SellWeightedExactOutput { .. }
             )
         {
             return Ok(
@@ -203,14 +205,15 @@ impl Pending {
         }
         validate_trade_window(&self.state, &self.message)?;
         let request = quote_request(&self.message)?;
-        let sell = request.is_sell();
+        let sell = is_sell(&self.message);
         let pricing_time = match self.message {
             Message::BuyExactInput { now, .. }
             | Message::BuyExactOutput { now, .. }
-            | Message::SellExactInput { now, .. } => now,
+            | Message::SellExactInput { now, .. }
+            | Message::SellExactOutput { now, .. } => now,
             _ => self.pricing_time.ok_or(Error::InvalidState)?,
         };
-        let quote = quote_trade(&self.state, request, config.protocol_fee_bps, pricing_time)?;
+        let quote = quote_actor_trade(&self.state, request, config.protocol_fee_bps, pricing_time)?;
         let amount_in = quote.amount_in;
         let amount_out = quote.amount_out;
         if self.balances[2] < amount_in {
@@ -324,9 +327,10 @@ impl Pending {
                 SaleEventKindV1::Trade {
                     trader: *self.buyer.value(),
                     form: match self.message {
-                        Message::BuyExactOutput { .. } | Message::BuyWeightedExactOutput { .. } => {
-                            TradeFormV1::ExactOutput
-                        }
+                        Message::BuyExactOutput { .. }
+                        | Message::BuyWeightedExactOutput { .. }
+                        | Message::SellExactOutput { .. }
+                        | Message::SellWeightedExactOutput { .. } => TradeFormV1::ExactOutput,
                         _ => TradeFormV1::ExactInput,
                     },
                     token_in: *if sell {
@@ -397,11 +401,14 @@ impl Pending {
 fn is_sell(message: &Message) -> bool {
     matches!(
         message,
-        Message::SellExactInput { .. } | Message::SellWeightedExactInput { .. }
+        Message::SellExactInput { .. }
+            | Message::SellWeightedExactInput { .. }
+            | Message::SellExactOutput { .. }
+            | Message::SellWeightedExactOutput { .. }
     )
 }
 
-fn quote_request(message: &Message) -> Result<QuoteRequest, Error> {
+fn quote_request(message: &Message) -> Result<ActorTradeRequest, Error> {
     match *message {
         Message::BuyExactInput {
             amount_in,
@@ -415,7 +422,8 @@ fn quote_request(message: &Message) -> Result<QuoteRequest, Error> {
         } => Ok(QuoteRequest::BuyExactInput {
             collateral_in: amount_in,
             min_tokens_out: min_amount_out,
-        }),
+        }
+        .into()),
         Message::BuyExactOutput {
             amount_out,
             max_amount_in,
@@ -428,7 +436,8 @@ fn quote_request(message: &Message) -> Result<QuoteRequest, Error> {
         } => Ok(QuoteRequest::BuyExactOutput {
             tokens_out: amount_out,
             max_collateral_in: max_amount_in,
-        }),
+        }
+        .into()),
         Message::SellExactInput {
             amount_in,
             min_amount_out,
@@ -440,6 +449,19 @@ fn quote_request(message: &Message) -> Result<QuoteRequest, Error> {
         } => Ok(QuoteRequest::SellExactInput {
             tokens_in: amount_in,
             min_collateral_out: min_amount_out,
+        }
+        .into()),
+        Message::SellExactOutput {
+            amount_out,
+            max_amount_in,
+            ..
+        }
+        | Message::SellWeightedExactOutput {
+            amount_out,
+            max_amount_in,
+        } => Ok(ActorTradeRequest::SellExactOutput {
+            collateral_out: amount_out,
+            max_tokens_in: max_amount_in,
         }),
         _ => Err(Error::InvalidMessage),
     }
@@ -463,6 +485,8 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
             | Message::BuyWeightedExactOutput { .. }
             | Message::SellExactInput { .. }
             | Message::SellWeightedExactInput { .. }
+            | Message::SellExactOutput { .. }
+            | Message::SellWeightedExactOutput { .. }
     ) && state.trade_control.is_paused()
     {
         return Err(Error::Paused);
@@ -652,7 +676,8 @@ fn validate_trade_window(state: &PoolAccount, message: &Message) -> Result<(), E
             PoolMode::FixedPrice,
             Message::BuyExactInput { now, .. }
             | Message::BuyExactOutput { now, .. }
-            | Message::SellExactInput { now, .. },
+            | Message::SellExactInput { now, .. }
+            | Message::SellExactOutput { now, .. },
         ) => {
             if *now < state.start_timestamp || state.end_timestamp.is_some_and(|end| *now >= end) {
                 return Err(Error::Closed);
@@ -669,7 +694,8 @@ fn validate_trade_window(state: &PoolAccount, message: &Message) -> Result<(), E
             PoolMode::Weighted { .. },
             Message::BuyWeightedExactInput { .. }
             | Message::BuyWeightedExactOutput { .. }
-            | Message::SellWeightedExactInput { .. },
+            | Message::SellWeightedExactInput { .. }
+            | Message::SellWeightedExactOutput { .. },
         ) => {
             let _ = curve_core::with_time_bounds(
                 Response::keep_state(),

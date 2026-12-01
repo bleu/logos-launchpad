@@ -2,8 +2,171 @@ use super::fixture::{
     checkpoint_events, config, funded, id, operation, operation_at, pricing_collateral,
     sale_events, settle, state_of, weight,
 };
-use lbp_core::{Message, handle};
-use lee_core::account::Actor;
+use lbp_core::{Message, PoolAccount, handle};
+use lee_core::{account::Actor, program::ReceiveInput};
+
+fn funded_exact_output() -> (ReceiveInput, PoolAccount) {
+    let (input, mut state) = funded();
+    state.trade_mode = lbp_core::TradeMode::BuyAndSell;
+    state.sell_fee_bps = 250;
+    state.recorded_collateral = 1_000_000;
+    let lbp_core::PoolMode::Weighted {
+        pricing_collateral,
+        token_weight_start,
+        token_weight_end,
+        ..
+    } = &mut state.mode
+    else {
+        panic!("expected weighted state");
+    };
+    *pricing_collateral = 1_000_000;
+    *token_weight_start = weight(55);
+    *token_weight_end = weight(35);
+    (input, state)
+}
+
+#[test]
+fn weighted_exact_output_sell_pays_the_requested_receipt_at_the_clock_weight() {
+    use curve_core::events::{SaleEventKindV1, TradeFormV1};
+    use lez_compat_core::token::Message::Transfer;
+
+    let (input, state) = funded_exact_output();
+    let response = operation(
+        &input,
+        &state,
+        Message::SellWeightedExactOutput {
+            amount_out: 95_000,
+            max_amount_in: 111_113,
+        },
+        config(250, id(43), false),
+        [1_000_000, 1_000_000, 111_113],
+    )
+    .unwrap();
+    let next = state_of(&response);
+    assert_eq!(next.recorded_collateral, 902_500);
+    assert_eq!(pricing_collateral(&next), 902_500);
+    assert_eq!(next.accrued_fees, 2500);
+    let calls: Vec<lez_compat_core::token::Message> = response
+        .sync_messages
+        .iter()
+        .map(|call| borsh::from_slice(&call.message).unwrap())
+        .collect();
+    assert_eq!(
+        calls,
+        [
+            Transfer {
+                definition: id(41),
+                recipient: input.receiver.account_id,
+                amount: 111_112,
+            },
+            Transfer {
+                definition: id(42),
+                recipient: id(50),
+                amount: 95_000,
+            },
+        ]
+    );
+    assert_eq!(
+        sale_events(&response)[0].kind,
+        SaleEventKindV1::Trade {
+            trader: *id(50).value(),
+            form: TradeFormV1::ExactOutput,
+            token_in: *id(41).value(),
+            token_out: *id(42).value(),
+            amount_in: 111_112,
+            pricing_input: 111_112,
+            gross_output: 100_000,
+            amount_out: 95_000,
+            fee_definition: *id(42).value(),
+            fee_amount: 2500,
+            fee_bps: 250,
+            retained_fee: 2500,
+            sell_fee_bps: 250,
+            pricing_time: Some(1500),
+        }
+    );
+}
+
+#[test]
+fn weighted_exact_output_sell_keeps_the_approved_cap_at_a_later_weight() {
+    let (input, state) = funded_exact_output();
+    let message = Message::SellWeightedExactOutput {
+        amount_out: 95_000,
+        max_amount_in: 111_112,
+    };
+    for (timestamp_ms, expected) in [
+        (1_500_000, None),
+        (2_500_000, Some(lbp_core::Error::Slippage)),
+    ] {
+        assert_eq!(
+            operation_at(
+                timestamp_ms,
+                &input,
+                &state,
+                message.clone(),
+                config(250, id(43), false),
+                [1_000_000, 1_000_000, 1_000_000],
+            )
+            .err(),
+            expected,
+            "pricing clock {timestamp_ms} ms"
+        );
+    }
+}
+
+#[test]
+fn weighted_exact_output_sell_cannot_spend_the_seed_even_with_fees_and_donations() {
+    let (input, mut state) = funded_exact_output();
+    state.accrued_fees = 10;
+    let lbp_core::PoolMode::Weighted {
+        collateral_seed, ..
+    } = &mut state.mode
+    else {
+        panic!("expected weighted state");
+    };
+    // Gross 100,000 needs one more unit than the recorded collateral above the seed.
+    *collateral_seed = 900_001;
+    assert_eq!(
+        operation(
+            &input,
+            &state,
+            Message::SellWeightedExactOutput {
+                amount_out: 95_000,
+                max_amount_in: 111_112,
+            },
+            config(250, id(43), false),
+            [2_000_000, 1_000_000, 111_112],
+        )
+        .err(),
+        Some(lbp_core::Error::Underfunded)
+    );
+}
+
+#[test]
+fn weighted_exact_output_sell_limits_gross_to_thirty_percent_of_pricing_collateral() {
+    let (input, state) = funded_exact_output();
+    // The 285,000 receipt needs exactly 300,000 gross. One more net needs more than 300,000.
+    for (amount_out, expected) in [
+        (285_000, None),
+        (285_001, Some(lbp_core::Error::InvalidAmount)),
+    ] {
+        assert_eq!(
+            operation(
+                &input,
+                &state,
+                Message::SellWeightedExactOutput {
+                    amount_out,
+                    max_amount_in: 1_000_000,
+                },
+                config(250, id(43), false),
+                [1_000_000, 1_000_000, 1_000_000],
+            )
+            .err(),
+            expected,
+            "net collateral {amount_out}"
+        );
+    }
+}
 
 #[test]
 fn weighted_sells_price_full_reserves_and_pay_only_net_collateral() {
@@ -205,17 +368,25 @@ fn weighted_sells_keep_mode_pause_time_freeze_and_selected_depletion_checks() {
         amount_in: 1000,
         min_amount_out: 0,
     };
-    assert_eq!(
-        operation(
-            &input,
-            &state,
-            message.clone(),
-            config(0, id(43), false),
-            [100, 1_000_000, 1000]
-        )
-        .err(),
-        Some(Error::TradeDirectionUnsupported)
-    );
+    for message in [
+        message.clone(),
+        Message::SellWeightedExactOutput {
+            amount_out: 1,
+            max_amount_in: 1000,
+        },
+    ] {
+        assert_eq!(
+            operation(
+                &input,
+                &state,
+                message,
+                config(0, id(43), false),
+                [100, 1_000_000, 1000],
+            )
+            .err(),
+            Some(Error::TradeDirectionUnsupported)
+        );
+    }
     state.trade_mode = lbp_core::TradeMode::BuyAndSell;
     state.recorded_collateral = 1_000_000;
     if let lbp_core::PoolMode::Weighted {

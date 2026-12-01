@@ -147,7 +147,7 @@ pub(super) enum Command {
     Buy(BuyArgs),
     /// Private purchase request; unsupported on the actor development base.
     PrivateBuy(PrivateBuyArgs),
-    /// Sell a fixed amount of launch tokens for collateral.
+    /// Sell a fixed amount of launch tokens or receive an exact collateral amount.
     Sell(SellArgs),
     Price(PriceArgs),
     /// Read saved sale terms and setup progress.
@@ -840,27 +840,36 @@ pub(super) struct LaunchReadArgs {
 }
 
 #[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("sell-amount").required(true).args(["tokens", "collateral"])))]
 pub(super) struct SellArgs {
     #[command(flatten)]
     pub(super) trade: FactoryTradeArgs,
+    /// Exact number of launch tokens to sell, in smallest units.
     #[arg(long)]
-    pub(super) tokens: u128,
-    /// Minimum collateral to receive after both fees.
-    #[arg(long, conflicts_with = "slippage_bps")]
+    pub(super) tokens: Option<u128>,
+    /// Exact collateral to receive after both fees, in smallest units.
+    #[arg(long)]
+    pub(super) collateral: Option<u128>,
+    /// Minimum collateral to receive after both fees. Use with --tokens.
+    #[arg(long, requires = "tokens", conflicts_with_all = ["collateral", "slippage_bps"])]
     pub(super) min_collateral: Option<u128>,
+    /// Maximum launch tokens to spend. Use with --collateral.
+    #[arg(long, requires = "collateral", conflicts_with_all = ["tokens", "slippage_bps"])]
+    pub(super) max_tokens: Option<u128>,
 }
 
 #[derive(Debug, Args)]
 #[command(group(clap::ArgGroup::new("price-input").required(true).args(["tokens", "collateral"]))) ]
 pub(super) struct PriceArgs {
-    /// Quote selling launch tokens for net collateral; requires --tokens.
-    #[arg(long, requires = "tokens", conflicts_with = "collateral")]
+    /// Quote a sell instead of a buy.
+    #[arg(long)]
     pub(super) sell: bool,
     #[command(flatten)]
     pub(super) launch: LaunchReadArgs,
+    /// Launch tokens to receive on a buy or spend on a sell.
     #[arg(long)]
     pub(super) tokens: Option<u128>,
-    /// Collateral to spend for an exact-input purchase quote.
+    /// Collateral to spend on a buy or receive after both fees on a sell.
     #[arg(long)]
     pub(super) collateral: Option<u128>,
     /// Slippage in basis points (0 to 9999). Defaults to 100.

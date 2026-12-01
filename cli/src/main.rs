@@ -41,6 +41,8 @@ mod error_tests;
 enum ErrorCategory {
     #[error("slippage_floor")]
     SlippageFloor,
+    #[error("slippage_cap")]
+    SlippageCap,
     #[error("sale_reserve_overshoot")]
     SaleReserveOvershoot,
     #[error("collateral_reserve_overshoot")]
@@ -292,13 +294,20 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
             return trade::private_buy(namespace, args).await.map(|()| None);
         }
         Command::Sell(args) => {
+            let (trade, limit) = match (args.tokens, args.collateral) {
+                (Some(tokens), None) => {
+                    (CurveTrade::SellExactInput { tokens }, args.min_collateral)
+                }
+                (None, Some(collateral)) => {
+                    (CurveTrade::SellExactOutput { collateral }, args.max_tokens)
+                }
+                _ => eyre::bail!("provide exactly one of --tokens or --collateral"),
+            };
             trade::execute(
                 namespace,
                 args.trade,
-                CurveTrade::SellExactInput {
-                    tokens: args.tokens,
-                },
-                args.min_collateral,
+                trade,
+                limit,
                 open_wallet,
                 errors,
                 approve,
@@ -413,11 +422,15 @@ fn error_category(error: &eyre::Report) -> ErrorCategory {
         ClientError::QuoteBuy(SwapError::SlippageExceeded)
         | ClientError::QuoteBuyWithCollateral(SwapError::SlippageExceeded)
         | ClientError::QuoteSell(SwapError::SlippageExceeded) => ErrorCategory::SlippageFloor,
+        ClientError::QuoteSellExactOutput(SwapError::SlippageExceeded) => {
+            ErrorCategory::SlippageCap
+        }
         ClientError::QuoteBuy(SwapError::InsufficientRealOutputReserve)
         | ClientError::QuoteBuyWithCollateral(SwapError::InsufficientRealOutputReserve) => {
             ErrorCategory::SaleReserveOvershoot
         }
-        ClientError::QuoteSell(SwapError::InsufficientRealOutputReserve) => {
+        ClientError::QuoteSell(SwapError::InsufficientRealOutputReserve)
+        | ClientError::QuoteSellExactOutput(SwapError::InsufficientRealOutputReserve) => {
             ErrorCategory::CollateralReserveOvershoot
         }
         _ => ErrorCategory::General,

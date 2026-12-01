@@ -192,7 +192,9 @@ fn operation_in_block(
                 id(50),
                 if matches!(
                     message,
-                    Message::SellExactInput { .. } | Message::SellWeightedExactInput { .. }
+                    Message::SellExactInput { .. }
+                        | Message::SellWeightedExactInput { .. }
+                        | Message::SellExactOutput { .. }
                 ) {
                     id(41)
                 } else {
