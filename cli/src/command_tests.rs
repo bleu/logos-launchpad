@@ -11,6 +11,7 @@ mod lbp_sale;
 mod allowlist;
 mod creation;
 mod curve_fixture;
+mod lbp_trades;
 mod lifecycle;
 mod namespace_writes;
 mod reads;

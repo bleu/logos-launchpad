@@ -1,51 +1,18 @@
 use common::HashType;
-use integer_math::{Rounding, mul_div};
 use lee::AccountId;
 use wallet::WalletSequencerClient;
 
 use crate::{
-    BuyPolicy, ClientError, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale,
-    ProgramHandle, PublicInvocation, PublicWriteWallet, Result, build_buy_invocation,
-    build_buy_with_collateral_invocation, build_sell_invocation,
+    BuyPolicy, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale, ProgramHandle,
+    PublicInvocation, PublicWriteWallet, Result, Trade as CurveTrade, TradeBound, TradeLimit,
+    build_buy_invocation, build_buy_with_collateral_invocation, build_sell_invocation,
     curve::{build_sell_exact_output_invocation, read_curve_config, read_factory_pool},
     quote_buy, quote_buy_with_collateral, quote_sell,
     quotes::quote_sell_exact_output,
     submit_public_invocation,
+    trade::{check_trade_membership, resolve_bound, trade_limit},
     wallet_ops::read_clock_block_id,
 };
-
-const BASIS_POINTS: u128 = 10_000;
-const DEFAULT_SLIPPAGE_BPS: u16 = 100;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CurveTrade {
-    BuyExactOutput { tokens: u128 },
-    BuyExactInput { collateral: u128 },
-    SellExactInput { tokens: u128 },
-    SellExactOutput { collateral: u128 },
-}
-
-impl CurveTrade {
-    fn is_buy(self) -> bool {
-        matches!(
-            self,
-            Self::BuyExactOutput { .. } | Self::BuyExactInput { .. }
-        )
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TradeLimit {
-    /// Maximum input for an exact-output trade, minimum receipt for an exact-input trade.
-    Absolute(u128),
-    SlippageBps(u16),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TradeBound {
-    MaxInput(u128),
-    MinOutput(u128),
-}
 
 #[derive(Debug)]
 pub struct CurveTradeQuote {
@@ -75,10 +42,7 @@ async fn observe_trade(
     limit: Option<TradeLimit>,
     now: u64,
 ) -> Result<(CurveTradeQuote, BuyPolicy)> {
-    let limit = limit.unwrap_or(TradeLimit::SlippageBps(DEFAULT_SLIPPAGE_BPS));
-    if matches!(limit, TradeLimit::SlippageBps(bps) if u128::from(bps) >= BASIS_POINTS) {
-        return Err(ClientError::InvalidTradeSlippage);
-    }
+    let limit = trade_limit(limit)?;
     let pool = read_factory_pool(client, sale).await?;
     let config = read_curve_config(sale.namespace, client, sale.curve_program_id).await?;
     let observed_block = if trade.is_buy() && pool.block_allocation.limit.is_some() {
@@ -98,7 +62,7 @@ async fn observe_trade(
             quote_sell_exact_output(&pool, &config, collateral, now)?
         }
     };
-    let bound = resolve_bound(trade, &amounts, limit)?;
+    let bound = resolve_bound(trade, amounts.amount_in, amounts.amount_out, limit)?;
     Ok((
         CurveTradeQuote {
             trade,
@@ -122,6 +86,10 @@ impl PreparedCurveTrade {
         &self.quote
     }
 
+    pub(super) fn into_parts(self) -> (CurveTradeQuote, PublicInvocation<curve_core::Message>) {
+        (self.quote, self.invocation)
+    }
+
     /// Submits the reviewed limit without replacing it with a new quote.
     pub async fn submit(
         self,
@@ -142,12 +110,8 @@ pub async fn prepare_curve_trade(
     now: u64,
 ) -> Result<PreparedCurveTrade> {
     let (quote, buy_policy) = observe_trade(client, sale, trade, limit, now).await?;
-    if trade.is_buy() && matches!(buy_policy, BuyPolicy::Allowlist(_)) {
-        return Err(ClientError::TradeMembershipRequired);
-    }
-    let bound = match quote.bound {
-        TradeBound::MaxInput(amount) | TradeBound::MinOutput(amount) => amount,
-    };
+    check_trade_membership(trade, buy_policy)?;
+    let bound = quote.bound.amount();
     let invocation = match trade {
         CurveTrade::BuyExactOutput { tokens } => build_buy_invocation(
             sale,
@@ -189,45 +153,4 @@ pub async fn prepare_curve_trade(
         ),
     };
     Ok(PreparedCurveTrade { quote, invocation })
-}
-
-fn resolve_bound(
-    trade: CurveTrade,
-    amounts: &pool::SwapOutcome,
-    limit: TradeLimit,
-) -> Result<TradeBound> {
-    let exact_output = matches!(
-        trade,
-        CurveTrade::BuyExactOutput { .. } | CurveTrade::SellExactOutput { .. }
-    );
-    let amount = match limit {
-        TradeLimit::Absolute(amount) => amount,
-        TradeLimit::SlippageBps(bps) => {
-            let bps = u128::from(bps);
-            let (quoted, multiplier, rounding) = if exact_output {
-                (amounts.amount_in, BASIS_POINTS + bps, Rounding::Floor)
-            } else {
-                (amounts.amount_out, BASIS_POINTS - bps, Rounding::Ceil)
-            };
-            mul_div(quoted, multiplier, BASIS_POINTS, rounding)
-                .map_err(|_| ClientError::TradeBoundOverflow)?
-        }
-    };
-    let exceeded = pool::SwapError::SlippageExceeded;
-    match trade {
-        CurveTrade::BuyExactOutput { .. } if amounts.amount_in > amount => {
-            Err(ClientError::QuoteBuy(exceeded))
-        }
-        CurveTrade::BuyExactInput { .. } if amounts.amount_out < amount => {
-            Err(ClientError::QuoteBuyWithCollateral(exceeded))
-        }
-        CurveTrade::SellExactInput { .. } if amounts.amount_out < amount => {
-            Err(ClientError::QuoteSell(exceeded))
-        }
-        CurveTrade::SellExactOutput { .. } if amounts.amount_in > amount => {
-            Err(ClientError::QuoteSellExactOutput(exceeded))
-        }
-        _ if exact_output => Ok(TradeBound::MaxInput(amount)),
-        _ => Ok(TradeBound::MinOutput(amount)),
-    }
 }

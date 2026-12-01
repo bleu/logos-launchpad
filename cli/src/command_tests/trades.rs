@@ -578,7 +578,7 @@ async fn invalid_trades_stop_before_review_and_report_why() {
             BuyAndSell,
             "buy",
             &["--tokens", "400", "--max-collateral", "255"],
-            "slippage_floor",
+            "slippage_cap",
         ),
         (BuyAndSell, "buy", &["--tokens", "400"], "read_factory_pool"),
     ];

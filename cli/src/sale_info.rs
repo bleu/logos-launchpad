@@ -39,26 +39,55 @@ pub(crate) struct SaleIdentityArgs {
 
 impl SaleIdentityArgs {
     pub(super) fn selection(&self, namespace: AccountId) -> Result<SaleSelection> {
-        let sale = match self.engine {
+        self.engine.selection(
+            namespace,
+            self.launch.launch_salt,
+            self.collateral_definition,
+            self.factory_program_account,
+            self.engine_program_account,
+            self.namespace_program_account,
+        )
+    }
+}
+
+impl Engine {
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::BondingCurve => "bonding-curve",
+            Self::FixedPrice => "fixed-price",
+            Self::Weighted => "weighted",
+        }
+    }
+
+    pub(super) fn selection(
+        self,
+        namespace: AccountId,
+        launch_salt: [u8; 32],
+        collateral_definition: AccountId,
+        factory_program_id: AccountId,
+        engine_program_id: AccountId,
+        namespace_program_id: Option<AccountId>,
+    ) -> Result<SaleSelection> {
+        let sale = match self {
             Engine::BondingCurve => SaleSelection::BondingCurve(FactorySale {
                 namespace,
-                factory_program_id: self.factory_program_account,
-                curve_program_id: self.engine_program_account,
-                launch_salt: self.launch.launch_salt,
-                collateral_definition: self.collateral_definition,
+                factory_program_id,
+                curve_program_id: engine_program_id,
+                launch_salt,
+                collateral_definition,
             }),
             Engine::FixedPrice | Engine::Weighted => {
                 let sale = LbpSale {
                     namespace,
-                    factory_program_id: self.factory_program_account,
-                    namespace_program_id: self.namespace_program_account.ok_or_else(|| {
+                    factory_program_id,
+                    namespace_program_id: namespace_program_id.ok_or_else(|| {
                         eyre::eyre!("--namespace-program-account is required for LBP sales")
                     })?,
-                    lbp_program_id: self.engine_program_account,
-                    launch_salt: self.launch.launch_salt,
-                    collateral_definition: self.collateral_definition,
+                    lbp_program_id: engine_program_id,
+                    launch_salt,
+                    collateral_definition,
                 };
-                match self.engine {
+                match self {
                     Engine::FixedPrice => SaleSelection::FixedPrice(sale),
                     Engine::Weighted => SaleSelection::Weighted(sale),
                     Engine::BondingCurve => unreachable!(),

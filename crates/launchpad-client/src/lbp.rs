@@ -336,6 +336,38 @@ pub fn build_fixed_price_sell_invocation(
     )
 }
 
+pub fn build_fixed_price_sell_exact_output_invocation(
+    sale: LbpSale,
+    participant: AccountId,
+    terms: ExactOutputTradeTerms,
+    now: u64,
+) -> PublicInvocation<lbp_core::Message> {
+    lbp_trade_invocation(
+        sale,
+        participant,
+        lbp_core::Message::SellExactOutput {
+            amount_out: terms.amount_out,
+            max_amount_in: terms.max_amount_in,
+            now,
+        },
+    )
+}
+
+pub fn build_weighted_sell_exact_output_invocation(
+    sale: LbpSale,
+    participant: AccountId,
+    terms: ExactOutputTradeTerms,
+) -> PublicInvocation<lbp_core::Message> {
+    lbp_trade_invocation(
+        sale,
+        participant,
+        lbp_core::Message::SellWeightedExactOutput {
+            amount_out: terms.amount_out,
+            max_amount_in: terms.max_amount_in,
+        },
+    )
+}
+
 pub fn build_weighted_sell_invocation(
     sale: LbpSale,
     participant: AccountId,

@@ -1,5 +1,5 @@
 use crate::QuoteRequest;
-use crate::quote::{ActorTradeRequest, quote_actor_trade};
+use crate::quote::quote_trade;
 use crate::{Error, Message, PoolAccount, PoolMode, compute_pool_pda_seed};
 use borsh::{BorshDeserialize, BorshSerialize};
 use curve_core::events::{SaleEventKindV1, SettlementStepV1, TradeFormV1};
@@ -213,7 +213,7 @@ impl Pending {
             | Message::SellExactOutput { now, .. } => now,
             _ => self.pricing_time.ok_or(Error::InvalidState)?,
         };
-        let quote = quote_actor_trade(&self.state, request, config.protocol_fee_bps, pricing_time)?;
+        let quote = quote_trade(&self.state, request, config.protocol_fee_bps, pricing_time)?;
         let amount_in = quote.amount_in;
         let amount_out = quote.amount_out;
         if self.balances[2] < amount_in {
@@ -408,7 +408,7 @@ fn is_sell(message: &Message) -> bool {
     )
 }
 
-fn quote_request(message: &Message) -> Result<ActorTradeRequest, Error> {
+fn quote_request(message: &Message) -> Result<QuoteRequest, Error> {
     match *message {
         Message::BuyExactInput {
             amount_in,
@@ -422,8 +422,7 @@ fn quote_request(message: &Message) -> Result<ActorTradeRequest, Error> {
         } => Ok(QuoteRequest::BuyExactInput {
             collateral_in: amount_in,
             min_tokens_out: min_amount_out,
-        }
-        .into()),
+        }),
         Message::BuyExactOutput {
             amount_out,
             max_amount_in,
@@ -436,8 +435,7 @@ fn quote_request(message: &Message) -> Result<ActorTradeRequest, Error> {
         } => Ok(QuoteRequest::BuyExactOutput {
             tokens_out: amount_out,
             max_collateral_in: max_amount_in,
-        }
-        .into()),
+        }),
         Message::SellExactInput {
             amount_in,
             min_amount_out,
@@ -449,8 +447,7 @@ fn quote_request(message: &Message) -> Result<ActorTradeRequest, Error> {
         } => Ok(QuoteRequest::SellExactInput {
             tokens_in: amount_in,
             min_collateral_out: min_amount_out,
-        }
-        .into()),
+        }),
         Message::SellExactOutput {
             amount_out,
             max_amount_in,
@@ -459,7 +456,7 @@ fn quote_request(message: &Message) -> Result<ActorTradeRequest, Error> {
         | Message::SellWeightedExactOutput {
             amount_out,
             max_amount_in,
-        } => Ok(ActorTradeRequest::SellExactOutput {
+        } => Ok(QuoteRequest::SellExactOutput {
             collateral_out: amount_out,
             max_tokens_in: max_amount_in,
         }),

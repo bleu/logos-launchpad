@@ -14,7 +14,7 @@ use std::{
 use clap::Parser;
 use eyre::{Context, Result};
 use launchpad_client::{
-    CurveTrade, FactorySale, NamespaceAction, ProgramHandle, PublicWriteWallet, WriteTransport,
+    FactorySale, NamespaceAction, ProgramHandle, PublicWriteWallet, Trade, WriteTransport,
     load_curve_config, submit_namespace_action,
 };
 use wallet::{WalletCore, WalletSequencerClient};
@@ -293,12 +293,8 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::Buy(args) => {
             let (trade, limit) = match (args.tokens, args.collateral) {
-                (Some(tokens), None) => {
-                    (CurveTrade::BuyExactOutput { tokens }, args.max_collateral)
-                }
-                (None, Some(collateral)) => {
-                    (CurveTrade::BuyExactInput { collateral }, args.min_tokens)
-                }
+                (Some(tokens), None) => (Trade::BuyExactOutput { tokens }, args.max_collateral),
+                (None, Some(collateral)) => (Trade::BuyExactInput { collateral }, args.min_tokens),
                 _ => eyre::bail!("provide exactly one of --tokens or --collateral"),
             };
             trade::execute(
@@ -317,11 +313,9 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::Sell(args) => {
             let (trade, limit) = match (args.tokens, args.collateral) {
-                (Some(tokens), None) => {
-                    (CurveTrade::SellExactInput { tokens }, args.min_collateral)
-                }
+                (Some(tokens), None) => (Trade::SellExactInput { tokens }, args.min_collateral),
                 (None, Some(collateral)) => {
-                    (CurveTrade::SellExactOutput { collateral }, args.max_tokens)
+                    (Trade::SellExactOutput { collateral }, args.max_tokens)
                 }
                 _ => eyre::bail!("provide exactly one of --tokens or --collateral"),
             };
@@ -441,10 +435,10 @@ fn error_category(error: &eyre::Report) -> ErrorCategory {
     use launchpad_client::ClientError;
     use pool::SwapError;
     match error {
-        ClientError::QuoteBuy(SwapError::SlippageExceeded)
-        | ClientError::QuoteBuyWithCollateral(SwapError::SlippageExceeded)
+        ClientError::QuoteBuyWithCollateral(SwapError::SlippageExceeded)
         | ClientError::QuoteSell(SwapError::SlippageExceeded) => ErrorCategory::SlippageFloor,
-        ClientError::QuoteSellExactOutput(SwapError::SlippageExceeded) => {
+        ClientError::QuoteBuy(SwapError::SlippageExceeded)
+        | ClientError::QuoteSellExactOutput(SwapError::SlippageExceeded) => {
             ErrorCategory::SlippageCap
         }
         ClientError::QuoteBuy(SwapError::InsufficientRealOutputReserve)
