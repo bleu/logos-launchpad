@@ -30,12 +30,16 @@ fn namespace_treasury_update_keeps_the_destination_on_wire() {
 fn namespace_admin_transfer_distinguishes_signer_and_pda_candidates_on_wire() {
     for (candidate, encoded) in [
         (
-            curve_core::AdminCandidate::Signer,
+            curve_core::AdminCandidate::Signer {
+                initial_key: [5; 33],
+            },
             concat!(
                 "0d",
                 "0101010101010101010101010101010101010101010101010101010101010101",
                 "0202020202020202020202020202020202020202020202020202020202020202",
-                "00"
+                "00",
+                "05",
+                "0505050505050505050505050505050505050505050505050505050505050505"
             ),
         ),
         (
@@ -73,7 +77,7 @@ fn namespace_admin_transfer_distinguishes_signer_and_pda_candidates_on_wire() {
     );
     assert_eq!(
         variant("curve", "AdminCandidate", "Signer"),
-        json!({"tag":0,"name":"Signer","fields":[]})
+        json!({"tag":0,"name":"Signer","fields":[{"name":"initial_key","type":"[u8;33]"}]})
     );
     assert_eq!(
         variant("curve", "AdminCandidate", "Pda"),
@@ -234,6 +238,55 @@ fn role_forward_with_consent_keeps_the_co_signer_on_wire() {
             ]
         }))
     );
+}
+
+#[test]
+fn namespace_admin_bootstrap_has_a_distinct_wire_tag() {
+    assert_wire(
+        lez_compat_core::authority::Message::BootstrapNamespaceAdmin {
+            authority: AccountId::new([1; 32]),
+        },
+        concat!(
+            "10",
+            "0101010101010101010101010101010101010101010101010101010101010101"
+        ),
+    );
+}
+
+#[test]
+fn role_key_transfer_and_assignment_keep_the_successor_key_on_wire() {
+    use lez_compat_core::authority::Message;
+
+    for (message, tag) in [
+        (
+            Message::TransferKey {
+                role: AccountId::new([1; 32]),
+                successor: AccountId::new([2; 32]),
+                initial_key: [3; 33],
+            },
+            "11",
+        ),
+        (
+            Message::AssignKey {
+                authority: AccountId::new([1; 32]),
+                successor: AccountId::new([2; 32]),
+                initial_key: [3; 33],
+            },
+            "12",
+        ),
+    ] {
+        assert_wire(
+            message,
+            &format!(
+                "{tag}{}",
+                concat!(
+                    "0101010101010101010101010101010101010101010101010101010101010101",
+                    "0202020202020202020202020202020202020202020202020202020202020202",
+                    "030303030303030303030303030303030303030303030303030303030303030303"
+                )
+            ),
+        );
+    }
 }
 
 #[test]

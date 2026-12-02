@@ -54,6 +54,14 @@ Run the [standalone LEZ checks](local-node-checks.md) to configure a namespace t
 
 Run upstream private-route probes by hand only when evaluating a candidate dependency. Use a separate checkout and the tools required by that revision. Keep these probes out of Launchpad CI and leave the Launchpad pin unchanged. See [LOG-61](https://linear.app/bleu-builders/issue/LOG-61/check-logos-wallet-and-private-route-support) for commands and results.
 
+## CLI namespace administration
+
+For `transfer-admin`, pass the successor address with `--new-admin`. Pass its public initial signing-key descriptor with `--new-admin-initial-key` as 66 hex characters (33 bytes). Use the initial descriptor even if the signing key has rotated.
+
+The current namespace administrator authorizes the transfer. The successor does not need to sign or be in the local wallet. See [ADR 0006](../adr/0006-namespaces-and-authority.md) for what the descriptor check proves.
+
+Recreate disposable state that uses the old role format. There is no stored-state migration.
+
 ## CLI payout terms
 
 `create-sale` uses `--graduation-launch-bps` and `--graduation-collateral-bps`. Both must be explicit with `--graduation-hook-program-id`, including zero values. Permissionless curve `graduate` requires `--creator-hint`. [ADR 0020](../adr/0020-settlement-and-graduation.md) defines validation, recipients, routing and adapter initialization.
@@ -136,6 +144,8 @@ Add `--execution` to `check-builds.sh` to select the optional node-free token, s
 
 The [sale tests](../../methods/tests/actor_sale.rs) and [SDK builder tests](../../crates/launchpad-client/tests/role_authority_guest/atomic_creation.rs) check [single-transaction creation](../adr/0031-shared-launch-factory.md#shared-setup) for all three sale types. The sale tests also check creation rollback, retry and [allowlisted buys](../../methods/tests/actor_sale/allowlist.rs). Other [guest tests](../../crates/launchpad-client/tests/role_authority_guest.rs) cover trades, curve controls, role transfer and settlement. Use disposable state; replacing a test fault adapter does not establish live adapter replacement.
 
+The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) use a scripted transport to check that only the current administrator signs and that a descriptor mismatch prevents submission. They do not establish live CLI-to-sequencer transfer.
+
 Host tests do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet/service integration, package loading or DEX liquidity. Adapter-initiated reentry lacks focused guest tests. General adapter size/cost and live DEX integration remain unverified. Private routes are unsupported because compatibility token holdings are public only. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
 
 Ordinary post-close settlement has local execution coverage. The separate delayed-settlement scope item remains unresolved. SDK and CLI tests for public creation and trades use scripted node replies. The live CLI-to-sequencer paths remain unverified.
@@ -161,7 +171,7 @@ The migration is complete for the selected public actor interfaces, not for all 
 Each replacement must switch client/program interfaces together, remove superseded temporary code and rerun affected host, wire and guest checks with fresh disposable state. Preserve canonical addresses, token-definition checks, authority, custody, accounting and atomic rollback. No deployed-state conversion or backward compatibility is required.
 
 - [ ] <a id="upstream-token-ata"></a> Replace temporary token/ATA support when actor-compatible upstream versions cover required definitions, exact supply, metadata, holdings, minting, transfers and burns with signer/PDA authority and checked balances. Do not build a general token product.
-- [ ] <a id="upstream-authority"></a> Replace temporary role authority when compatible support exists. Preserve bootstrap, current-holder checks, consented transfer and each role's renunciation rules under [ADR 0006](../adr/0006-namespaces-and-authority.md).
+- [ ] <a id="upstream-authority"></a> Replace temporary role authority when compatible support exists. Preserve bootstrap consent, current-holder checks, each role's transfer and renunciation rules, and PDA owner approval under [ADR 0006](../adr/0006-namespaces-and-authority.md).
 - [ ] <a id="upstream-framework"></a> Replace temporary conversion/generation helpers where supported LEZ/SPEL helpers fit. Keep useful repository build, pin, IDL and verification commands; a full framework is not required.
 - [ ] <a id="upstream-wallet"></a> Integrate compatible wallet/provider and module interfaces under [ADR 0029](../adr/0029-wallet-integration.md). Use platform network-fee handling; missing support is a platform dependency, not grounds for a replacement wallet or fee mechanism. Finish package loading and backend smoke checks without replacing the existing shells.
 - [x] <a id="release-check"></a> Select the stable LEZ v0.4.1 release and verify its dependency pins, generated artifacts and node-free execution.

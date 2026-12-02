@@ -137,7 +137,7 @@ pub(super) enum Command {
     UpdateFee(UpdateFeeArgs),
     /// Change the account that receives namespace protocol fees.
     UpdateTreasury(UpdateTreasuryArgs),
-    /// Transfer namespace administration with signatures from both accounts.
+    /// Transfer namespace administration with the current administrator's signature.
     TransferAdmin(TransferAdminArgs),
     /// Permanently remove the namespace administrator. The emergency role stays in place.
     RenounceAdmin(RenounceAdminArgs),
@@ -248,6 +248,9 @@ pub(super) struct TransferAdminArgs {
     pub(super) authority: NamespaceAdminArgs,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) new_admin: lee::AccountId,
+    /// New administrator's public initial signing key descriptor (66 hex characters).
+    #[arg(long, value_parser = parse_admin_initial_key)]
+    pub(super) new_admin_initial_key: [u8; 33],
 }
 
 #[derive(Debug, Args)]
@@ -870,6 +873,13 @@ fn parse_allowlist_root(raw: &str) -> Result<[u8; 32], String> {
     hex::decode_to_slice(raw, &mut root)
         .map_err(|_| "allowlist root must contain exactly 64 hexadecimal characters".to_owned())?;
     Ok(root)
+}
+
+fn parse_admin_initial_key(raw: &str) -> Result<[u8; 33], String> {
+    let mut key = [0; 33];
+    hex::decode_to_slice(raw, &mut key)
+        .map_err(|_| "initial signing key descriptor must contain 66 hex characters".to_owned())?;
+    Ok(key)
 }
 
 pub(super) fn parse_launch_salt(raw: &str) -> Result<[u8; 32], String> {

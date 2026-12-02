@@ -1,7 +1,7 @@
 use fixture::{
     AUTHORITY, COLLATERAL, CURVE, FACTORY, LAUNCH, SALT, TOKEN, TREASURY, ZONE, account, balance,
     base_state, curve_call, curve_call_at, declare, execute, execute_with_evidence,
-    factory_fixture, guest, holding, id, key, rejected_without_changes,
+    factory_fixture, guest, holding, id, initial_key, key, rejected_without_changes,
 };
 use lee::{AccountId, Actor, V03State};
 use lez_compat_core::{
@@ -21,16 +21,16 @@ mod fixture;
 
 #[test]
 #[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
-fn program_controlled_admin_accepts_and_hands_off_to_a_consenting_key() {
+fn program_controlled_admin_accepts_and_hands_off_to_a_signing_key() {
     let namespace = key(44);
     let controller = key(50);
-    let next = key(51);
+    let next_admin = key(51);
     let owner_program = AccountId::new([18; 32]);
     let seed = lee_core::program::PdaSeed::new(*id(&controller).value());
     let successor = AccountId::for_public_pda(&owner_program, &seed);
     let namespace_id = id(&namespace);
     let controller_actor = Actor::new(id(&controller), owner_program);
-    let (state, mut actors) = base_state(&namespace, &[id(&controller), id(&next)]);
+    let (state, mut actors) = base_state(&namespace, &[id(&controller)]);
     actors.extend([
         controller_actor,
         Actor::new(successor, owner_program),
@@ -139,38 +139,31 @@ fn program_controlled_admin_accepts_and_hands_off_to_a_consenting_key() {
         "Unauthorized",
     );
 
-    let next_curve = Actor::new(id(&next), CURVE);
-    let next_authority = Actor::new(id(&next), AUTHORITY);
-    let handoff = |state: &mut V03State, co_signs| {
-        let mut grants = vec![controller_actor];
-        let mut signers = vec![&controller];
-        let evidence = if co_signs {
-            grants.push(next_authority);
-            signers.push(&next);
-            vec![]
-        } else {
-            vec![next.evidence()]
-        };
-        execute_with_evidence(
+    let handoff = |state: &mut V03State, descriptor| {
+        execute(
             state,
             controller_actor,
-            declare(&actors, &grants),
+            declare(&actors, &[controller_actor]),
             (
                 CURVE,
-                Some(id(&next)),
+                None::<AccountId>,
                 curve_core::Message::TransferAdmin {
                     namespace: namespace_id,
-                    new_admin: id(&next),
-                    candidate: curve_core::AdminCandidate::Signer,
+                    new_admin: id(&next_admin),
+                    candidate: curve_core::AdminCandidate::Signer {
+                        initial_key: descriptor,
+                    },
                 },
             ),
-            &signers,
-            evidence,
-            1_000,
+            &[&controller],
         )
     };
-    rejected_without_changes(&mut state, |state| handoff(state, false), "Unauthorized");
-    handoff(&mut state, true).expect("PDA admin transfers to a co-signing key");
+    rejected_without_changes(
+        &mut state,
+        |state| handoff(state, initial_key(&controller)),
+        "Unauthorized",
+    );
+    handoff(&mut state, initial_key(&next_admin)).expect("PDA admin transfers to a signing key");
     assert_eq!(read_config(&state), config);
 
     let update_fee = curve_core::Message::UpdateFee {
@@ -190,12 +183,14 @@ fn program_controlled_admin_accepts_and_hands_off_to_a_consenting_key() {
         },
         "Unauthorized",
     );
+    let next_curve = Actor::new(id(&next_admin), CURVE);
+    let next_authority = Actor::new(id(&next_admin), AUTHORITY);
     execute(
         &mut state,
         next_curve,
         declare(&actors, &[next_curve, next_authority]),
         update_fee,
-        &[&next],
+        &[&next_admin],
     )
     .expect("new administrator updates the namespace fee");
     assert_eq!(read_config(&state).protocol_fee_bps, 500);

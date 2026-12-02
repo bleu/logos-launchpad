@@ -19,26 +19,11 @@ fn needs_commit(message: &Message) -> bool {
     )
 }
 
-fn role_grants<'a>(
-    input: &'a ReceiveInput,
-    authority: AccountId,
-    message: &Message,
-) -> impl Iterator<Item = Actor> + use<'a> {
-    let candidate = match message {
-        Message::TransferAdmin {
-            new_admin,
-            candidate: crate::AdminCandidate::Signer,
-            ..
-        } => Some(Actor::new(*new_admin, AUTHORITY_PROGRAM_ACCOUNT_ID)),
-        _ => None,
-    };
-    [
-        Some(Actor::new(authority, AUTHORITY_PROGRAM_ACCOUNT_ID)),
-        candidate,
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|actor| input.grants.contains(actor))
+fn role_grant(input: &ReceiveInput, authority: AccountId) -> Option<Actor> {
+    input
+        .grants
+        .get(&Actor::new(authority, AUTHORITY_PROGRAM_ACCOUNT_ID))
+        .copied()
 }
 
 #[derive(BorshSerialize, BorshDeserialize)]
@@ -73,11 +58,8 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
             return Err(Error::Unauthorized);
         }
         return Ok(Response::keep_state().send(
-            SyncMessage::new(target, &message).with_grants(role_grants(
-                input,
-                input.receiver.account_id,
-                &message,
-            )),
+            SyncMessage::new(target, &message)
+                .with_grants(role_grant(input, input.receiver.account_id)),
         ));
     }
     let config = Config::decode(&input.pre_state)?;
@@ -108,11 +90,8 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
     );
     if needs_commit(&pending.message) {
         response = response.send(
-            SyncMessage::new(input.receiver, &ADMIN_COMMIT).with_grants(role_grants(
-                input,
-                authority,
-                &pending.message,
-            )),
+            SyncMessage::new(input.receiver, &ADMIN_COMMIT)
+                .with_grants(role_grant(input, authority)),
         );
     }
     Ok(response)
@@ -144,7 +123,6 @@ pub fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             }
         }
         let holder = Actor::new(pending.authority, AUTHORITY_PROGRAM_ACCOUNT_ID);
-        let grants = role_grants(input, pending.authority, &pending.message);
         let mut response = Response::keep_state();
         match pending.message {
             Message::UpdateFee {
@@ -181,10 +159,11 @@ pub fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                     return Err(Error::Unauthorized);
                 }
                 let message = match candidate {
-                    crate::AdminCandidate::Signer => {
-                        lez_compat_core::authority::Message::Transfer {
+                    crate::AdminCandidate::Signer { initial_key } => {
+                        authority::Message::TransferKey {
                             role: role.account_id,
                             successor: new_admin,
+                            initial_key,
                         }
                     }
                     crate::AdminCandidate::Pda { program_id, seed } => {
@@ -203,7 +182,7 @@ pub fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                         }
                     }
                 };
-                response = response.send(SyncMessage::new(holder, &message).with_grants(grants));
+                response = response.send(SyncMessage::new(holder, &message).with_lent_grant(input));
             }
             _ => return Err(Error::InvalidMessage),
         }

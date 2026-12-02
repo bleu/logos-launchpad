@@ -8,9 +8,17 @@ Use permissionless namespaces with stable identities. Bind each sale to its crea
 
 Use separate role actors from `lez-compat-core::authority` for each namespace administrator, sale creator and direct pool owner. Do not use Authority NFTs or a global administrator PDA. Namespace administration grants no creator or pool-owner rights. Curve factory pools remain under factory program custody.
 
-Initialize each role with its creation signer in the creation transaction. Leave no public claim window. Keep authority data behind its API; do not decode private role bytes or store a second administrator field. Readonly namespace data exposes a format version, not role bytes.
+Initialize each role with its creation signer. The signer must consent in the creation transaction. Leave no public claim window. Keep authority data behind its API; do not decode private role bytes or store a second administrator field. Readonly namespace data exposes a format version, not role bytes.
 
-Key successors must consent in the same transaction. A PDA successor requires its owner program's approval and runtime seed grant. Role identity stays fixed across transfer. Curve creator and direct pool-owner transfers move all remaining rights, including allocation and manual settlement, without changing sale terms or custody. Those roles cannot renounce because lifecycle operations such as settlement need an authorized caller. Namespace administrator renunciation is terminal and has no fee, active-pool or freeze guard. It preserves the separate emergency role.
+Only the current namespace administrator authorizes transfer to a signing-key account. The successor does not sign or consent. The address derived from the public initial signing-key descriptor must match the successor's address. Use the initial descriptor even if the account has rotated its signing key.
+
+The descriptor proves address derivation only. It does not prove that anyone holds the key or can use the account.
+
+Key successors for other role-authority transfers must consent in the same transaction. A PDA successor requires its owner program's approval and a runtime seed grant. Role identity stays fixed across transfer.
+
+Curve creator and direct pool-owner transfers move all remaining rights, including allocation and manual settlement, without changing sale terms or custody. Those roles cannot renounce because lifecycle operations such as settlement need an authorized caller.
+
+Namespace administrator transfer preserves the fee rate and treasury. Renunciation is terminal and has no fee, active-pool or freeze guard. Transfer and renunciation preserve the separate emergency role.
 
 Fee-rate and treasury updates are separate explicit operations. Each preserves the other setting and administrator. Neither transfers administration. See the [namespace contract](../product/namespace-fee-contract.md).
 

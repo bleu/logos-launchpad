@@ -6,7 +6,7 @@ use launchpad_client::{
 };
 use lee::{
     AccountId, SignedTransaction as _, V03State, authenticate_transaction_at_head,
-    signature::{PublicAccountSecret, public_account_id},
+    signature::{PublicAccountSecret, initial_key, public_account_id},
 };
 use lee_core::account::Actor;
 use wallet::WalletSequencerClient;
@@ -246,28 +246,57 @@ async fn renunciation_sends_the_selected_namespace_with_the_admin_signature() {
 }
 
 #[tokio::test]
-async fn admin_transfer_requires_both_signers_on_one_transaction() {
+async fn admin_transfer_rejects_a_mismatched_initial_key_without_sending() {
+    let mut transport = FixtureTransport::default();
+    let curve = deployment(&mut transport);
+    transport.acknowledge(HashType([19; 32]), Some(TransactionReceipt::EXEMPT));
+    let home = tempfile::tempdir().unwrap();
+    let (wallet, admin) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let key = PublicAccountSecret::new([2; 32]);
+    let initial_key = borsh::to_vec(&initial_key(&key))
+        .unwrap()
+        .try_into()
+        .unwrap();
+
+    let result = submit_namespace_action(
+        &wallet,
+        &curve,
+        AccountId::new([5; 32]),
+        NamespaceAction::TransferAdmin {
+            admin,
+            new_admin: AccountId::new([6; 32]),
+            initial_key,
+        },
+    )
+    .await;
+
+    assert!(
+        matches!(result, Err(ClientError::InvalidAdminInitialKey)),
+        "{result:?}"
+    );
+    assert_eq!(transport.sent_count(), 0);
+}
+
+#[tokio::test]
+async fn admin_transfer_signs_only_with_current_admin_in_selected_zone() {
     let mut transport = FixtureTransport::default();
     let curve = deployment(&mut transport);
     let hash = HashType([15; 32]);
     transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let home = tempfile::tempdir().unwrap();
-    let (mut wallet, admin) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let (wallet, admin) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
     let namespace = AccountId::new([5; 32]);
     let key = PublicAccountSecret::new([2; 32]);
     let new_admin = public_account_id(&key);
-    let action = NamespaceAction::TransferAdmin { admin, new_admin };
-
-    let error = submit_namespace_action(&wallet, &curve, namespace, action)
-        .await
-        .unwrap_err();
-    assert!(matches!(error, ClientError::PublicSigningKeyUnavailable(id) if id == new_admin));
-    assert_eq!(transport.sent_count(), 0);
-
-    wallet
-        .storage_mut()
-        .key_chain_mut()
-        .add_imported_public_account(key);
+    let initial_key = borsh::to_vec(&initial_key(&key))
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let action = NamespaceAction::TransferAdmin {
+        admin,
+        new_admin,
+        initial_key,
+    };
     let receipt = submit_namespace_action(&wallet, &curve, namespace, action)
         .await
         .unwrap();
@@ -278,11 +307,7 @@ async fn admin_transfer_requires_both_signers_on_one_transaction() {
     let LeeTransaction::Public(tx) = submitted(&transport, hash).await else {
         panic!("expected a public transaction");
     };
-    let mut signers = tx.check_stateless().unwrap();
-    signers.sort_unstable();
-    let mut expected = [admin, new_admin];
-    expected.sort_unstable();
-    assert_eq!(signers, expected);
+    assert_eq!(tx.check_stateless().unwrap(), [admin]);
     let head = V03State::new().with_zone(TEST_ZONE);
     authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
     let other_head = head.with_zone([8; 32]);
@@ -292,7 +317,7 @@ async fn admin_transfer_requires_both_signers_on_one_transaction() {
         Message::TransferAdmin {
             namespace: selected,
             new_admin: successor,
-            candidate: curve_core::AdminCandidate::Signer,
-        } if selected == namespace && successor == new_admin
+            candidate: curve_core::AdminCandidate::Signer { initial_key: key },
+        } if selected == namespace && successor == new_admin && key == initial_key
     ));
 }

@@ -267,7 +267,7 @@ fn compatibility_idl_exposes_role_messages_without_private_role_state() {
     let idl: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let authority = &idl["modules"]["authority"];
     let variants = authority["Message"]["variants"].as_array().unwrap();
-    assert_eq!(variants.len(), 16);
+    assert_eq!(variants.len(), 19);
     assert_eq!(variants[12]["name"], "BootstrapTransferOnly");
     assert_eq!(variants[12]["tag"], 12);
     assert_eq!(
@@ -285,6 +285,28 @@ fn compatibility_idl_exposes_role_messages_without_private_role_state() {
             ]
         })
     );
+    assert_eq!(
+        variants[16],
+        serde_json::json!({
+            "tag": 16,
+            "name": "BootstrapNamespaceAdmin",
+            "fields": [{"name": "authority", "type": "AccountId"}]
+        })
+    );
+    for (tag, name, first_field) in [(17, "TransferKey", "role"), (18, "AssignKey", "authority")] {
+        assert_eq!(
+            variants[tag],
+            serde_json::json!({
+                "tag": tag,
+                "name": name,
+                "fields": [
+                    {"name": first_field, "type": "AccountId"},
+                    {"name": "successor", "type": "AccountId"},
+                    {"name": "initial_key", "type": "[u8;33]"}
+                ]
+            })
+        );
+    }
     assert_eq!(
         authority["CurrentAuthority"]["fields"],
         serde_json::json!([

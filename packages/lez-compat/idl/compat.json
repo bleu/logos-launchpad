@@ -242,6 +242,52 @@
             ],
             "name": "ForwardWithConsent",
             "tag": 15
+          },
+          {
+            "fields": [
+              {
+                "name": "authority",
+                "type": "AccountId"
+              }
+            ],
+            "name": "BootstrapNamespaceAdmin",
+            "tag": 16
+          },
+          {
+            "fields": [
+              {
+                "name": "role",
+                "type": "AccountId"
+              },
+              {
+                "name": "successor",
+                "type": "AccountId"
+              },
+              {
+                "name": "initial_key",
+                "type": "[u8;33]"
+              }
+            ],
+            "name": "TransferKey",
+            "tag": 17
+          },
+          {
+            "fields": [
+              {
+                "name": "authority",
+                "type": "AccountId"
+              },
+              {
+                "name": "successor",
+                "type": "AccountId"
+              },
+              {
+                "name": "initial_key",
+                "type": "[u8;33]"
+              }
+            ],
+            "name": "AssignKey",
+            "tag": 18
           }
         ]
       },

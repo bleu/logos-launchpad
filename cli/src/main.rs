@@ -449,6 +449,7 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
                 NamespaceAction::TransferAdmin {
                     admin: args.authority.admin,
                     new_admin: args.new_admin,
+                    initial_key: args.new_admin_initial_key,
                 },
                 open_wallet,
             )

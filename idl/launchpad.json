@@ -136,7 +136,12 @@
       "AdminCandidate": {
         "variants": [
           {
-            "fields": [],
+            "fields": [
+              {
+                "name": "initial_key",
+                "type": "[u8;33]"
+              }
+            ],
             "name": "Signer",
             "tag": 0
           },

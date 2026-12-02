@@ -176,6 +176,8 @@ pub enum ClientError {
     InvocationProgramMismatch,
     #[error("wallet has no public signing key for {0}")]
     PublicSigningKeyUnavailable(AccountId),
+    #[error("initial signing key descriptor does not identify the new administrator")]
+    InvalidAdminInitialKey,
     #[error("querying signer account nonces")]
     #[strum(serialize = "read_signer_nonces")]
     ReadSignerNonces(#[source] Box<dyn Error + Send + Sync>),

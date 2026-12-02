@@ -1,6 +1,7 @@
 use common::HashType;
 use curve_core::AdminCandidate;
 use lee::AccountId;
+use lee_core::signing_key::SigningKeyState;
 use wallet::WalletSequencerClient;
 
 use crate::{
@@ -23,10 +24,11 @@ pub enum NamespaceAction {
         admin: AccountId,
         treasury: AccountId,
     },
-    /// The current administrator and successor sign the same transaction.
+    /// The current administrator signs. The public initial key descriptor must match `new_admin`.
     TransferAdmin {
         admin: AccountId,
         new_admin: AccountId,
+        initial_key: [u8; 33],
     },
     /// Permanently remove the namespace administrator. The emergency role stays in place.
     RenounceAdmin { admin: AccountId },
@@ -63,13 +65,24 @@ pub async fn submit_namespace_action(
         NamespaceAction::UpdateTreasury { admin, treasury } => {
             build_update_treasury_invocation(namespace, program.account_id, admin, treasury)
         }
-        NamespaceAction::TransferAdmin { admin, new_admin } => build_transfer_admin_invocation(
-            namespace,
-            program.account_id,
+        NamespaceAction::TransferAdmin {
             admin,
             new_admin,
-            AdminCandidate::Signer,
-        ),
+            initial_key,
+        } => {
+            let key: SigningKeyState =
+                borsh::from_slice(&initial_key).map_err(|_| ClientError::InvalidAdminInitialKey)?;
+            if AccountId::for_initial_key(&key) != Some(new_admin) {
+                return Err(ClientError::InvalidAdminInitialKey);
+            }
+            build_transfer_admin_invocation(
+                namespace,
+                program.account_id,
+                admin,
+                new_admin,
+                AdminCandidate::Signer { initial_key },
+            )
+        }
         NamespaceAction::RenounceAdmin { admin } => {
             build_renounce_admin_invocation(namespace, program.account_id, admin)
         }
