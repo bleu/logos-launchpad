@@ -23,9 +23,6 @@ pub(super) struct Cli {
     #[arg(long, global = true)]
     #[arg(value_parser = parse_account_location)]
     pub(super) namespace: Option<AccountLocation>,
-    /// Legacy private authority router path; unsupported on the actor development base.
-    #[arg(long, global = true)]
-    pub(super) authority_router_path: Option<PathBuf>,
     #[command(subcommand)]
     pub(super) command: Command,
 }
@@ -67,61 +64,25 @@ impl Cli {
             Command::Withdraw(args) | Command::Claim(args) => Some(args.creator),
             _ => None,
         };
-        if creator.is_some_and(AccountLocation::is_private)
-            || (creator.is_some() && self.authority_router_path.is_some())
-        {
+        if creator.is_some_and(AccountLocation::is_private) {
             return Err(launchpad_client::ClientError::UnsupportedPrivateAuthority.into());
         }
         let collateral = match &self.command {
             Command::CreateSale(args) => Some(args.collateral_definition),
             Command::Withdraw(args) | Command::Claim(args) => Some(args.collateral_definition),
-            Command::Buy(args) => Some(args.trade.launch.collateral_definition),
-            Command::Sell(args) => Some(args.trade.launch.collateral_definition),
-            Command::Price(args) => Some(args.launch.collateral_definition),
             _ => None,
         };
-        if self.namespace.is_some_and(AccountLocation::is_private)
-            || collateral.is_some_and(AccountLocation::is_private)
-        {
-            return Err(launchpad_client::ClientError::UnsupportedPrivateRoute.into());
-        }
         let participant = match &self.command {
-            Command::Buy(args) => Some(args.trade.participant),
-            Command::Sell(args) => Some(args.trade.participant),
+            Command::Buy(args) => args.trade.participant,
+            Command::Sell(args) => args.trade.participant,
             _ => None,
         };
-        if participant.is_some_and(AccountLocation::is_private) {
+        if [self.namespace, collateral, participant]
+            .into_iter()
+            .flatten()
+            .any(AccountLocation::is_private)
+        {
             return Err(launchpad_client::ClientError::UnsupportedPrivateRoute.into());
-        }
-        if matches!(
-            self.command,
-            Command::Configure(_)
-                | Command::RenounceAdmin(_)
-                | Command::NamespaceInfo(_)
-                | Command::UpdateFee(_)
-                | Command::UpdateTreasury(_)
-                | Command::TransferAdmin(_)
-        ) && (self.authority_router_path.is_some()
-            || self.namespace.is_some_and(AccountLocation::is_private))
-        {
-            eyre::bail!(
-                "namespace administration supports public AccountId signatures only; no private namespace or authority router"
-            );
-        }
-        if let Command::Configure(args) = &self.command
-            && self
-                .namespace
-                .is_some_and(|namespace| namespace.account_id() != args.admin)
-        {
-            eyre::bail!("--admin must equal --namespace for namespace initialization");
-        }
-        if matches!(self.command, Command::Graduate(_))
-            && (self.authority_router_path.is_some()
-                || self.namespace.is_some_and(AccountLocation::is_private))
-        {
-            eyre::bail!(
-                "graduation supports public execution only; no private namespace or authority router"
-            );
         }
         Ok(())
     }
@@ -149,7 +110,13 @@ pub(super) enum Command {
     Sell(SellArgs),
     Price(PriceArgs),
     /// Read saved sale terms and setup progress.
-    SaleInfo(sale_info::SaleIdentityArgs),
+    #[command(override_usage = concat!(
+        "launchpad sale-info --pool <POOL> [OPTIONS]\n       ",
+        "launchpad sale-info --namespace <NAMESPACE> --engine <ENGINE> --launch-salt <LAUNCH_SALT> ",
+        "--collateral-definition <COLLATERAL_DEFINITION> --factory-program-account <FACTORY_PROGRAM_ACCOUNT> ",
+        "--engine-program-account <ENGINE_PROGRAM_ACCOUNT> [OPTIONS]"
+    ))]
+    SaleInfo(sale_info::SaleInfoArgs),
     /// Build a private allowlist bundle for a sale without opening a wallet.
     BuildAllowlist(super::allowlist::BuildAllowlistArgs),
     /// Check a transaction on the configured node without opening a wallet.
@@ -246,8 +213,6 @@ pub(super) struct TransferAuthorityArgs {
 
 #[derive(Debug, Args)]
 pub(super) struct NamespaceReadArgs {
-    #[arg(long)]
-    pub(super) curve_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) curve_program_account: lee::AccountId,
 }
@@ -461,9 +426,6 @@ pub(super) struct CreateSaleArgs {
     pub(super) factory_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) factory_program_account: lee::AccountId,
-    /// Compiled curve guest binary paired with the factory launch.
-    #[arg(long = "curve-program-path", required_if_eq("engine", "bonding-curve"))]
-    pub(super) curve_program_path: Option<PathBuf>,
     /// Deployed curve or LBP program account, for the selected engine.
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) engine_program_account: lee::AccountId,
@@ -478,11 +440,6 @@ impl CreateSaleArgs {
         let fixed = matches!(self.engine, Engine::FixedPrice);
         let weighted = matches!(self.engine, Engine::Weighted);
         for (flag, present, allowed) in [
-            (
-                "--curve-program-path",
-                self.curve_program_path.is_some(),
-                curve,
-            ),
             (
                 "--virtual-token-reserve",
                 self.virtual_token_reserve.is_some(),
@@ -695,16 +652,22 @@ pub(super) struct LaunchArgs {
 }
 
 #[derive(Debug, Args)]
-pub(super) struct FactoryTradeArgs {
+pub(super) struct PoolArgs {
+    /// Pool address from create-sale or sale-info.
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) pool: lee::AccountId,
+    /// Deployment profile (default: launchpad_profile.json next to wallet_config.json).
+    #[arg(long, value_name = "PATH")]
+    pub(super) profile: Option<PathBuf>,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct TradeArgs {
     #[command(flatten)]
-    pub(super) launch: LaunchReadArgs,
-    /// Public account that authorizes the trade.
+    pub(super) target: PoolArgs,
+    /// Public account that authorizes the trade. Overrides the profile default.
     #[arg(long, value_parser = parse_account_location)]
-    pub(super) participant: AccountLocation,
-    #[arg(long)]
-    pub(super) factory_program_path: PathBuf,
-    #[arg(long, alias = "curve-program-path")]
-    pub(super) engine_program_path: PathBuf,
+    pub(super) participant: Option<AccountLocation>,
     /// Slippage in basis points (0 to 9999). Defaults to 100 if no limit is supplied.
     #[arg(long, value_parser = clap::value_parser!(u16).range(0..=9999))]
     pub(super) slippage_bps: Option<u16>,
@@ -717,7 +680,7 @@ pub(super) struct FactoryTradeArgs {
 #[command(group(clap::ArgGroup::new("buy-amount").required(true).args(["tokens", "collateral"])))]
 pub(super) struct BuyArgs {
     #[command(flatten)]
-    pub(super) trade: FactoryTradeArgs,
+    pub(super) trade: TradeArgs,
     /// Exact number of launch tokens to receive, in smallest units.
     #[arg(long)]
     pub(super) tokens: Option<u128>,
@@ -778,8 +741,6 @@ pub(super) struct FactoryLifecycleArgs {
     pub(super) factory_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) factory_program_account: lee::AccountId,
-    #[arg(long = "curve-program-path")]
-    pub(super) curve_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) curve_program_account: lee::AccountId,
 }
@@ -800,8 +761,6 @@ pub(super) struct GraduationArgs {
     pub(super) factory_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) factory_program_account: lee::AccountId,
-    #[arg(long)]
-    pub(super) curve_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) curve_program_account: lee::AccountId,
     #[arg(long, value_parser = parse_public_account_id)]
@@ -825,42 +784,10 @@ pub(super) struct CollectFeesArgs {
 }
 
 #[derive(Debug, Args)]
-pub(super) struct LaunchReadArgs {
-    #[arg(long, value_enum, default_value = "bonding-curve")]
-    pub(super) engine: Engine,
-    #[command(flatten)]
-    pub(super) launch: LaunchArgs,
-    #[arg(long = "collateral-definition", value_parser = parse_account_location)]
-    pub(super) collateral_definition: AccountLocation,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) factory_program_account: lee::AccountId,
-    #[arg(long, alias = "curve-program-account", value_parser = parse_public_account_id)]
-    pub(super) engine_program_account: lee::AccountId,
-    #[arg(long, value_parser = parse_public_account_id, required_if_eq_any([("engine", "fixed-price"), ("engine", "weighted")]))]
-    pub(super) namespace_program_account: Option<lee::AccountId>,
-}
-
-impl LaunchReadArgs {
-    pub(super) fn selection(
-        &self,
-        namespace: lee::AccountId,
-    ) -> Result<launchpad_client::SaleSelection> {
-        self.engine.selection(
-            namespace,
-            self.launch.launch_salt,
-            self.collateral_definition.account_id(),
-            self.factory_program_account,
-            self.engine_program_account,
-            self.namespace_program_account,
-        )
-    }
-}
-
-#[derive(Debug, Args)]
 #[command(group(clap::ArgGroup::new("sell-amount").required(true).args(["tokens", "collateral"])))]
 pub(super) struct SellArgs {
     #[command(flatten)]
-    pub(super) trade: FactoryTradeArgs,
+    pub(super) trade: TradeArgs,
     /// Exact number of launch tokens to sell, in smallest units.
     #[arg(long)]
     pub(super) tokens: Option<u128>,
@@ -882,7 +809,7 @@ pub(super) struct PriceArgs {
     #[arg(long)]
     pub(super) sell: bool,
     #[command(flatten)]
-    pub(super) launch: LaunchReadArgs,
+    pub(super) target: PoolArgs,
     /// Launch tokens to receive on a buy or spend on a sell.
     #[arg(long)]
     pub(super) tokens: Option<u128>,
@@ -896,9 +823,6 @@ pub(super) struct PriceArgs {
 
 #[derive(Debug, Args)]
 pub(super) struct ConfigArgs {
-    /// Signing namespace AccountId; must equal --namespace.
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) admin: lee::AccountId,
     #[arg(long, default_value_t = 0)]
     pub(super) protocol_fee_bps: u16,
     #[arg(long, value_parser = parse_public_account_id)]
@@ -948,7 +872,7 @@ fn parse_allowlist_root(raw: &str) -> Result<[u8; 32], String> {
     Ok(root)
 }
 
-fn parse_launch_salt(raw: &str) -> Result<[u8; 32], String> {
+pub(super) fn parse_launch_salt(raw: &str) -> Result<[u8; 32], String> {
     let bytes = hex::decode(raw).map_err(|_| "launch salt must be hexadecimal".to_owned())?;
     bytes
         .try_into()

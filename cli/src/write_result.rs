@@ -10,8 +10,14 @@ pub(super) struct WriteSuccess {
     hashes: Vec<HashType>,
     launch_salt: Option<[u8; 32]>,
     authority_holders: Vec<AccountId>,
-    creation_stage: Option<&'static str>,
+    creation: Option<Creation>,
     sales: Option<Vec<AccountId>>,
+}
+
+#[derive(Debug)]
+struct Creation {
+    stage: &'static str,
+    pool: AccountId,
 }
 
 impl WriteSuccess {
@@ -20,7 +26,7 @@ impl WriteSuccess {
             hashes,
             launch_salt: None,
             authority_holders: Vec::new(),
-            creation_stage: None,
+            creation: None,
             sales: None,
         }
     }
@@ -58,9 +64,10 @@ impl WriteSuccess {
         receipt: LifecycleReceipt,
         launch_salt: [u8; 32],
         stage: &'static str,
+        pool: AccountId,
     ) -> Self {
         Self {
-            creation_stage: Some(stage),
+            creation: Some(Creation { stage, pool }),
             ..Self::lifecycle(receipt, launch_salt)
         }
     }
@@ -88,9 +95,10 @@ impl WriteSuccess {
                 "launch_salt": salt,
                 "authority_holders": holders,
             });
-            if let Some(stage) = self.creation_stage {
+            if let Some(Creation { stage, pool }) = self.creation {
                 view["setup_stage"] = json!(stage);
                 view["funded"] = json!(true);
+                view["pool"] = json!(pool.to_string());
             }
             if let Some(sales) = sales {
                 view["sales"] = json!(sales);
@@ -101,8 +109,8 @@ impl WriteSuccess {
         if let Some(salt) = salt {
             write!(output, " launch_salt={salt}")?;
         }
-        if let Some(stage) = self.creation_stage {
-            write!(output, " setup_stage={stage} funded=true")?;
+        if let Some(Creation { stage, pool }) = self.creation {
+            write!(output, " setup_stage={stage} funded=true pool={pool}")?;
         }
         if let Some(sales) = sales {
             write!(output, " sales={}", sales.join(","))?;
@@ -121,4 +129,34 @@ impl WriteSuccess {
 
 pub(super) fn sale_addresses(sales: &[AccountId]) -> Vec<String> {
     sales.iter().map(ToString::to_string).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn render(result: WriteSuccess, json_output: bool) -> String {
+        let mut output = Vec::new();
+        result.write(json_output, &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    }
+
+    #[test]
+    fn creation_output_identifies_the_pool_even_on_a_matching_repeat() {
+        let pool = AccountId::new([7; 32]);
+        let creation =
+            || WriteSuccess::creation(LifecycleReceipt::default(), [3; 32], "active", pool);
+        let json: serde_json::Value = serde_json::from_str(&render(creation(), true)).unwrap();
+        assert_eq!(json["status"], "no_change");
+        assert_eq!(json["pool"], pool.to_string());
+        assert!(render(creation(), false).contains(&format!(" pool={pool}")));
+    }
+
+    #[test]
+    fn other_lifecycle_output_omits_the_pool() {
+        let withdrawal = || WriteSuccess::lifecycle(LifecycleReceipt::default(), [3; 32]);
+        let json: serde_json::Value = serde_json::from_str(&render(withdrawal(), true)).unwrap();
+        assert!(json.get("pool").is_none());
+        assert!(!render(withdrawal(), false).contains("pool="));
+    }
 }

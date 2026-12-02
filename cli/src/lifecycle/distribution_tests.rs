@@ -5,8 +5,12 @@ use clap::Parser;
 use super::create_sale;
 use crate::{
     args::{Cli, Command},
-    open_wallet,
+    command_tests::FixtureTransport,
 };
+
+fn unexpected_wallet() -> eyre::Result<launchpad_client::PublicWriteWallet<FixtureTransport>> {
+    panic!("invalid creation inputs must be rejected before opening the wallet")
+}
 
 fn creation_arguments(file: &Path) -> Vec<String> {
     let mut args: Vec<String> = [
@@ -34,8 +38,6 @@ fn creation_arguments(file: &Path) -> Vec<String> {
         "Public/11111111111111111111111111111111",
         "--factory-program-path",
         "missing-factory.bin",
-        "--curve-program-path",
-        "missing-curve.bin",
         "--engine-program-account",
         "11111111111111111111111111111111",
         "--graduation-launch-bps",
@@ -88,7 +90,7 @@ async fn reserve_input_is_saved_and_supply_overflow_fails_before_io() {
     let Command::CreateSale(args) = Cli::try_parse_from(arguments).unwrap().command else {
         panic!("create sale")
     };
-    let error = create_sale(lee::AccountId::new([40; 32]), *args, None, open_wallet)
+    let error = create_sale(lee::AccountId::new([40; 32]), *args, unexpected_wallet)
         .await
         .unwrap_err();
     assert!(matches!(
@@ -127,7 +129,7 @@ async fn creation_rejects_custody_before_loading_programs_or_wallet() {
         let Command::CreateSale(args) = cli.command else {
             panic!("create sale")
         };
-        let result = create_sale(namespace, *args, None, open_wallet).await;
+        let result = create_sale(namespace, *args, unexpected_wallet).await;
         std::fs::remove_file(file).unwrap();
         assert!(matches!(
             result

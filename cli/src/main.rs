@@ -5,8 +5,9 @@
 #![cfg_attr(not(test), warn(unused_crate_dependencies))]
 
 use std::{
+    cell::LazyCell,
     io::{self, IsTerminal, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -14,21 +15,23 @@ use std::{
 use clap::Parser;
 use eyre::{Context, Result};
 use launchpad_client::{
-    FactorySale, NamespaceAction, ProgramHandle, PublicWriteWallet, Trade, WriteTransport,
-    load_curve_config, submit_namespace_action,
+    AccountLocation, NamespaceAction, ProgramHandle, PublicWriteWallet, Trade, WriteTransport,
+    load_curve_config, load_sale_info, load_sale_info_by_pool, submit_namespace_action,
 };
-use wallet::{WalletCore, WalletSequencerClient};
+use wallet::{WalletCore, WalletSequencerClient, config::WalletConfig};
 
 mod allowlist;
 mod args;
 mod distribution;
 mod lifecycle;
+mod profile;
 mod sale_info;
 mod trade;
 mod tx_status;
 mod write_result;
 
 use args::{Cli, Command, ConfigArgs, DistributionCommand};
+use profile::DeploymentProfile;
 use write_result::WriteSuccess;
 
 #[cfg(test)]
@@ -53,10 +56,25 @@ enum ErrorCategory {
 
 #[tokio::main]
 async fn main() -> std::process::ExitCode {
+    let wallet_config = LazyCell::new(read_wallet_config);
+    let config = || {
+        wallet_config
+            .as_ref()
+            .map_err(|error| eyre::eyre!("{error:#}"))
+    };
     let result = run_command(
         Cli::parse(),
-        read_client,
-        open_wallet,
+        || read_client(&config()?.1),
+        || open_wallet(&config()?.1),
+        |override_path| {
+            let (wallet_path, config) = config()?;
+            // TODO: Ship a trusted default profile with the first deployment. Keep --profile as an override.
+            let default_path = wallet_path.with_file_name(profile::DEFAULT_FILENAME);
+            DeploymentProfile::load(
+                override_path.unwrap_or(&default_path),
+                config.sequencer.sequencer_addr.as_str(),
+            )
+        },
         &mut io::stdout(),
         &mut io::stderr(),
         |review| {
@@ -75,8 +93,8 @@ async fn main() -> std::process::ExitCode {
     }
 }
 
-fn read_client() -> Result<impl WalletSequencerClient> {
-    use wallet::{config::WalletConfig, utils::fetch_config_path};
+fn read_wallet_config() -> Result<(PathBuf, WalletConfig)> {
+    use wallet::utils::fetch_config_path;
     let path = fetch_config_path().map_err(|error| eyre::eyre!(error.into_boxed_dyn_error()))?;
     let config = match std::fs::File::open(&path) {
         Ok(file) => serde_json::from_reader::<_, WalletConfig>(io::BufReader::new(file)),
@@ -84,12 +102,16 @@ fn read_client() -> Result<impl WalletSequencerClient> {
         Err(error) => return Err(error).wrap_err_with(|| format!("opening {}", path.display())),
     }
     .wrap_err_with(|| format!("reading {}", path.display()))?;
-    WalletCore::client_from_config(&config)
+    Ok((path, config))
+}
+
+fn read_client(config: &WalletConfig) -> Result<impl WalletSequencerClient> {
+    WalletCore::client_from_config(config)
         .map_err(|error| eyre::eyre!(error.into_boxed_dyn_error()))
 }
 
-fn open_wallet() -> Result<PublicWriteWallet<impl WalletSequencerClient>> {
-    WalletCore::from_env_with_client(public_write_transport(read_client()?, io::stderr()))
+fn open_wallet(config: &WalletConfig) -> Result<PublicWriteWallet<impl WalletSequencerClient>> {
+    WalletCore::from_env_with_client(public_write_transport(read_client(config)?, io::stderr()))
         .map_err(|error| eyre::eyre!(error.into_boxed_dyn_error()))
         .context("opening the project wallet")
 }
@@ -112,6 +134,7 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
     cli: Cli,
     read_client: impl FnOnce() -> Result<R>,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
+    load_profile: impl FnOnce(Option<&Path>) -> Result<DeploymentProfile>,
     output: &mut impl Write,
     errors: &mut impl Write,
     approve: impl FnOnce(&mut dyn Write) -> Result<bool>,
@@ -146,7 +169,16 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
             Err(error) => Err(error),
         }
     } else {
-        run(cli, read_client, open_wallet, output, errors, approve).await
+        run(
+            cli,
+            read_client,
+            open_wallet,
+            load_profile,
+            output,
+            errors,
+            approve,
+        )
+        .await
     };
     match result {
         Ok(result) => {
@@ -258,38 +290,42 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
     cli: Cli,
     read_client: impl FnOnce() -> Result<R>,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
+    load_profile: impl FnOnce(Option<&Path>) -> Result<DeploymentProfile>,
     output: &mut impl Write,
     errors: &mut impl Write,
     approve: impl FnOnce(&mut dyn Write) -> Result<bool>,
 ) -> Result<Option<WriteSuccess>> {
     let json = cli.json;
     cli.validate_route()?;
-    let router = cli.authority_router_path.as_deref();
     if let Command::Distribution { command } = &cli.command
         && distribution::run_offline(command, json, output)?
     {
         return Ok(None);
     }
-    let namespace = cli
-        .namespace
-        .ok_or_else(|| eyre::eyre!("--namespace is required; use the stable namespace AccountId"))?
-        .account_id();
+    let namespace = cli.namespace.map(AccountLocation::account_id);
+    let require_namespace = || {
+        namespace.ok_or_else(|| {
+            eyre::eyre!("--namespace is required; use the stable namespace AccountId")
+        })
+    };
     let receipt = match cli.command {
         Command::Distribution { command } => {
-            distribution::run(namespace, command, open_wallet).await?
+            distribution::run(require_namespace()?, command, open_wallet).await?
         }
         Command::CreateSale(args) => {
-            lifecycle::create_sale(namespace, *args, router, open_wallet).await?
+            lifecycle::create_sale(require_namespace()?, *args, open_wallet).await?
         }
         Command::CollectFees(args) => {
-            lifecycle::collect_fees(namespace, args, open_wallet, errors).await?
+            lifecycle::collect_fees(require_namespace()?, args, open_wallet, errors).await?
         }
         Command::Withdraw(args) => {
-            lifecycle::withdraw_factory_proceeds(namespace, args, router, open_wallet).await?
+            lifecycle::withdraw_factory_proceeds(require_namespace()?, args, open_wallet).await?
         }
-        Command::Graduate(args) => lifecycle::graduate(namespace, args, open_wallet).await?,
+        Command::Graduate(args) => {
+            lifecycle::graduate(require_namespace()?, args, open_wallet).await?
+        }
         Command::Claim(args) => {
-            lifecycle::claim_creator_allocation(namespace, args, open_wallet).await?
+            lifecycle::claim_creator_allocation(require_namespace()?, args, open_wallet).await?
         }
         Command::Buy(args) => {
             let (trade, limit) = match (args.tokens, args.collateral) {
@@ -297,14 +333,16 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
                 (None, Some(collateral)) => (Trade::BuyExactInput { collateral }, args.min_tokens),
                 _ => eyre::bail!("provide exactly one of --tokens or --collateral"),
             };
+            let profile = load_profile(args.trade.target.profile.as_deref())?;
             trade::execute(
                 namespace,
                 args.trade,
-                trade,
-                trade::TradeOptions {
+                trade::TradeOrder {
+                    trade,
                     absolute_limit: limit,
                     membership_file: args.membership_file,
                 },
+                &profile,
                 open_wallet,
                 errors,
                 approve,
@@ -312,7 +350,9 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
             .await?
         }
         Command::PrivateBuy(args) => {
-            return trade::private_buy(namespace, args).await.map(|()| None);
+            return trade::private_buy(require_namespace()?, args)
+                .await
+                .map(|()| None);
         }
         Command::Sell(args) => {
             let (trade, limit) = match (args.tokens, args.collateral) {
@@ -322,14 +362,16 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
                 }
                 _ => eyre::bail!("provide exactly one of --tokens or --collateral"),
             };
+            let profile = load_profile(args.trade.target.profile.as_deref())?;
             trade::execute(
                 namespace,
                 args.trade,
-                trade,
-                trade::TradeOptions {
+                trade::TradeOrder {
+                    trade,
                     absolute_limit: limit,
                     membership_file: None,
                 },
+                &profile,
                 open_wallet,
                 errors,
                 approve,
@@ -337,24 +379,35 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
             .await?
         }
         Command::Price(args) => {
-            trade::price(namespace, args, &read_client()?, json, output).await?;
+            let profile = load_profile(args.target.profile.as_deref())?;
+            trade::price(namespace, args, &profile, &read_client()?, json, output).await?;
             return Ok(None);
         }
         Command::BuildAllowlist(args) => {
-            allowlist::build(namespace, args, json, output)?;
+            allowlist::build(require_namespace()?, args, json, output)?;
             return Ok(None);
         }
         Command::TxStatus { .. } => unreachable!(),
         Command::SaleInfo(args) => {
-            sale_info::show(namespace, args, &read_client()?, json, output).await?;
+            let info = if let Some(pool) = args.pool {
+                let profile = load_profile(args.profile.as_deref())?;
+                load_sale_info_by_pool(&read_client()?, pool, &profile.deployments).await?
+            } else {
+                let selection = args
+                    .identity
+                    .ok_or_else(|| eyre::eyre!("provide --pool or an explicit sale identity"))?
+                    .selection(require_namespace()?)?;
+                load_sale_info(&read_client()?, selection).await?
+            };
+            sale_info::show(info, namespace, json, output)?;
             return Ok(None);
         }
-        Command::Configure(args) => configure(namespace, args, open_wallet).await?,
+        Command::Configure(args) => configure(require_namespace()?, args, open_wallet).await?,
         Command::CreateAuthority(_) | Command::TransferAuthority(_) => unreachable!(),
         Command::NamespaceInfo(args) => {
-            let program = load_deployment(&args.curve_program_path, args.curve_program_account)?;
-            let wallet = open_wallet()?;
-            let config = load_curve_config(namespace, &wallet, program.account_id).await?;
+            let namespace = require_namespace()?;
+            let config =
+                load_curve_config(namespace, &read_client()?, args.curve_program_account).await?;
             writeln!(
                 output,
                 "{}",
@@ -364,7 +417,7 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::UpdateFee(args) => {
             namespace_write(
-                namespace,
+                require_namespace()?,
                 &args.authority.curve_program_path,
                 args.authority.curve_program_account,
                 NamespaceAction::UpdateFee {
@@ -377,7 +430,7 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::UpdateTreasury(args) => {
             namespace_write(
-                namespace,
+                require_namespace()?,
                 &args.authority.curve_program_path,
                 args.authority.curve_program_account,
                 NamespaceAction::UpdateTreasury {
@@ -390,7 +443,7 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::TransferAdmin(args) => {
             namespace_write(
-                namespace,
+                require_namespace()?,
                 &args.authority.curve_program_path,
                 args.authority.curve_program_account,
                 NamespaceAction::TransferAdmin {
@@ -408,7 +461,7 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
                 );
             }
             namespace_write(
-                namespace,
+                require_namespace()?,
                 &args.authority.curve_program_path,
                 args.authority.curve_program_account,
                 NamespaceAction::RenounceAdmin {
@@ -488,22 +541,6 @@ async fn namespace_write<C: WalletSequencerClient>(
     let wallet = open_wallet()?;
     let receipt = submit_namespace_action(&wallet, &program, namespace, action).await?;
     Ok(WriteSuccess::namespace(receipt))
-}
-
-fn factory_sale(
-    namespace: lee::AccountId,
-    factory_program: &ProgramHandle,
-    curve_program: &ProgramHandle,
-    launch_salt: [u8; 32],
-    collateral_definition: lee::AccountId,
-) -> FactorySale {
-    FactorySale {
-        namespace,
-        factory_program_id: factory_program.account_id,
-        curve_program_id: curve_program.account_id,
-        launch_salt,
-        collateral_definition,
-    }
 }
 
 fn load_deployment(

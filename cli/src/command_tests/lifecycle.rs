@@ -286,7 +286,12 @@ async fn completed_withdrawal_reports_no_new_execution() {
     std::fs::write(&path, programs::clock().elf()).unwrap();
     let (wallet, signer) =
         launchpad_transport::write_wallet(home.path(), transport.clone(), WriteTransport::new);
-    let cli = Cli::try_parse_from(curve_write_args("withdraw", &path, signer)).unwrap();
+    let mut args = curve_write_args("withdraw", &path, signer);
+    args.extend([
+        "--curve-program-account".into(),
+        sale.curve_program_id.to_string(),
+    ]);
+    let cli = Cli::try_parse_from(args).unwrap();
     let mut output = Vec::new();
     let code = run_cli(
         cli,

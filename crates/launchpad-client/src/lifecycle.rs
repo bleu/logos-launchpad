@@ -7,15 +7,25 @@ use factory_core::{
 use lee::AccountId;
 use wallet::WalletSequencerClient;
 
-use crate::curve::{validate_factory_pool, validate_factory_state};
+use crate::curve::{factory_pool_addresses, validate_factory_pool, validate_factory_state};
 use crate::lbp::{fixed_price_sale, lbp_addresses, weighted_sale};
 use crate::{
     AccountLocation, ClientError, CreateSaleRequest, EndingPolicy, FactorySale, ProgramHandle,
     PublicInvocation, PublicWriteWallet, Result, SaleInfo, SaleSelection,
     build_create_fixed_price_invocation, build_create_sale_invocation,
     build_create_weighted_invocation, build_withdraw_factory_proceeds_invocation,
-    load_factory_pool, load_sale_info, prepare_fee_collection, submit_public_invocation,
+    load_curve_config, load_factory_pool, load_sale_info, submit_public_invocation,
 };
+
+impl SaleSelection {
+    /// Derive the pool address for this sale without reading state.
+    pub fn pool_address(self) -> AccountId {
+        match self {
+            Self::BondingCurve(sale) => factory_pool_addresses(sale).pool,
+            Self::FixedPrice(sale) | Self::Weighted(sale) => lbp_addresses(sale).pool,
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct LifecycleReceipt {
@@ -204,12 +214,10 @@ async fn validate_creator(
     Ok(())
 }
 
-/// A factory workflow bound to one namespace and creator role holder.
+/// A factory workflow bound to one factory program and creator role holder.
 pub struct FactorySession<'a, C: WalletSequencerClient> {
     wallet: &'a PublicWriteWallet<C>,
     factory: &'a ProgramHandle,
-    curve: &'a ProgramHandle,
-    namespace: AccountId,
     authority: AccountLocation,
 }
 
@@ -217,25 +225,17 @@ impl<'a, C: WalletSequencerClient> FactorySession<'a, C> {
     pub fn new(
         wallet: &'a PublicWriteWallet<C>,
         factory: &'a ProgramHandle,
-        curve: &'a ProgramHandle,
-        _router: Option<&'a ProgramHandle>,
-        namespace: AccountId,
         authority: AccountLocation,
     ) -> Self {
         Self {
             wallet,
             factory,
-            curve,
-            namespace,
             authority,
         }
     }
 
     fn validate_sale(&self, sale: FactorySale) -> Result<()> {
-        if sale.namespace != self.namespace
-            || sale.factory_program_id != self.factory.account_id
-            || sale.curve_program_id != self.curve.account_id
-        {
+        if sale.factory_program_id != self.factory.account_id {
             return Err(ClientError::FactorySaleMismatch);
         }
         Ok(())
@@ -356,13 +356,10 @@ impl<'a, C: WalletSequencerClient> FactorySession<'a, C> {
             if state.settlement_stage.is_manual_settlement_complete() {
                 return Ok(());
             }
-            let treasury = prepare_fee_collection(
-                self.wallet,
-                sale.namespace,
-                sale.curve_program_id,
-                sale.collateral_definition,
-            )
-            .await?;
+            let treasury =
+                load_curve_config(sale.namespace, self.wallet.client(), sale.curve_program_id)
+                    .await?
+                    .treasury;
             self.submit(
                 |holder| {
                     Ok(build_withdraw_factory_proceeds_invocation(

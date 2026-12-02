@@ -18,7 +18,7 @@ pub enum ClientError {
     ReadProgramHeader(#[source] Box<dyn Error + Send + Sync>),
     #[error("invalid deployed program header")]
     DecodeProgramHeader,
-    #[error("deployed program image differs from the supplied binary")]
+    #[error("deployed program image differs from the expected image ID")]
     InvocationImageMismatch,
     #[error("destination actor is not declared")]
     InvocationDestinationMissing,
@@ -86,6 +86,26 @@ pub enum ClientError {
     NamespaceFrozen,
     #[error("pool funding is pending")]
     PoolFundingPending,
+    #[error("reading pool account {pool}")]
+    ReadPoolAccount {
+        pool: AccountId,
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+    #[error("pool account {0} is missing")]
+    PoolAccountMissing(AccountId),
+    #[error("pool has no actor state under a trusted pricing engine")]
+    PoolProgramUnknown,
+    #[error("pool has more than one matching pricing engine or deployment")]
+    PoolDeploymentAmbiguous,
+    #[error("pool was not created by a factory")]
+    PoolNotFactoryCreated,
+    #[error("pool factory or namespace program does not match a trusted deployment")]
+    PoolDeploymentUntrusted,
+    #[error("trade program needs a trusted image ID")]
+    MissingTradeImagePin,
+    #[error("cannot get the current Unix time")]
+    InvalidTradeTime,
     #[error("pool swaps are paused")]
     PoolPaused,
     #[error("cannot quote purchase: {0}")]

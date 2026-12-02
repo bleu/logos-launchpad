@@ -22,13 +22,11 @@ use crate::args::Cli;
 
 fn create_sale_args(path: &Path, creator: AccountId, root: Option<&str>) -> Vec<String> {
     let mut args = curve_write_args("create-sale", path, creator);
-    let account_arg = args
-        .iter_mut()
-        .find(|arg| *arg == "--curve-program-account")
-        .unwrap();
-    *account_arg = "--engine-program-account".into();
+    let engine = curve_sale().curve_program_id.to_string();
     args.extend(
         [
+            "--engine-program-account",
+            &engine,
             "--engine",
             "bonding-curve",
             "--trade-mode",

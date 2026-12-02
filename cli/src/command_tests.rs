@@ -18,7 +18,7 @@ mod reads;
 mod trades;
 mod tx_status;
 
-use launchpad_transport::FixtureTransport;
+pub(super) use launchpad_transport::FixtureTransport;
 
 const SALT: [u8; 32] = [0x11; 32];
 
@@ -54,9 +54,15 @@ async fn run_command(
     output: &mut impl std::io::Write,
     errors: &mut impl std::io::Write,
 ) -> std::io::Result<u8> {
-    crate::run_command(cli, read_client, open_wallet, output, errors, |_| {
-        panic!("this command must not ask for trade approval")
-    })
+    crate::run_command(
+        cli,
+        read_client,
+        open_wallet,
+        |_| panic!("this command must not load a deployment profile"),
+        output,
+        errors,
+        |_| panic!("this command must not ask for trade approval"),
+    )
     .await
 }
 

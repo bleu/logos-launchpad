@@ -14,17 +14,11 @@ use super::launchpad_transport::{FixtureTransport, creator_role_state, write_wal
 
 const HASH: HashType = HashType([33; 32]);
 
-fn programs(sale: FactorySale) -> (ProgramHandle, ProgramHandle) {
-    (
-        ProgramHandle {
-            account_id: sale.factory_program_id,
-            image: programs::clock(),
-        },
-        ProgramHandle {
-            account_id: sale.curve_program_id,
-            image: programs::clock(),
-        },
-    )
+fn factory_program(sale: FactorySale) -> ProgramHandle {
+    ProgramHandle {
+        account_id: sale.factory_program_id,
+        image: programs::clock(),
+    }
 }
 
 fn factory_actor(sale: FactorySale) -> Actor {
@@ -44,20 +38,13 @@ fn role_actor(state: &FactoryState) -> Actor {
 #[tokio::test]
 async fn sends_one_creation_then_accepts_only_a_matching_repeat() {
     let sale = sale();
-    let (factory, curve) = programs(sale);
+    let factory = factory_program(sale);
     let mut transport = FixtureTransport::default();
     transport.deploy(factory.account_id, factory.image_id());
     transport.acknowledge(HASH, Some(TransactionReceipt::EXEMPT));
     let home = tempfile::tempdir().unwrap();
     let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
-    let session = FactorySession::new(
-        &wallet,
-        &factory,
-        &curve,
-        None,
-        sale.namespace,
-        AccountLocation::Public(signer),
-    );
+    let session = FactorySession::new(&wallet, &factory, AccountLocation::Public(signer));
     let mut request = creation();
     request.buy_policy = curve_buy_policy(sale, Some([42; 32]));
     let mut state = valid_factory_state(sale);
@@ -102,9 +89,53 @@ async fn sends_one_creation_then_accepts_only_a_matching_repeat() {
 }
 
 #[tokio::test]
+async fn session_uses_each_sales_namespace_and_curve_but_requires_its_factory() {
+    let first = sale();
+    let second = FactorySale {
+        namespace: AccountId::new([40; 32]),
+        curve_program_id: AccountId::new([41; 32]),
+        ..first
+    };
+    let factory = factory_program(first);
+    let transport = FixtureTransport::default();
+    let home = tempfile::tempdir().unwrap();
+    let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let session = FactorySession::new(&wallet, &factory, AccountLocation::Public(signer));
+    for sale in [first, second] {
+        let actor = factory_actor(sale);
+        let state = valid_factory_state(sale);
+        let mut pool = matching_factory_pool(&state);
+        pool.owner = actor.account_id;
+        let role = role_actor(&state);
+        transport.save_live(actor, borsh::to_vec(&state).unwrap());
+        transport.save_live(
+            Actor::new(state.pool_id, sale.curve_program_id),
+            borsh::to_vec(&pool).unwrap(),
+        );
+        transport.save_live(role, creator_role_state(role, actor, signer));
+
+        let result = session.create_sale(sale, creation()).await.unwrap();
+        assert!(result.transaction_hashes.is_empty());
+    }
+    let other_factory = FactorySale {
+        factory_program_id: AccountId::new([42; 32]),
+        ..first
+    };
+    assert!(matches!(
+        session.create_sale(other_factory, creation()).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+    assert!(matches!(
+        session.withdraw(other_factory, 0).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+    assert_eq!(transport.sent_count(), 0);
+}
+
+#[tokio::test]
 async fn matching_repeat_requires_the_current_creator_and_their_key() {
     let sale = sale();
-    let (factory, curve) = programs(sale);
+    let factory = factory_program(sale);
     let state = valid_factory_state(sale);
     let mut transport = FixtureTransport::default();
     let factory_actor = factory_actor(sale);
@@ -118,16 +149,8 @@ async fn matching_repeat_requires_the_current_creator_and_their_key() {
     transport.save(role, creator_role_state(role, factory_actor, holder));
     let home = tempfile::tempdir().unwrap();
     let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
-    let create_as = |selected| {
-        FactorySession::new(
-            &wallet,
-            &factory,
-            &curve,
-            None,
-            sale.namespace,
-            AccountLocation::Public(selected),
-        )
-    };
+    let create_as =
+        |selected| FactorySession::new(&wallet, &factory, AccountLocation::Public(selected));
     assert!(matches!(
         create_as(signer).create_sale(sale, creation()).await,
         Err(ClientError::CreatorAuthorityMismatch)
@@ -142,7 +165,7 @@ async fn matching_repeat_requires_the_current_creator_and_their_key() {
 #[tokio::test]
 async fn incomplete_or_noncanonical_setup_cannot_be_replayed() {
     let sale = sale();
-    let (factory, curve) = programs(sale);
+    let factory = factory_program(sale);
     for (stage, canonical) in [
         (CreationStage::Minted, true),
         (CreationStage::Active, true),
@@ -164,14 +187,7 @@ async fn incomplete_or_noncanonical_setup_cannot_be_replayed() {
         );
         let home = tempfile::tempdir().unwrap();
         let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
-        let session = FactorySession::new(
-            &wallet,
-            &factory,
-            &curve,
-            None,
-            sale.namespace,
-            AccountLocation::Public(signer),
-        );
+        let session = FactorySession::new(&wallet, &factory, AccountLocation::Public(signer));
         if stage == CreationStage::Active && canonical {
             let SaleInfo::BondingCurve(info) =
                 load_sale_info(&transport, SaleSelection::BondingCurve(sale))
@@ -201,7 +217,7 @@ async fn incomplete_or_noncanonical_setup_cannot_be_replayed() {
 #[tokio::test(start_paused = true)]
 async fn creation_preserves_the_hash_without_claiming_funded_setup() {
     let sale = sale();
-    let (factory, curve) = programs(sale);
+    let factory = factory_program(sale);
     let reverted = TransactionReceipt {
         success: false,
         ..TransactionReceipt::EXEMPT
@@ -216,14 +232,7 @@ async fn creation_preserves_the_hash_without_claiming_funded_setup() {
         transport.acknowledge(HASH, receipt);
         let home = tempfile::tempdir().unwrap();
         let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
-        let session = FactorySession::new(
-            &wallet,
-            &factory,
-            &curve,
-            None,
-            sale.namespace,
-            AccountLocation::Public(signer),
-        );
+        let session = FactorySession::new(&wallet, &factory, AccountLocation::Public(signer));
         let result = session.create_sale(sale, creation()).await;
         match receipt {
             None => assert!(

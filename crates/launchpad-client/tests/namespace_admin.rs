@@ -49,11 +49,14 @@ async fn initialization_sends_the_namespace_settings_with_its_signer() {
     .unwrap();
 
     assert_eq!(receipt.transaction_hash, hash);
-    let tx = submitted(&transport, hash).await;
-    let (destination, bytes) = tx.public_call().unwrap();
-    assert_eq!(destination, Actor::new(namespace, curve.account_id));
+    let LeeTransaction::Public(tx) = submitted(&transport, hash).await else {
+        panic!("expected a public transaction");
+    };
+    assert_eq!(tx.check_stateless().unwrap(), [namespace]);
+    let root = &tx.message().execution.root;
+    assert_eq!(root.to, Actor::new(namespace, curve.account_id));
     assert!(matches!(
-        borsh::from_slice::<Message>(bytes).unwrap(),
+        borsh::from_slice::<Message>(&root.message).unwrap(),
         Message::InitializeNamespace {
             namespace: saved_namespace,
             protocol_fee_bps: 25,
@@ -65,7 +68,7 @@ async fn initialization_sends_the_namespace_settings_with_its_signer() {
 #[tokio::test]
 async fn config_reads_use_saved_settings_and_reject_a_namespace_mismatch() {
     let mut transport = FixtureTransport::default();
-    let curve = deployment(&mut transport);
+    let curve = AccountId::new([7; 32]);
     let namespace = AccountId::new([5; 32]);
     let other_namespace = AccountId::new([6; 32]);
     let treasury = AccountId::new([4; 32]);
@@ -82,24 +85,23 @@ async fn config_reads_use_saved_settings_and_reject_a_namespace_mismatch() {
     for account_namespace in [namespace, other_namespace] {
         transport.save(
             Actor::new(
-                curve_core::compute_config_pda(account_namespace, curve.account_id),
-                curve.account_id,
+                curve_core::compute_config_pda(account_namespace, curve),
+                curve,
             ),
             state.clone(),
         );
     }
-    let home = tempfile::tempdir().unwrap();
-    let (wallet, _) = write_wallet(home.path(), transport, WriteTransport::new);
 
-    let config = load_curve_config(namespace, &wallet, curve.account_id)
+    let config = load_curve_config(namespace, &transport, curve)
         .await
         .unwrap();
     assert_eq!(config.protocol_fee_bps, 175);
     assert_eq!(config.treasury, treasury);
     assert!(matches!(
-        load_curve_config(other_namespace, &wallet, curve.account_id).await,
+        load_curve_config(other_namespace, &transport, curve).await,
         Err(ClientError::PoolSelectionMismatch)
     ));
+    assert_eq!(transport.sent_count(), 0);
 }
 
 #[tokio::test]

@@ -3,7 +3,7 @@ use common::HashType;
 use curve_core::Message as CurveInstruction;
 use factory_core::Message as FactoryInstruction;
 use lee::{AccountId, program::Program};
-use lee_core::account::Actor;
+use lee_core::{account::Actor, program::ProgramId};
 use lez_compat_core::token;
 use program_loader_core::LoaderActorState as _;
 use wallet::{WalletCore, WalletSequencerClient};
@@ -161,19 +161,25 @@ pub async fn submit_public_invocation<I: BorshSerialize>(
     program: &ProgramHandle,
     call: PublicInvocation<I>,
 ) -> Result<HashType> {
-    if call.destination.program_account_id != program.account_id {
+    submit_pinned_invocation(wallet, program.account_id, program.image_id(), call).await
+}
+
+pub(super) async fn submit_pinned_invocation<I: BorshSerialize>(
+    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
+    program: AccountId,
+    image_id: ProgramId,
+    call: PublicInvocation<I>,
+) -> Result<HashType> {
+    if call.destination.program_account_id != program {
         return Err(ClientError::InvocationProgramMismatch);
     }
-    let header_actor = Actor::new(
-        program.account_id,
-        lee_core::program::PROGRAM_LOADER_ACCOUNT_ID,
-    );
+    let header_actor = Actor::new(program, lee_core::program::PROGRAM_LOADER_ACCOUNT_ID);
     let header_bytes = read_actor(wallet, header_actor)
         .await
         .map_err(ClientError::ReadProgramHeader)?;
     let header = lee_core::program::ProgramHeader::from_loader_actor_state(&header_bytes)
         .ok_or(ClientError::DecodeProgramHeader)?;
-    if header.image_id != program.image_id() {
+    if header.image_id != image_id {
         return Err(ClientError::InvocationImageMismatch);
     }
     let message = call.message_bytes()?;

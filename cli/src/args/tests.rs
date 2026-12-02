@@ -1,10 +1,14 @@
+use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
-use launchpad_client::AccountLocation;
+use launchpad_client::{AccountLocation, ClientError};
 
 use super::{
     BuyArgs, Cli, Command, parse_account_location, parse_private_account_id,
     parse_public_account_id,
 };
+
+const PUBLIC: &str = "11111111111111111111111111111111";
+const PRIVATE: &str = "Private/11111111111111111111111111111111";
 
 #[test]
 fn create_authority_requires_a_public_fee_payer() {
@@ -106,8 +110,6 @@ fn private_creator_lifecycle_is_rejected_before_wallet_access() {
             "factory.bin",
             "--factory-program-account",
             "11111111111111111111111111111111",
-            "--curve-program-path",
-            "curve.bin",
             "--curve-program-account",
             "11111111111111111111111111111111",
         ])
@@ -122,163 +124,95 @@ fn private_creator_lifecycle_is_rejected_before_wallet_access() {
 }
 
 #[test]
-fn private_sale_selectors_cannot_alias_public_actors() {
-    let salt = "11".repeat(32);
-    let public = "11111111111111111111111111111111";
-    let private = "Private/11111111111111111111111111111111";
-    for (namespace, collateral) in [(private, public), (public, private)] {
-        let cli = Cli::try_parse_from([
-            "launchpad",
-            "--namespace",
-            namespace,
-            "buy",
-            "--launch-salt",
-            &salt,
-            "--tokens",
-            "1",
-            "--max-collateral",
-            "2",
-            "--collateral-definition",
-            collateral,
-            "--participant",
-            public,
-            "--factory-program-path",
-            "factory.bin",
-            "--factory-program-account",
-            public,
-            "--curve-program-path",
-            "curve.bin",
-            "--curve-program-account",
-            public,
-        ])
-        .unwrap();
-        assert!(cli.validate_route().is_err());
-    }
+fn public_trades_reject_private_pool_and_namespace() {
+    let error =
+        Cli::try_parse_from(["launchpad", "buy", "--pool", PRIVATE, "--tokens", "1"]).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::ValueValidation);
+    assert!(error.to_string().contains("--pool"));
+
+    let cli = Cli::try_parse_from([
+        "launchpad",
+        "buy",
+        "--pool",
+        PUBLIC,
+        "--tokens",
+        "1",
+        "--namespace",
+        PRIVATE,
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.validate_route().unwrap_err().downcast_ref(),
+        Some(ClientError::UnsupportedPrivateRoute)
+    ));
 }
 
 #[test]
 fn public_trade_rejects_private_participant_before_wallet_access() {
-    let salt = "11".repeat(32);
     let cli = Cli::try_parse_from([
         "launchpad",
         "buy",
-        "--launch-salt",
-        &salt,
+        "--pool",
+        PUBLIC,
         "--tokens",
         "1",
-        "--max-collateral",
-        "2",
-        "--collateral-definition",
-        "11111111111111111111111111111111",
         "--participant",
-        "Private/11111111111111111111111111111111",
-        "--factory-program-path",
-        "factory.bin",
-        "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
-        "--curve-program-account",
-        "11111111111111111111111111111111",
+        PRIVATE,
     ])
     .unwrap();
-    assert!(cli.validate_route().is_err());
+    assert!(matches!(
+        cli.validate_route().unwrap_err().downcast_ref(),
+        Some(ClientError::UnsupportedPrivateRoute)
+    ));
 }
 
 #[test]
-fn legacy_authority_syntax_and_private_namespace_admin_are_distinct() {
-    assert!(
-        Cli::try_parse_from([
-            "launchpad",
-            "create-authority",
-            "--token-program-path",
-            "token.bin",
-            "--fee-payer",
-            "11111111111111111111111111111111",
-            "--name",
-            "Admin",
-            "--uri",
-            "https://example.invalid/admin"
-        ])
-        .is_ok()
-    );
-    assert!(
-        Cli::try_parse_from([
-            "launchpad",
-            "--namespace",
-            "11111111111111111111111111111111",
-            "--authority-router-path",
-            "private_authority.bin",
-            "configure",
-            "--curve-program-path",
-            "curve.bin",
-            "--curve-program-account",
-            "11111111111111111111111111111111",
-            "--admin",
-            "Private/11111111111111111111111111111111",
-            "--treasury",
-            "Public/11111111111111111111111111111111"
-        ])
-        .is_err()
-    );
-    assert!(
-        Cli::try_parse_from([
-            "launchpad",
-            "transfer-authority",
-            "--token-program-path",
-            "token.bin",
-            "--definition",
-            "11111111111111111111111111111111",
-            "--from",
-            "Public/11111111111111111111111111111111",
-            "--to",
-            "Private/11111111111111111111111111111111"
-        ])
-        .is_ok()
-    );
-}
-
-#[test]
-fn namespace_admin_commands_accept_public_initialization_and_renunciation() {
-    let cli = Cli::try_parse_from([
+fn configure_uses_the_namespace_and_rejects_removed_authority_flags() {
+    let args = [
         "launchpad",
         "--namespace",
-        "Public/11111111111111111111111111111111",
+        PUBLIC,
         "configure",
         "--curve-program-path",
         "curve.bin",
         "--curve-program-account",
-        "11111111111111111111111111111111",
-        "--admin",
-        "Public/11111111111111111111111111111111",
-        "--protocol-fee-bps",
-        "0",
+        PUBLIC,
         "--treasury",
-        "Public/11111111111111111111111111111111",
-    ])
-    .unwrap();
+        PUBLIC,
+    ];
+    let cli = Cli::try_parse_from(args).unwrap();
+    cli.validate_route().unwrap();
     assert!(matches!(cli.namespace, Some(AccountLocation::Public(_))));
-    assert!(cli.validate_route().is_ok());
-    let Command::Configure(config) = cli.command else {
-        panic!("configure command")
-    };
-    assert_eq!(config.admin, cli.namespace.unwrap().account_id());
-    for command in ["namespace-info", "renounce-admin"] {
-        let mut args = vec![
-            "launchpad",
-            "--namespace",
-            "Public/11111111111111111111111111111111",
-            command,
-            "--curve-program-path",
-            "curve.bin",
-            "--curve-program-account",
-            "11111111111111111111111111111111",
-        ];
-        if command == "renounce-admin" {
-            args.extend(["--admin", "Public/11111111111111111111111111111111"]);
-        }
-        assert!(Cli::try_parse_from(args).is_ok());
+    assert!(matches!(cli.command, Command::Configure(_)));
+
+    for (flag, value) in [
+        ("--admin", PUBLIC),
+        ("--authority-router-path", "router.bin"),
+    ] {
+        let error = Cli::try_parse_from(args.into_iter().chain([flag, value])).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UnknownArgument);
+        assert!(error.to_string().contains(flag));
     }
+}
+
+#[test]
+fn namespace_info_accepts_only_the_deployed_curve_account() {
+    let args = [
+        "launchpad",
+        "--namespace",
+        PUBLIC,
+        "namespace-info",
+        "--curve-program-account",
+        PUBLIC,
+    ];
+    let cli = Cli::try_parse_from(args).unwrap();
+    assert!(matches!(cli.command, Command::NamespaceInfo(_)));
+    let error = Cli::try_parse_from(
+        args.into_iter()
+            .chain(["--curve-program-path", "curve.bin"]),
+    )
+    .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnknownArgument);
 }
 
 #[test]
@@ -307,24 +241,14 @@ fn buy_accepts_an_exact_output_and_explicit_collateral_cap() {
     let cli = Cli::try_parse_from([
         "launchpad",
         "buy",
-        "--launch-salt",
-        &"11".repeat(32),
+        "--pool",
+        PUBLIC,
         "--tokens",
         "25",
         "--max-collateral",
         "100",
-        "--collateral-definition",
-        "11111111111111111111111111111111",
         "--participant",
         "Public/11111111111111111111111111111111",
-        "--factory-program-path",
-        "factory.bin",
-        "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
-        "--curve-program-account",
-        "11111111111111111111111111111111",
     ])
     .expect("buy command should parse");
     assert!(matches!(
@@ -389,31 +313,24 @@ fn selectors_parse_at_the_cli_boundary() {
 }
 
 #[test]
-fn sell_accepts_the_factory_and_curve_context() {
+fn sell_accepts_a_pool_without_a_participant_override() {
     let cli = Cli::try_parse_from([
         "launchpad",
         "sell",
-        "--launch-salt",
-        &"11".repeat(32),
+        "--pool",
+        PUBLIC,
         "--tokens",
         "25",
         "--min-collateral",
         "10",
-        "--collateral-definition",
-        "11111111111111111111111111111111",
-        "--participant",
-        "Public/11111111111111111111111111111111",
-        "--factory-program-path",
-        "factory.bin",
-        "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
-        "--curve-program-account",
-        "11111111111111111111111111111111",
     ])
     .expect("sell command should parse");
-    assert!(matches!(cli.command, Command::Sell(_)));
+    let Command::Sell(args) = cli.command else {
+        panic!("expected sell");
+    };
+    assert_eq!(args.tokens, Some(25));
+    assert_eq!(args.min_collateral, Some(10));
+    assert!(args.trade.participant.is_none());
 }
 
 #[test]
@@ -421,24 +338,14 @@ fn collateral_buy_accepts_a_collateral_budget_and_token_floor() {
     let cli = Cli::try_parse_from([
         "launchpad",
         "buy",
-        "--launch-salt",
-        &"11".repeat(32),
+        "--pool",
+        PUBLIC,
         "--collateral",
         "25",
         "--min-tokens",
         "100",
-        "--collateral-definition",
-        "11111111111111111111111111111111",
         "--participant",
         "Public/11111111111111111111111111111111",
-        "--factory-program-path",
-        "factory.bin",
-        "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
-        "--curve-program-account",
-        "11111111111111111111111111111111",
     ])
     .expect("collateral buy command should parse");
     assert!(matches!(
@@ -468,8 +375,6 @@ fn graduation_uses_a_typed_callback_without_arbitrary_adapter_accounts() {
         "factory.bin",
         "--factory-program-account",
         "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
         "--curve-program-account",
         "11111111111111111111111111111111",
         "--fee-payer",
@@ -498,19 +403,15 @@ fn graduation_rejects_private_accounts_and_authority_routing() {
         "factory.bin",
         "--factory-program-account",
         "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
         "--curve-program-account",
         "11111111111111111111111111111111",
     ];
     assert!(Cli::try_parse_from(&base).unwrap().validate_route().is_ok());
     let mut routed = base.clone();
     routed.extend(["--authority-router-path", "private_authority.bin"]);
-    assert!(
-        Cli::try_parse_from(routed)
-            .unwrap()
-            .validate_route()
-            .is_err()
+    assert_eq!(
+        Cli::try_parse_from(routed).unwrap_err().kind(),
+        ErrorKind::UnknownArgument
     );
     let mut private_namespace = base.clone();
     private_namespace.extend(["--namespace", "Private/11111111111111111111111111111111"]);
@@ -527,7 +428,11 @@ fn graduation_rejects_private_accounts_and_authority_routing() {
     ]);
     assert!(Cli::try_parse_from(private_adapter).is_err());
     let mut private_collateral = base;
-    private_collateral[7] = "Private/11111111111111111111111111111111";
+    let index = private_collateral
+        .iter()
+        .position(|arg| *arg == "--collateral-definition")
+        .unwrap();
+    private_collateral[index + 1] = PRIVATE;
     assert!(Cli::try_parse_from(private_collateral).is_err());
 }
 
@@ -546,8 +451,6 @@ fn withdraw_accepts_the_factory_lifecycle_context() {
         "factory.bin",
         "--factory-program-account",
         "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
         "--curve-program-account",
         "11111111111111111111111111111111",
     ])
@@ -577,7 +480,7 @@ fn create_sale_requires_trade_mode_with_only_the_two_named_values() {
 }
 
 #[test]
-fn create_sale_accepts_the_program_binaries_and_creator_account() {
+fn create_sale_accepts_the_factory_binary_and_creator_account() {
     let cli = Cli::try_parse_from([
         "launchpad",
         "create-sale",
@@ -607,8 +510,6 @@ fn create_sale_accepts_the_program_binaries_and_creator_account() {
         "factory.bin",
         "--factory-program-account",
         "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
         "--engine-program-account",
         "11111111111111111111111111111111",
     ])
@@ -649,8 +550,6 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
         "factory.bin",
         "--factory-program-account",
         "11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
         "--engine-program-account",
         "11111111111111111111111111111111",
     ];
@@ -821,42 +720,55 @@ fn close_command_is_not_available() {
 }
 
 #[test]
-fn price_accepts_an_exact_output_buy_quote_with_deployed_accounts() {
+fn price_accepts_a_pool_and_a_profile_override() {
     let cli = Cli::try_parse_from([
         "launchpad",
         "price",
-        "--launch-salt",
-        &"11".repeat(32),
+        "--pool",
+        PUBLIC,
+        "--profile",
+        "node-profile.json",
         "--tokens",
         "25",
-        "--collateral-definition",
-        "11111111111111111111111111111111",
-        "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--curve-program-account",
-        "11111111111111111111111111111111",
     ])
     .expect("price command should parse");
-    assert!(matches!(cli.command, Command::Price(_)));
+    let Command::Price(args) = cli.command else {
+        panic!("expected price");
+    };
+    assert_eq!(args.tokens, Some(25));
+    assert_eq!(args.target.profile, Some("node-profile.json".into()));
 }
 
 #[test]
-fn configure_accepts_the_curve_admin_and_treasury_context() {
-    let cli = Cli::try_parse_from([
-        "launchpad",
-        "--json",
-        "configure",
-        "--admin",
-        "Public/11111111111111111111111111111111",
-        "--treasury",
-        "Public/11111111111111111111111111111111",
-        "--curve-program-path",
-        "curve.bin",
-        "--curve-program-account",
-        "11111111111111111111111111111111",
-    ])
-    .expect("configure command should parse");
-    assert!(matches!(cli.command, Command::Configure(_)));
+fn creator_lifecycle_commands_reject_the_removed_curve_program_path() {
+    let salt = "11".repeat(32);
+    for command in ["withdraw", "claim", "graduate"] {
+        let mut args = vec![
+            "launchpad",
+            command,
+            "--launch-salt",
+            &salt,
+            "--collateral-definition",
+            PUBLIC,
+            "--factory-program-path",
+            "factory.bin",
+            "--factory-program-account",
+            PUBLIC,
+            "--curve-program-account",
+            PUBLIC,
+        ];
+        if command == "graduate" {
+            args.extend(["--creator-hint", PUBLIC, "--fee-payer", PUBLIC]);
+        } else {
+            args.extend(["--creator", PUBLIC]);
+        }
+        assert!(Cli::try_parse_from(&args).is_ok());
+        args.extend(["--curve-program-path", "curve.bin"]);
+        assert_eq!(
+            Cli::try_parse_from(args).unwrap_err().kind(),
+            ErrorKind::UnknownArgument
+        );
+    }
 }
 
 #[test]

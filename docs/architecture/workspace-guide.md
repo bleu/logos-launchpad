@@ -60,22 +60,50 @@ Run upstream private-route probes by hand only when evaluating a candidate depen
 
 ## CLI sale creation, reads and public write results
 
-`create-sale` and `sale-info` require `--engine bonding-curve`, `--engine fixed-price` or `--engine weighted`. Use an existing namespace and deployed program account IDs. Pass `--engine-program-account` for each engine and `--namespace-program-account` for fixed-price and weighted sales. `create-sale --help` lists the engine inputs.
+`create-sale` requires `--engine bonding-curve`, `--engine fixed-price` or `--engine weighted`. Use an existing namespace and deployed program account IDs. Pass `--engine-program-account` for each engine and `--namespace-program-account` for fixed-price and weighted sales. `create-sale --help` lists the engine inputs.
 
 For fixed-price creation, pass `--start-now` or `--start-at` with a Unix second and the price ratio in smallest units. For weighted creation, pass `--start-at`, `--end-timestamp`, the collateral seed and both weight endpoints on the `10^18` scale. The program checks chain time. See [fixed-price setup](../adr/0032-fixed-price-lbp-setup.md) and [weighted time and weight bounds](../adr/0026-lbp-clock-and-poke.md).
 
 Buys are open by default. To make a [sale allowlist](allowlist-proof.md), run `build-allowlist` with a JSON array of approved public trading addresses and the same sale identity as `create-sale`. Pass the bundle to `create-sale --allowlist-bundle` and reuse it on retries. Use `--allowlist-root` for a root made elsewhere. Keep the roster and bundle private. Send each member only their own proof through a private channel.
 
-Creation checks that setup finished and the pool is funded. A matching retry needs the current creator's signing key. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry.
+Creation checks that setup finished and the pool is funded. The success result includes `pool`. Give that address to participants. A matching retry needs the current creator's signing key. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry.
 
-Use `sale-info` with the same engine and deployment accounts to read the saved terms, setup stage and `pool_observation.funded` without opening a wallet. The command does not estimate whether trading is open.
+### Deployment profile
 
-`price`, `buy` and `sell` accept all three engines and default to `bonding-curve`. Use the same deployment account IDs as `sale-info`. `price` needs no wallet or local program files. Sells require `BuyAndSell`. For writes, add the required sale, participant and program file flags to one of these forms:
+Save `launchpad_profile.json` next to `wallet_config.json`, or pass `--profile PATH` to a pool command. Use the sequencer URL from the wallet config and public deployment details from a trusted source. Replace the example addresses and image ID with your own values:
 
-- `buy --tokens 400 --max-collateral 258` fixes the number of launch tokens to receive.
-- `buy --collateral 256 --min-tokens 395` fixes the collateral to spend.
-- `sell --tokens 100 --min-collateral 40` fixes the number of launch tokens to sell.
-- `sell --collateral 40 --max-tokens 100` fixes the collateral to receive after both fees. Use `price --sell --collateral 40` to quote it without a wallet.
+```json
+{
+  "sequencer_url": "http://127.0.0.1:8080",
+  "deployments": [
+    {
+      "factory": "FACTORY_ACCOUNT",
+      "engine": { "kind": "bonding-curve", "program": "CURVE_PROGRAM_ACCOUNT" },
+      "image_id": [1, 2, 3, 4, 5, 6, 7, 8]
+    }
+  ],
+  "default_participant": "PUBLIC_WALLET_ACCOUNT"
+}
+```
+
+Fixed-price and weighted sales share the `lbp` engine. For that entry, set `program` to the LBP program account and add `namespace_program` with the namespace program account. Use base58 account addresses. The local deployment helper prints `image_id` as a JSON array. Copy the expected ID from the trusted binary or deployment record. Do not use the live program header as its own pin.
+
+`price` and `sale-info --pool` need neither an image pin nor a signing wallet. `buy` and `sell` need the selected engine's `image_id` and a public account controlled by the wallet. Use `default_participant` or pass `--participant` to override it. Keep keys and membership proofs out of the profile.
+
+### Quote, trade and read sale terms
+
+```sh
+launchpad price --pool "$POOL" --collateral 256
+launchpad buy --pool "$POOL" --collateral 256 --min-tokens 395
+launchpad sell --pool "$POOL" --tokens 100 --min-collateral 40
+launchpad sale-info --pool "$POOL"
+```
+
+Use `buy --tokens 400 --max-collateral 258` to fix the number of launch tokens to receive. Use `sell --collateral 40 --max-tokens 100` to fix the collateral to receive after both fees. Use `price --sell --collateral 40` to quote that sell. Sells require `BuyAndSell`.
+
+`sale-info` reads saved terms and setup progress. It does not estimate whether trading is open. For setup before the pool exists, use the explicit sale identity: `--namespace`, `--engine`, `--launch-salt`, `--collateral-definition` and the deployment accounts. See `sale-info --help`.
+
+In Rust, bind the read transport and trusted deployments once with `TradeClient::new(&transport, &deployments)`. Call `client.quote(pool, trade).await?` or `client.prepare(pool, trade, participant).await?`. After review, submit with `prepared.submit(&wallet).await?` against the same node. Use `TradeRequest` for a custom limit and `TradeParticipant` for an allowlisted buy.
 
 Weighted quotes and previews show the saved chain second used for pricing. The program checks the inclusion window separately. `price` does not need a membership file.
 
@@ -88,7 +116,7 @@ wallet account id --account-id member-a
 
 Share only the base58 public address with the creator. Keep your keys, recovery data, private funding IDs and private return IDs to yourself.
 
-When you receive your [membership file](allowlist-proof.md#participant-membership-file), keep it in private storage. For either `buy` form, add `--membership-file <PATH>` and set `--participant` to the approved address. Use the wallet that controls that address. You can reuse the file for later buys. Omit it for open buys and sells. The CLI reads the supplied file for that command and does not keep a copy or print the proof.
+When you receive your [membership file](allowlist-proof.md#participant-membership-file), keep it in private storage. For either `buy` form, add `--membership-file <PATH>`. Use the approved address as `default_participant` or pass it with `--participant`. Use the wallet that controls that address. You can reuse the file for later buys. Omit it for open buys and sells. The CLI reads the supplied file for that command and does not keep a copy or print the proof.
 
 `buy` and `sell` preview the limit on standard error and ask for approval. For scripts, pass `--yes` to skip the prompt. A decline reports `cancelled` and exits `1` without sending. See [ADR 0017](../adr/0017-quotes-and-slippage.md) for limit options and the default.
 
