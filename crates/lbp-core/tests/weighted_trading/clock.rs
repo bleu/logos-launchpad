@@ -222,7 +222,7 @@ fn clock_replies_require_the_expected_actor_and_pending_phase() {
     let early = ReceiveInput {
         receiver: input.receiver,
         from: Some(lbp_core::pricing_clock::actor()),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&clock_core::Reply::Timestamp(1_500_000)).unwrap(),
     };

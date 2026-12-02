@@ -13,7 +13,7 @@ fn invoke(
     let request = ReceiveInput {
         receiver: Actor::new(authority, PROGRAM),
         from: None,
-        is_authorized: true,
+        grants: [Actor::new(authority, PROGRAM)].into(),
         pre_state: ActorState::empty(),
         message: borsh::to_vec(&message).unwrap(),
     };
@@ -21,7 +21,7 @@ fn invoke(
     let result = handle(&ReceiveInput {
         receiver: call.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: state,
         message: call.message,
     })?;
@@ -71,7 +71,7 @@ fn only_the_deployment_emergency_holder_can_freeze_or_repeat_freeze() {
     let unsigned = ReceiveInput {
         receiver: Actor::new(INITIAL_EMERGENCY_AUTHORITY, PROGRAM),
         from: None,
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: borsh::to_vec(&Message::SetFrozen {
             namespace: NAMESPACE,

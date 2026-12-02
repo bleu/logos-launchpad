@@ -1,5 +1,8 @@
 use common::{HashType, block::TransactionReceipt};
-use lee::AccountId;
+use lee::{
+    AccountId,
+    signature::{PublicAccountSecret, public_account_id},
+};
 use lee_core::account::Actor;
 
 use crate::lbp::lbp_addresses;
@@ -130,8 +133,7 @@ async fn a_funded_lbp_sale_accepts_only_an_authorized_matching_repeat() {
         image: programs::clock(),
     };
     let mut transport = FixtureTransport::default();
-    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
-    let signer = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let signer = public_account_id(&PublicAccountSecret::new([1; 32]));
     let mut inputs = fixed_creation();
     inputs.creator = signer;
     let mut state = valid_lbp_factory_state(false);

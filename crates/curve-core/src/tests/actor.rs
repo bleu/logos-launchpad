@@ -1,8 +1,8 @@
 use super::fixture::{
-    HOLDER, NS, PROGRAM, TOKEN0, TOKEN1, call, create_message, namespace, pool_id, pool_state,
-    reply_to, start,
+    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, call, create_message, namespace, pool_id,
+    pool_state, reply_to, start,
 };
-use crate::{Config, Message, handle};
+use crate::{AUTHORITY_PROGRAM_ACCOUNT_ID, Config, Message, TOKEN_PROGRAM_ACCOUNT_ID, handle};
 use lee_core::account::{AccountId, Actor, ActorState};
 use lee_core::program::{ReceiveInput, StateReply};
 use lez_compat_core::token::{TokenKind, TokenState};
@@ -55,7 +55,7 @@ fn namespace_and_vault_replies_require_the_exact_account_and_program() {
             handle(&ReceiveInput {
                 receiver: Actor::new(pool_id(), PROGRAM),
                 from: Some(origin),
-                is_authorized: false,
+                grants: Default::default(),
                 pre_state: pending.clone(),
                 message: bytes.clone()
             }),
@@ -98,29 +98,49 @@ fn namespace_and_vault_replies_require_the_exact_account_and_program() {
 
 #[test]
 fn signed_pool_entry_cannot_be_used_without_authorization_or_for_namespace_control() {
-    for instruction in [
-        create_message(false),
-        Message::SetPaused { paused: true },
-        Message::ActivatePool { now: 1 },
-        Message::ClosePool { now: 1 },
-        Message::WithdrawReserves { now: 42 },
-        Message::SwapExactInput {
-            amount_in: 1,
-            min_amount_out: 0,
-            token_in: TOKEN1,
-            membership: None,
-            now: 1,
-        },
-        Message::SwapExactOutput {
-            amount_out: 1,
-            max_amount_in: 1,
-            token_in: TOKEN1,
-            membership: None,
-            now: 1,
-        },
+    let authority = Actor::new(OWNER, AUTHORITY_PROGRAM_ACCOUNT_ID);
+    let token_owner = Actor::new(OWNER, TOKEN_PROGRAM_ACCOUNT_ID);
+    for (instruction, expected_grants) in [
+        (create_message(false), vec![authority, token_owner]),
+        (create_message(true), vec![authority]),
+        (Message::SetPaused { paused: true }, vec![authority]),
+        (
+            Message::ActivatePool { now: 1 },
+            vec![authority, token_owner],
+        ),
+        (Message::ClosePool { now: 1 }, vec![authority]),
+        (Message::WithdrawReserves { now: 42 }, vec![authority]),
+        (
+            Message::SwapExactInput {
+                amount_in: 1,
+                min_amount_out: 0,
+                token_in: TOKEN1,
+                membership: None,
+                now: 1,
+            },
+            vec![token_owner],
+        ),
+        (
+            Message::SwapExactOutput {
+                amount_out: 1,
+                max_amount_in: 1,
+                token_in: TOKEN1,
+                membership: None,
+                now: 1,
+            },
+            vec![token_owner],
+        ),
+        (
+            Message::SellExactOutput {
+                amount_out: 1,
+                max_amount_in: 1,
+                now: 1,
+            },
+            vec![token_owner],
+        ),
     ] {
         let mut request = call(
-            HOLDER,
+            OWNER,
             ActorState::empty(),
             None,
             Message::Execute {
@@ -128,10 +148,17 @@ fn signed_pool_entry_cannot_be_used_without_authorization_or_for_namespace_contr
                 instruction: Box::new(instruction.clone()),
             },
         );
+        request.grants = [
+            authority,
+            token_owner,
+            Actor::new(HOLDER, TOKEN_PROGRAM_ACCOUNT_ID),
+        ]
+        .into();
         assert!(matches!(handle(&request), Err(crate::Error::Unauthorized)));
-        request.is_authorized = true;
+        request.grants.insert(request.receiver);
         let forward = handle(&request).unwrap().sync_messages.remove(0);
         assert_eq!(forward.to, Actor::new(pool_id(), PROGRAM));
+        assert_eq!(forward.grants, expected_grants.into_iter().collect());
         assert_eq!(
             borsh::from_slice::<Message>(&forward.message).unwrap(),
             instruction
@@ -149,6 +176,6 @@ fn signed_pool_entry_cannot_be_used_without_authorization_or_for_namespace_contr
             }),
         },
     );
-    request.is_authorized = true;
+    request.grants.insert(request.receiver);
     assert!(matches!(handle(&request), Err(crate::Error::Unauthorized)));
 }

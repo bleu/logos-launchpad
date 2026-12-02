@@ -202,7 +202,7 @@ fn common_weighted_controls_match_legacy_events_and_keep_the_scheduled_end() {
             let mut forged = input.clone();
             forged.from = from;
             forged.pre_state = common.post_state.clone().unwrap();
-            forged.is_authorized = true;
+            forged.grants.insert(forged.receiver);
             assert_eq!(handle(&forged).err(), Some(lbp_core::Error::Unauthorized));
         }
     }

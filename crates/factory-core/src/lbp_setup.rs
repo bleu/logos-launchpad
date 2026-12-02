@@ -8,6 +8,9 @@ mod post_close;
 pub(super) use fees::begin_fee_collection;
 pub(super) use post_close::{begin_hook, begin_payout};
 
+const MINT_COMMIT: [u8; 8] = *b"LZLBMINT";
+const FUNDING_COMMIT: [u8; 8] = *b"LZLBFUND";
+
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize,
 )]
@@ -241,13 +244,21 @@ pub(super) fn create_fixed(
         LbpCreationStage::Allocated,
         LbpCreationStage::PoolPrepared,
     ] {
-        response = response.send_sync(
-            input.receiver,
-            &Message::ContinueFixedPriceCreation {
-                expected_stage,
-                creator,
-                now,
-            },
+        response = response.send(
+            SyncMessage::new(
+                input.receiver,
+                &Message::ContinueFixedPriceCreation {
+                    expected_stage,
+                    creator,
+                    now,
+                },
+            )
+            .with_grants(
+                input
+                    .grants
+                    .get(&Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID))
+                    .copied(),
+            ),
         );
     }
     Ok(response)
@@ -309,12 +320,24 @@ pub(super) fn create_weighted(
         LbpCreationStage::Allocated,
         LbpCreationStage::PoolPrepared,
     ] {
-        response = response.send_sync(
-            input.receiver,
-            &Message::ContinueWeightedCreation {
-                expected_stage,
-                creator,
-            },
+        let role_actor = Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID);
+        let token_actor = Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID);
+        response = response.send(
+            SyncMessage::new(
+                input.receiver,
+                &Message::ContinueWeightedCreation {
+                    expected_stage,
+                    creator,
+                },
+            )
+            .with_grants(input.grants.get(&role_actor).copied())
+            .with_grants(
+                input
+                    .grants
+                    .get(&token_actor)
+                    .copied()
+                    .filter(|_| expected_stage == LbpCreationStage::PoolPrepared),
+            ),
         );
     }
     Ok(response)
@@ -462,32 +485,42 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
             values: vec![],
         }),
     };
-    Ok(state.next().event(state.event(
-        input.receiver.account_id,
-        SaleEventKindV1::Created {
-            creator: *inputs.creator.value(),
-            creator_role: *state.creator_role_id.value(),
-            token_definition: *state.token_definition_id.value(),
-            collateral_definition: *state.collateral_definition_id.value(),
-            graduation_reserve: state.graduation_reserve,
-            sale_inventory: state.sale_inventory,
-            creator_allocation: state.creator_allocation,
-            graduation_policy: state.graduation_policy,
-            collateral_seed: match state.mode {
-                LbpSetupMode::FixedPrice => 0,
-                LbpSetupMode::Weighted {
-                    collateral_seed, ..
-                } => collateral_seed,
+    Ok(state
+        .next()
+        .event(state.event(
+            input.receiver.account_id,
+            SaleEventKindV1::Created {
+                creator: *inputs.creator.value(),
+                creator_role: *state.creator_role_id.value(),
+                token_definition: *state.token_definition_id.value(),
+                collateral_definition: *state.collateral_definition_id.value(),
+                graduation_reserve: state.graduation_reserve,
+                sale_inventory: state.sale_inventory,
+                creator_allocation: state.creator_allocation,
+                graduation_policy: state.graduation_policy,
+                collateral_seed: match state.mode {
+                    LbpSetupMode::FixedPrice => 0,
+                    LbpSetupMode::Weighted {
+                        collateral_seed, ..
+                    } => collateral_seed,
+                },
+                start_timestamp: Some(state.start_timestamp),
+                end_timestamp: state.end_timestamp,
+                policies: EventPoliciesV1 {
+                    ending: state.ending_policy,
+                    pause: state.pause_policy,
+                    sell_fee_bps: state.sell_fee_bps,
+                },
             },
-            start_timestamp: Some(state.start_timestamp),
-            end_timestamp: state.end_timestamp,
-            policies: EventPoliciesV1 {
-                ending: state.ending_policy,
-                pause: state.pause_policy,
-                sell_fee_bps: state.sell_fee_bps,
-            },
-        },
-    )))
+        ))
+        .send(
+            SyncMessage::new(input.receiver, &MINT_COMMIT).with_grants(
+                input
+                    .grants
+                    .get(&Actor::new(inputs.creator, AUTHORITY_PROGRAM_ACCOUNT_ID))
+                    .copied(),
+            ),
+        ))
 }
 pub(super) fn begin(
     input: &ReceiveInput,
@@ -558,13 +591,24 @@ pub(super) fn begin(
                 .push(holding_read(creator, state.collateral_definition_id));
         }
     }
-    Ok(state.response().send_sync(
-        Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID),
-        &authority::Message::Check {
-            role: state.creator_role_id,
-            callback: input.receiver,
-        },
-    ))
+    let mut response = state.response().send(
+        SyncMessage::new(
+            Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID),
+            &authority::Message::Check {
+                role: state.creator_role_id,
+                callback: input.receiver,
+            },
+        )
+        .with_lent_grant(input),
+    );
+    if weighted && expected_stage == LbpCreationStage::PoolPrepared {
+        let token_actor = Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID);
+        response = response.send(
+            SyncMessage::new(input.receiver, &FUNDING_COMMIT)
+                .with_grants(input.grants.get(&token_actor).copied()),
+        );
+    }
+    Ok(response)
 }
 
 pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
@@ -630,6 +674,38 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 )
                 .send(state.next().sync_messages.remove(0)));
         }
+        if pending.values.len() == pending.reads.len() {
+            let (marker, creator) = match &pending.command {
+                Message::CreateFixedPriceLbp { inputs }
+                    if state.creation_stage == LbpCreationStage::Minted =>
+                {
+                    (MINT_COMMIT, inputs.creator)
+                }
+                Message::CreateWeightedLbp { inputs }
+                    if state.creation_stage == LbpCreationStage::Minted =>
+                {
+                    (MINT_COMMIT, inputs.creator)
+                }
+                Message::ContinueWeightedCreation {
+                    expected_stage: LbpCreationStage::PoolPrepared,
+                    creator,
+                } if state.creation_stage == LbpCreationStage::PoolPrepared => {
+                    (FUNDING_COMMIT, *creator)
+                }
+                _ => return Err(Error::InvalidState),
+            };
+            if input.from != Some(input.receiver) {
+                return Err(Error::Unauthorized);
+            }
+            if input.message != marker {
+                return Err(Error::InvalidMessage);
+            }
+            return if marker == MINT_COMMIT {
+                Ok(funding::finish_mint(input, state, creator))
+            } else {
+                funding::complete(input, state, creator)
+            };
+        }
         let expected = pending
             .reads
             .get(pending.values.len())
@@ -680,9 +756,9 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             creator,
         } = pending.command
         {
-            return finish_stage(input, state, expected_stage, creator, &pending.values);
+            return finish_stage(input, state, expected_stage, creator, pending);
         }
-        finish_mint(input, state, pending)
+        funding::prepare_mint(input.receiver, state, pending)
     })())
 }
 
@@ -691,8 +767,9 @@ fn finish_stage(
     mut state: LbpLaunchState,
     expected_stage: LbpCreationStage,
     creator: AccountId,
-    values: &[Vec<u8>],
+    pending: Pending,
 ) -> Result<Response, Error> {
+    let values = &pending.values;
     if TokenState::decode(&values[0])?
         != (TokenState::Definition {
             name: state.name.clone(),
@@ -713,7 +790,12 @@ fn finish_stage(
         state.launch_salt,
     );
     if expected_stage == LbpCreationStage::PoolPrepared {
-        return funding::complete(input.receiver, state, mint, creator, values);
+        funding::validate_completion(input.receiver, &state, mint, creator, values)?;
+        if matches!(state.mode, LbpSetupMode::Weighted { .. }) {
+            state.pending = Some(pending);
+            return state.with_setup_deadline(input.receiver, state.response());
+        }
+        return funding::complete(input, state, creator);
     }
     if expected_stage == LbpCreationStage::Allocated {
         return funding::prepare(input.receiver, state, mint, values);
@@ -755,106 +837,6 @@ fn finish_stage(
             state.creator_escrow_id,
             state.creator_allocation,
         ),
-    )
-}
-
-fn finish_mint(
-    input: &ReceiveInput,
-    mut state: LbpLaunchState,
-    pending: Pending,
-) -> Result<Response, Error> {
-    let (creator, start) = match pending.command {
-        Message::CreateFixedPriceLbp { inputs } => (inputs.creator, inputs.start),
-        Message::CreateWeightedLbp { inputs } => (
-            inputs.creator,
-            SaleStart::At {
-                timestamp: inputs.start_timestamp,
-            },
-        ),
-        _ => return Err(Error::InvalidMessage),
-    };
-    let config = curve_core::Config::decode(&pending.values[0]).map_err(|_| Error::InvalidState)?;
-    if config.namespace != state.namespace {
-        return Err(Error::WrongAccount);
-    }
-    if !matches!(
-        TokenState::decode(&pending.values[1])?,
-        TokenState::Definition {
-            kind: TokenKind::Fungible,
-            ..
-        }
-    ) {
-        return Err(Error::InvalidDefinition);
-    }
-    state.pending = None;
-    let response = state
-        .response()
-        .send(
-            SyncMessage::new(
-                Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID),
-                &authority::Message::Bootstrap { authority: creator },
-            )
-            .with_pda_seeds([compute_creator_role_seed(
-                state.namespace,
-                state.launch_salt,
-            )]),
-        )
-        .send(
-            SyncMessage::new(
-                Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::Create {
-                    name: state.name.clone(),
-                    kind: TokenKind::Fungible,
-                    supply: state.total_supply,
-                    recipient: compute_mint_pda(
-                        state.namespace,
-                        input.receiver.program_account_id,
-                        state.launch_salt,
-                    ),
-                    metadata: Some(token::Metadata {
-                        standard: token::MetadataStandard::Simple,
-                        uri: state.uri.clone(),
-                        creators: String::new(),
-                    }),
-                },
-            )
-            .with_pda_seeds([compute_definition_seed(state.namespace, state.launch_salt)]),
-        );
-    let (at_least, at_most) = match start {
-        SaleStart::Now { timestamp } => (
-            curve_core::timestamp_millis(timestamp).map_err(|_| Error::InvalidTerms)?,
-            u64::MAX,
-        ),
-        SaleStart::At { timestamp } => (
-            0,
-            curve_core::timestamp_millis(timestamp).map_err(|_| Error::InvalidTerms)?,
-        ),
-    };
-    let response = if matches!(state.mode, LbpSetupMode::Weighted { .. }) {
-        let before = at_most.checked_add(1).ok_or(Error::InvalidTerms)?;
-        curve_core::with_inclusion_bounds(response, None, Some(before))
-            .map_err(|_| Error::InvalidTerms)?
-    } else {
-        match start {
-            SaleStart::Now { timestamp } => {
-                curve_core::with_time_bounds(response, Some(timestamp), None)
-                    .map_err(|_| Error::InvalidTerms)?
-            }
-            SaleStart::At { .. } => curve_core::with_inclusion_bounds(
-                response,
-                None,
-                Some(at_most.checked_add(1).ok_or(Error::InvalidTerms)?),
-            )
-            .map_err(|_| Error::InvalidTerms)?,
-        }
-    };
-    if matches!(state.mode, LbpSetupMode::FixedPrice) {
-        return state.with_setup_deadline(input.receiver, response);
-    }
-    state.with_setup_deadline(
-        input.receiver,
-        lez_compat_core::clock::guard(input.receiver, response, at_least, at_most)
-            .map_err(|_| Error::InvalidTerms)?,
     )
 }
 

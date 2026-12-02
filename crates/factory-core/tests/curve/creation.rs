@@ -488,7 +488,8 @@ fn curve_forwards_the_retained_fee_and_purchase_limit() {
         let setup = Creation::new(&input, &initial);
         let input = setup.namespace_reply(&initial, config());
         let checked = handle(&input).unwrap();
-        let mint = handle(&reply(&input, &checked, definition())).unwrap();
+        let ready = handle(&reply(&input, &checked, definition())).unwrap();
+        let mint = setup.finish_mint(&ready);
         for response in [&checked, &mint] {
             assert_eq!(
                 FactoryState::decode(response.post_state.as_ref().unwrap())
@@ -661,7 +662,8 @@ fn curve_setup_keeps_an_exclusive_expiry_and_no_lower_bound() {
     let setup = Creation::new(&input, &initial);
     let input = setup.namespace_reply(&initial, config());
     let checked = handle(&input).unwrap();
-    let mint = handle(&reply(&input, &checked, definition())).unwrap();
+    let ready = handle(&reply(&input, &checked, definition())).unwrap();
+    let mint = setup.finish_mint(&ready);
     let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
     let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
     let (mut input, funding) = continued(&setup, &prepared, 0, 800, 100);

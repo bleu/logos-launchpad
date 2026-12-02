@@ -70,18 +70,29 @@ fn role_route(
     mut sender: Actor,
     mut call: lee_core::program::SyncMessage,
     signers: &[AccountId],
-    mut grant: bool,
     callback: Option<Actor>,
 ) -> Result<Option<(Actor, Vec<u8>)>, lez_compat_core::Error> {
+    call.grants.extend(
+        signers
+            .iter()
+            .map(|&account| Actor::new(account, AUTHORITY_PROGRAM_ACCOUNT_ID)),
+    );
     loop {
         if Some(call.to) == callback {
+            assert!(call.grants.is_empty());
             return Ok(Some((sender, call.message.to_vec())));
         }
         let receiver = call.to;
+        let mut grants = call.grants;
+        if call.pda_seeds.iter().any(|seed| {
+            AccountId::for_public_pda(&sender.program_account_id, seed) == receiver.account_id
+        }) {
+            grants.insert(receiver);
+        }
         let response = authority::handle(&ReceiveInput {
             receiver,
             from: Some(sender),
-            is_authorized: grant || signers.contains(&receiver.account_id),
+            grants,
             pre_state: if receiver == role {
                 state.clone().into()
             } else {
@@ -99,7 +110,6 @@ fn role_route(
         };
         sender = receiver;
         call = next;
-        grant = false;
     }
 }
 
@@ -115,28 +125,20 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
         .unwrap()
         .clone();
     let mut role_state = vec![];
+    let mut unsigned_bootstrap = bootstrap.clone();
+    unsigned_bootstrap.grants.clear();
     assert!(matches!(
         role_route(
             role,
             &mut vec![],
             input.receiver,
-            bootstrap.clone(),
+            unsigned_bootstrap,
             &[],
-            true,
             None
         ),
         Err(lez_compat_core::Error::Unauthorized)
     ));
-    role_route(
-        role,
-        &mut role_state,
-        input.receiver,
-        bootstrap,
-        &[id(42)],
-        true,
-        None,
-    )
-    .unwrap();
+    role_route(role, &mut role_state, input.receiver, bootstrap, &[], None).unwrap();
     let transfer = lee_core::program::SyncMessage::new(
         Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID),
         &authority::Message::Transfer {
@@ -151,7 +153,6 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
             input.receiver,
             transfer.clone(),
             &[id(42)],
-            false,
             None
         ),
         Err(lez_compat_core::Error::Unauthorized)
@@ -162,7 +163,6 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
         input.receiver,
         transfer,
         &[id(42), id(99)],
-        false,
         None,
     )
     .unwrap();
@@ -208,7 +208,6 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
             request.receiver,
             check.clone(),
             &[id(99)],
-            false,
             Some(request.receiver),
         )
         .unwrap()
@@ -306,7 +305,6 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
                 request.receiver,
                 rejected.sync_messages.last().unwrap().clone(),
                 &[id(42)],
-                false,
                 Some(request.receiver)
             ),
             Err(lez_compat_core::Error::Unauthorized)
@@ -335,7 +333,6 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
                 request.receiver,
                 admin.sync_messages.last().unwrap().clone(),
                 &[id(40)],
-                false,
                 Some(request.receiver)
             ),
             Err(lez_compat_core::Error::Unauthorized)

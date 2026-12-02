@@ -22,14 +22,14 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
     if matches!(message, Message::WithdrawReserves { .. }) {
         let (authority, mut queries) = crate::authority::owner(input, &state)?;
         queries.extend([Query::Namespace, Query::Vault0, Query::Vault1]);
-        return Pending::new(state, message, authority, queries).advance(input.receiver);
+        return Pending::new(state, message, authority, queries).begin(input);
     }
     if matches!(
         message,
         Message::ClosePool { .. } | Message::SetPaused { .. }
     ) {
         let (authority, queries) = crate::authority::owner(input, &state)?;
-        return Pending::new(state, message, authority, queries).advance(input.receiver);
+        return Pending::new(state, message, authority, queries).begin(input);
     }
     Pending::new(
         state,

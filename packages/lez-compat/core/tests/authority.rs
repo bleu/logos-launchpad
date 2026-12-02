@@ -17,7 +17,10 @@ fn input(
     ReceiveInput {
         receiver: Actor::new(account, PROGRAM),
         from: None,
-        is_authorized: authorized,
+        grants: (authorized)
+            .then_some(Actor::new(account, PROGRAM))
+            .into_iter()
+            .collect(),
         pre_state: state,
         message: borsh::to_vec(&message).unwrap(),
     }
@@ -36,7 +39,7 @@ fn an_authorized_role_creation_installs_a_cosigning_authority() {
     let approved = authority::handle(&ReceiveInput {
         receiver: challenge.to,
         from: Some(creation.receiver),
-        is_authorized: true,
+        grants: [challenge.to].into(),
         pre_state: ActorState::empty(),
         message: challenge.message.clone(),
     })
@@ -45,7 +48,7 @@ fn an_authorized_role_creation_installs_a_cosigning_authority() {
     let installed = authority::handle(&ReceiveInput {
         receiver: commit.to,
         from: Some(challenge.to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.unwrap(),
         message: commit.message.clone(),
     })
@@ -64,7 +67,7 @@ fn an_authorized_role_creation_installs_a_cosigning_authority() {
         authority::handle(&ReceiveInput {
             receiver: check.to,
             from: Some(request.receiver),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: installed.post_state.unwrap(),
             message: check.message
         })
@@ -83,7 +86,7 @@ fn bootstrap_with(message: Message) -> ActorState {
     let approved = authority::handle(&ReceiveInput {
         receiver: challenge.to,
         from: Some(creation.receiver),
-        is_authorized: true,
+        grants: [challenge.to].into(),
         pre_state: ActorState::empty(),
         message: challenge.message.clone(),
     })
@@ -92,7 +95,7 @@ fn bootstrap_with(message: Message) -> ActorState {
     authority::handle(&ReceiveInput {
         receiver: commit.to,
         from: Some(challenge.to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.unwrap(),
         message: commit.message.clone(),
     })
@@ -118,7 +121,7 @@ fn check(
     authority::handle(&ReceiveInput {
         receiver: forwarded.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: state,
         message: forwarded.message,
     })
@@ -146,7 +149,7 @@ fn a_transfer_only_role_keeps_its_policy_after_a_consented_transfer() {
         authority::handle(&ReceiveInput {
             receiver: revoke.to,
             from: Some(request.receiver),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: transferred.clone(),
             message: revoke.message,
         }),
@@ -157,34 +160,39 @@ fn a_transfer_only_role_keeps_its_policy_after_a_consented_transfer() {
 
 fn transfer_with_consent(initial: ActorState) -> ActorState {
     let bob = AccountId::new([3; 32]);
-    let request = input(
-        ALICE,
-        ActorState::empty(),
-        true,
-        Message::Transfer {
-            role: ROLE,
-            successor: bob,
-        },
-    );
-    let proposal = authority::handle(&request).unwrap().sync_messages.remove(0);
-    let pending = authority::handle(&ReceiveInput {
-        receiver: proposal.to,
-        from: Some(request.receiver),
-        is_authorized: false,
-        pre_state: initial,
-        message: proposal.message,
-    })
-    .unwrap();
-    let challenge = &pending.sync_messages[0];
-    let mut approval = ReceiveInput {
-        receiver: challenge.to,
-        from: Some(proposal.to),
-        is_authorized: false,
-        pre_state: ActorState::empty(),
-        message: challenge.message.clone(),
+    let pending_consent = |successor_grant| {
+        let mut request = input(
+            ALICE,
+            ActorState::empty(),
+            true,
+            Message::Transfer {
+                role: ROLE,
+                successor: bob,
+            },
+        );
+        request.grants.insert(successor_grant);
+        let proposal = authority::handle(&request).unwrap().sync_messages.remove(0);
+        let pending = authority::handle(&ReceiveInput {
+            receiver: proposal.to,
+            from: Some(request.receiver),
+            grants: proposal.grants,
+            pre_state: initial.clone(),
+            message: proposal.message,
+        })
+        .unwrap();
+        let challenge = &pending.sync_messages[0];
+        let approval = ReceiveInput {
+            receiver: challenge.to,
+            from: Some(proposal.to),
+            grants: challenge.grants.clone(),
+            pre_state: ActorState::empty(),
+            message: challenge.message.clone(),
+        };
+        (pending, approval)
     };
-    assert!(authority::handle(&approval).is_err());
-    approval.is_authorized = true;
+    let (_, wrong_actor) = pending_consent(Actor::native_balance(bob));
+    assert!(authority::handle(&wrong_actor).is_err());
+    let (pending, approval) = pending_consent(Actor::new(bob, PROGRAM));
     let commit = authority::handle(&approval)
         .unwrap()
         .sync_messages
@@ -192,7 +200,7 @@ fn transfer_with_consent(initial: ActorState) -> ActorState {
     let transferred = authority::handle(&ReceiveInput {
         receiver: commit.to,
         from: Some(approval.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: pending.post_state.unwrap(),
         message: commit.message,
     })
@@ -216,7 +224,7 @@ fn renunciation_is_terminal_and_cannot_reopen_bootstrap() {
     let renounced = authority::handle(&ReceiveInput {
         receiver: forwarded.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: bootstrap(),
         message: forwarded.message,
     })
@@ -248,7 +256,7 @@ fn a_transfer_only_role_rejects_renunciation_and_keeps_its_holder() {
     let rejected = authority::handle(&ReceiveInput {
         receiver: revoke.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: state.clone(),
         message: revoke.message,
     });
@@ -279,7 +287,7 @@ fn a_program_owned_successor_accepts_through_its_own_seed_grant() {
     let pending = authority::handle(&ReceiveInput {
         receiver: proposal.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: bootstrap(),
         message: proposal.message,
     })
@@ -289,7 +297,7 @@ fn a_program_owned_successor_accepts_through_its_own_seed_grant() {
         &ReceiveInput {
             receiver: challenge.to,
             from: Some(proposal.to),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: ActorState::empty(),
             message: challenge.message.clone(),
         },
@@ -301,17 +309,17 @@ fn a_program_owned_successor_accepts_through_its_own_seed_grant() {
     let mut receipt = ReceiveInput {
         receiver: acceptance.to,
         from: Some(challenge.to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: acceptance.message.clone(),
     };
     assert!(authority::handle(&receipt).is_err());
-    receipt.is_authorized = true;
+    receipt.grants.insert(receipt.receiver);
     let commit = authority::handle(&receipt).unwrap().sync_messages.remove(0);
     let transferred = authority::handle(&ReceiveInput {
         receiver: commit.to,
         from: Some(receipt.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: pending.post_state.unwrap(),
         message: commit.message,
     })
@@ -328,7 +336,7 @@ fn a_role_proof_cannot_authorize_another_role_or_program() {
     let mut reply = ReceiveInput {
         receiver: callback.to,
         from: Some(Actor::new(ROLE, PROGRAM)),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: callback.message.clone(),
     };
@@ -357,7 +365,7 @@ fn a_pda_approval_does_not_grant_its_seed_to_another_authority_program() {
     let input = ReceiveInput {
         receiver: Actor::new(AccountId::for_public_pda(&owner, &seed), owner),
         from: Some(untrusted_role),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: borsh::to_vec(&request).unwrap(),
     };
@@ -379,7 +387,7 @@ fn resolve(state: ActorState) -> ReceiveInput {
     ReceiveInput {
         receiver: callback.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: callback.message.clone(),
     }
@@ -528,7 +536,7 @@ fn a_renounced_role_cannot_resolve_a_holder() {
     let state = authority::handle(&ReceiveInput {
         receiver: forwarded.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: bootstrap(),
         message: forwarded.message,
     })

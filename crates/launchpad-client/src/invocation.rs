@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use borsh::BorshSerialize;
 use lee::AccountId;
 use lee_core::account::Actor;
@@ -11,18 +13,32 @@ use crate::{ClientError, Result, TOKEN_PROGRAM_ACCOUNT_ID};
 pub struct PublicInvocation<I> {
     pub destination: Actor,
     pub actors: Vec<Actor>,
-    pub signer_accounts: Vec<AccountId>,
+    signer_grants: Vec<Actor>,
     pub instruction: I,
     pub fee_payer: Option<AccountId>,
     pub pda_accounts: Vec<(AccountId, lee_core::program::PdaSeed)>,
 }
 impl<I> PublicInvocation<I> {
+    /// Application signer grants scoped to exact actors. Fee payment is separate.
+    pub fn signer_grants(&self) -> &[Actor] {
+        &self.signer_grants
+    }
+
+    /// Unique account IDs for the wallet ownership check.
+    pub fn required_signers(&self) -> impl Iterator<Item = AccountId> + '_ {
+        let mut seen = HashSet::new();
+        self.signer_grants
+            .iter()
+            .map(|actor| actor.account_id)
+            .filter(move |account| seen.insert(*account))
+    }
+
     /// Wallet mentions retain admission evidence without granting PDA authorization.
     pub fn account_mentions(&self) -> Vec<wallet::AccountMention> {
         self.actors
             .iter()
             .map(|actor| {
-                let signs = self.signer_accounts.contains(&actor.account_id);
+                let signs = self.signer_grants.contains(actor);
                 let identity = if signs {
                     AccountIdentity::Public(actor.account_id)
                 } else if let Some((program, seed)) =
@@ -68,7 +84,7 @@ impl<I: BorshSerialize> PublicInvocation<I> {
 pub(super) fn invocation<I>(
     destination: Actor,
     mut actors: Vec<Actor>,
-    signers: Vec<AccountId>,
+    mut signer_grants: Vec<Actor>,
     instruction: I,
 ) -> PublicInvocation<I> {
     actors.insert(0, destination);
@@ -78,10 +94,13 @@ pub(super) fn invocation<I>(
             unique.push(actor);
         }
     }
+    debug_assert!(signer_grants.iter().all(|actor| unique.contains(actor)));
+    let mut seen = HashSet::new();
+    signer_grants.retain(|actor| seen.insert(*actor));
     PublicInvocation {
         destination,
         actors: unique,
-        signer_accounts: signers,
+        signer_grants,
         instruction,
         fee_payer: None,
         pda_accounts: vec![],
@@ -101,6 +120,9 @@ pub(super) fn associated_token_account(owner: AccountId, definition: AccountId) 
 }
 pub(super) fn token_actor(account: AccountId) -> Actor {
     Actor::new(account, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+}
+pub(super) fn authority_actor(account: AccountId) -> Actor {
+    Actor::new(account, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
 }
 pub(super) fn clock_actor() -> Actor {
     clock_core::clock_actor()

@@ -347,7 +347,7 @@ mod tests {
         ReceiveInput {
             receiver,
             from: Some(receipt.factory),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.clone().unwrap(),
             message: borsh::to_vec(&Message::FinalizeSettlement {
                 receipt_hash: receipt.hash(),
@@ -549,7 +549,7 @@ mod tests {
             let mut input = ReceiveInput {
                 receiver,
                 from: Some(receipt.factory),
-                is_authorized: false,
+                grants: Default::default(),
                 pre_state: done.post_state.unwrap(),
                 message: vec![],
             };
@@ -653,7 +653,7 @@ mod tests {
                         let input = ReceiveInput {
                             receiver,
                             from: Some(Actor::new(state.factory_owner, state.factory_program_id)),
-                            is_authorized: false,
+                            grants: Default::default(),
                             pre_state: borsh::to_vec(&state).unwrap().into(),
                             message: borsh::to_vec(&message).unwrap(),
                         };

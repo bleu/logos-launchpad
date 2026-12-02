@@ -141,6 +141,17 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             response.sync_messages.extend(state.next().sync_messages);
             return Ok(response);
         }
+        if let Message::CreateFactoryPool { creator, .. } = pending.command
+            && pending.values.len() == pending.reads.len()
+        {
+            if input.from != Some(input.receiver) {
+                return Err(Error::Unauthorized);
+            }
+            if input.message != creation::MINT_COMMIT {
+                return Err(Error::InvalidMessage);
+            }
+            return creation::finish_mint(input, state, creator, &pending.values);
+        }
         let expected = pending
             .reads
             .get(pending.values.len())
@@ -177,8 +188,9 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             Message::ContinueCreation { now, .. } => {
                 creation::finish_stage(input, state, now, &pending.values)
             }
-            Message::CreateFactoryPool { creator, .. } => {
-                creation::finish_mint(input, state, creator, &pending.values)
+            Message::CreateFactoryPool { .. } => {
+                state.pending = Some(pending);
+                Ok(state.response())
             }
             _ => Err(Error::InvalidMessage),
         }

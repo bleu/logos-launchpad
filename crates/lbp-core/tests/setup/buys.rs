@@ -514,7 +514,7 @@ fn execute_authenticates_buyer_and_rejects_recursive_or_setup_forwarding() {
     })
     .unwrap();
     assert_eq!(handle(&input).err().unwrap(), lbp_core::Error::Unauthorized);
-    input.is_authorized = true;
+    input.grants.insert(input.receiver);
     let forwarded = handle(&input).unwrap();
     assert_eq!(forwarded.sync_messages.len(), 1);
     assert_eq!(forwarded.sync_messages[0].to, prepare().receiver);

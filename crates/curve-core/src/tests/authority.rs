@@ -1,6 +1,6 @@
 use super::fixture::{
-    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, namespace,
-    pool_id, pool_state, start,
+    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, create_request,
+    namespace, pool_id, pool_state, start,
 };
 use crate::{Message, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID, compute_pool_pda, handle};
 use lee_core::account::{AccountId, Actor, ActorState};
@@ -17,7 +17,7 @@ fn role_call(
         receiver,
         pre_state: state,
         from,
-        is_authorized: authorized,
+        grants: (authorized).then_some(receiver).into_iter().collect(),
         message,
     })
 }
@@ -29,24 +29,20 @@ fn direct_pool_role_transfer_requires_consent_and_preserves_pool_identity() {
     if let Message::CreatePool { pause_policy, .. } = &mut message {
         *pause_policy = crate::PausePolicy::AuthorityControlled;
     }
-    let pending = handle(&call(
-        pool_id(),
-        ActorState::empty(),
-        Some(Actor::new(OWNER, PROGRAM)),
-        message,
-    ))
-    .unwrap();
+    let pending = handle(&create_request(message)).unwrap();
     let created = answer_reads(pending, &pool_state(), namespace(), [0, 0]).unwrap();
     let pool_bytes = created.post_state.unwrap();
     let bootstrap = created.sync_messages.last().unwrap();
     let role_actor = bootstrap.to;
-    let initial = role_call(
-        role_actor,
-        ActorState::empty(),
-        Some(Actor::new(pool_id(), PROGRAM)),
-        true,
-        bootstrap.message.clone(),
-    )
+    let mut grants = bootstrap.grants.clone();
+    grants.insert(role_actor);
+    let initial = authority::handle(&ReceiveInput {
+        receiver: role_actor,
+        pre_state: ActorState::empty(),
+        from: Some(Actor::new(pool_id(), PROGRAM)),
+        grants,
+        message: bootstrap.message.clone(),
+    })
     .unwrap();
     let consent = &initial.sync_messages[0];
     assert!(
@@ -63,7 +59,7 @@ fn direct_pool_role_transfer_requires_consent_and_preserves_pool_identity() {
         consent.to,
         ActorState::empty(),
         Some(role_actor),
-        true,
+        consent.grants.contains(&consent.to),
         consent.message.clone(),
     )
     .unwrap();
@@ -130,20 +126,26 @@ fn direct_pool_role_transfer_requires_consent_and_preserves_pool_identity() {
     .unwrap()
     .post_state
     .unwrap();
-    for caller in [OWNER, NS, AccountId::new([92; 32])] {
-        let request = handle(&call(
+    let pause = |caller| {
+        let mut request = call(
             pool_id(),
             pool_bytes.clone(),
             Some(Actor::new(caller, PROGRAM)),
             Message::SetPaused { paused: true },
-        ))
-        .unwrap();
+        );
+        request
+            .grants
+            .insert(Actor::new(caller, crate::AUTHORITY_PROGRAM_ACCOUNT_ID));
+        handle(&request).unwrap()
+    };
+    for caller in [OWNER, NS, AccountId::new([92; 32])] {
+        let request = pause(caller);
         let check = &request.sync_messages[0];
         let assertion = role_call(
             check.to,
             ActorState::empty(),
             Some(Actor::new(pool_id(), PROGRAM)),
-            true,
+            check.grants.contains(&check.to),
             check.message.clone(),
         )
         .unwrap();
@@ -158,19 +160,13 @@ fn direct_pool_role_transfer_requires_consent_and_preserves_pool_identity() {
             .is_err()
         );
     }
-    let request = handle(&call(
-        pool_id(),
-        pool_bytes.clone(),
-        Some(Actor::new(HOLDER, PROGRAM)),
-        Message::SetPaused { paused: true },
-    ))
-    .unwrap();
+    let request = pause(HOLDER);
     let check = &request.sync_messages[0];
     let assertion = role_call(
         check.to,
         ActorState::empty(),
         Some(Actor::new(pool_id(), PROGRAM)),
-        true,
+        check.grants.contains(&check.to),
         check.message.clone(),
     )
     .unwrap();
@@ -189,7 +185,7 @@ fn direct_pool_role_transfer_requires_consent_and_preserves_pool_identity() {
         receiver: proof.sync_messages[0].to,
         pre_state: request.post_state.unwrap(),
         from: Some(role_actor),
-        is_authorized: false,
+        grants: Default::default(),
         message: proof.sync_messages[0].message.clone(),
     })
     .unwrap();
@@ -286,7 +282,7 @@ fn pool_owner_proofs_reject_wrong_namespace_role_holder_program_and_callback() {
             handle(&ReceiveInput {
                 receiver: Actor::new(receiver, PROGRAM),
                 from: Some(sender),
-                is_authorized: false,
+                grants: Default::default(),
                 pre_state: pending.clone(),
                 message: borsh::to_vec(&proof).unwrap(),
             })
@@ -304,7 +300,7 @@ fn pool_owner_proofs_reject_wrong_namespace_role_holder_program_and_callback() {
                 lez_compat_core::token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, HOLDER, OWNER),
                 TOKEN_PROGRAM_ACCOUNT_ID
             )),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: pending,
             message: borsh::to_vec(&legacy).unwrap(),
         })
@@ -315,12 +311,22 @@ fn pool_owner_proofs_reject_wrong_namespace_role_holder_program_and_callback() {
 #[test]
 fn owner_actions_check_the_separate_stable_pool_role() {
     let state = pool_state();
-    let response = start(&state, Message::ClosePool { now: 1 }).unwrap();
-    let request = &response.sync_messages[0];
-    assert_eq!(
-        request.to,
-        Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID)
+    let mut input = call(
+        pool_id(),
+        borsh::to_vec(&state).unwrap().into(),
+        Some(Actor::new(HOLDER, PROGRAM)),
+        Message::ClosePool { now: 1 },
     );
+    input
+        .grants
+        .insert(Actor::new(HOLDER, TOKEN_PROGRAM_ACCOUNT_ID));
+    assert!(matches!(handle(&input), Err(crate::Error::Unauthorized)));
+    let holder = Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID);
+    input.grants.insert(holder);
+    let response = handle(&input).unwrap();
+    let request = &response.sync_messages[0];
+    assert_eq!(request.to, holder);
+    assert_eq!(request.grants, [holder].into());
     assert_eq!(
         borsh::from_slice::<lez_compat_core::authority::Message>(&request.message).unwrap(),
         lez_compat_core::authority::Message::Check {

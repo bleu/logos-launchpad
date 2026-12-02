@@ -25,7 +25,7 @@ fn destination_admission_covers_holdings_and_never_grants_signatures() {
         }],
     };
     let call = admit_destinations(call, &config, custody, [id(30), id(31)]).unwrap();
-    assert!(call.signer_accounts.is_empty());
+    assert!(call.signer_grants().is_empty());
     for (owner, asset) in [
         (id(80), id(30)),
         (id(81), id(30)),

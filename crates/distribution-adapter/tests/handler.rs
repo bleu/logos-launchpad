@@ -44,7 +44,7 @@ fn initialization(kind: GraduationIntentKind) -> ReceiveInput {
     ReceiveInput {
         receiver: Actor::new(compute_graduation_pda(id(9), factory), id(9)),
         from: None,
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&AdapterMessage::Initialize {
             factory_program_id: id(7),
@@ -150,15 +150,21 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
     let mut input = ReceiveInput {
         receiver: Actor::new(compute_factory_pda(id(40), id(7), [3; 32]), id(7)),
         from: None,
-        is_authorized: false,
+        grants: [Actor::new(id(42), curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)].into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&message).unwrap(),
     };
     let mut response = handle(&input).unwrap();
+    let mint = response
+        .sync_messages
+        .iter()
+        .find(|call| call.to == input.receiver)
+        .unwrap()
+        .clone();
     let config = curve_core::handle(&ReceiveInput {
         receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
         from: Some(Actor::new(id(40), id(6))),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
             namespace: id(40),
@@ -190,17 +196,26 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
         response = handle(&ReceiveInput {
             receiver: input.receiver,
             from: Some(clock_core::clock_actor()),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.unwrap(),
             message: borsh::to_vec(&clock_core::Reply::Timestamp(100_000)).unwrap(),
         })
         .unwrap();
     }
-    let state = response.post_state.unwrap();
+    let state = handle(&ReceiveInput {
+        receiver: mint.to,
+        from: Some(input.receiver),
+        grants: mint.grants,
+        pre_state: response.post_state.unwrap(),
+        message: mint.message,
+    })
+    .unwrap()
+    .post_state
+    .unwrap();
     let read = handle(&ReceiveInput {
         receiver: input.receiver,
         from: Some(initialization(kind).receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: state.clone(),
         message: borsh::to_vec(&Message::ReadState).unwrap(),
     })
@@ -218,7 +233,7 @@ fn factory_reply(input: &ReceiveInput, response: &Response, state: Vec<u8>) -> R
     ReceiveInput {
         receiver: input.receiver,
         from: Some(response.sync_messages[0].to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&StateReply {
             state: state.into(),

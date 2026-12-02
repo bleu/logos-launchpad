@@ -107,6 +107,10 @@ impl<C: WalletSequencerClient> WalletSequencerClient for WriteTransport<C> {
             .map_err(|source| TransportError::Send { hash, source })
     }
 
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
+        self.inner.get_zone_id().await.map_err(TransportError::Read)
+    }
+
     async fn get_block(&self, id: BlockId) -> Result<Option<Block>, Self::Error> {
         self.inner.get_block(id).await.map_err(TransportError::Read)
     }

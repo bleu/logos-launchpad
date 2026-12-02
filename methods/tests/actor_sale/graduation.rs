@@ -34,7 +34,7 @@ fn lbp_graduation_splits_both_assets_with_both_allocation_orders_while_paused_an
                 env.execute(lbp_allocation_message(weighted, creator), 300_000)
                     .unwrap();
             }
-            let caller = PrivateKey::try_new([96; 32]).unwrap();
+            let caller = PublicAccountSecret::new([96; 32]);
             factory_execute_at(
                 &mut env.state,
                 env.factory,
@@ -108,9 +108,9 @@ fn lbp_graduation_pays_both_remainders_to_the_current_creator_after_role_transfe
         use lez_compat_core::authority;
         let mut env = lbp_graduation_env(weighted, true, vec![], lbp_kind(weighted));
         let old_creator = env.creator();
-        let old_key = PrivateKey::try_new([23; 32]).unwrap();
-        let next_key = PrivateKey::try_new([95; 32]).unwrap();
-        let next_creator = AccountId::from(&PublicKey::new_from_private_key(&next_key));
+        let old_key = PublicAccountSecret::new([23; 32]);
+        let next_key = PublicAccountSecret::new([95; 32]);
+        let next_creator = public_account_id(&next_key);
         let role = lbp_launch(&env).creator_role_id;
         env.actors.extend([
             Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
@@ -147,7 +147,7 @@ fn lbp_graduation_pays_both_remainders_to_the_current_creator_after_role_transfe
         env.state = fixed_config(env.state, 100, NEXT_TREASURY, true);
         let initial = fixed_pool(&env.state, env.pool);
         let supply = token_supply(&env.state, env.launch);
-        let caller = PrivateKey::try_new([96; 32]).unwrap();
+        let caller = PublicAccountSecret::new([96; 32]);
         let events = factory_execute_events_at(
             &mut env.state,
             env.factory,
@@ -369,8 +369,8 @@ fn lbp_graduation_rejects_missing_or_wrong_creator_hints_including_unrelated_rol
             ),
             (99, Some(curve_core::compute_admin_role(NAMESPACE, CURVE))),
         ] {
-            let key = PrivateKey::try_new([seed; 32]).unwrap();
-            let caller = AccountId::from(&PublicKey::new_from_private_key(&key));
+            let key = PublicAccountSecret::new([seed; 32]);
+            let caller = public_account_id(&key);
             if let Some(role) = role {
                 env.state = env.state.with_public_accounts([seeded_role(role, caller)]);
                 env.actors
@@ -463,7 +463,7 @@ fn lbp_graduation_without_a_saved_hook_rejects_before_any_custody_change() {
     for weighted in [false, true] {
         let mut env = if weighted {
             let (state, factory, pool, launch, escrow, key, actors, salt) = weighted_factory_env();
-            let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+            let creator = public_account_id(&key);
             let (_, path) = allowlist_for(pool, creator);
             FixedFactoryEnv {
                 state,
@@ -537,7 +537,7 @@ fn signed_curve_graduation_splits_unsold_and_collateral_without_minting_a_reserv
     let mut env = curve_factory_env(true, vec![], test_graduation_policy(true));
     donate_lbp_surplus(&mut env);
     let creator = env.creator();
-    let key = PrivateKey::try_new([23; 32]).unwrap();
+    let key = PublicAccountSecret::new([23; 32]);
     let factory = env.factory;
     for (definition, amount) in [(env.launch, 3), (COLLATERAL, 5)] {
         lbp_signed_call(

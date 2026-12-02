@@ -17,7 +17,10 @@ fn input(
     ReceiveInput {
         receiver: Actor::new(receiver, PROGRAM),
         from: None,
-        is_authorized: authorized,
+        grants: (authorized)
+            .then_some(Actor::new(receiver, PROGRAM))
+            .into_iter()
+            .collect(),
         pre_state: state,
         message: borsh::to_vec(&message).unwrap(),
     }
@@ -25,7 +28,7 @@ fn input(
 
 #[test]
 fn namespace_signer_creates_its_config_without_an_authority_nft() {
-    let request = input(
+    let mut request = input(
         NAMESPACE,
         ActorState::empty(),
         true,
@@ -35,19 +38,48 @@ fn namespace_signer_creates_its_config_without_an_authority_nft() {
             treasury: TREASURY,
         },
     );
+    let holder = Actor::new(NAMESPACE, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID);
+    request.grants.insert(holder);
     let forwarded = handle(&request).unwrap().sync_messages.remove(0);
     assert_eq!(
         forwarded.to,
         Actor::new(compute_config_pda(NAMESPACE, PROGRAM), PROGRAM)
     );
+    let config_actor = forwarded.to;
     let response = handle(&ReceiveInput {
-        receiver: forwarded.to,
+        receiver: config_actor,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: forwarded.grants,
         pre_state: ActorState::empty(),
         message: forwarded.message,
     })
     .unwrap();
+    let bootstrap = &response.sync_messages[0];
+    let consent = lez_compat_core::authority::handle(&ReceiveInput {
+        receiver: bootstrap.to,
+        from: Some(config_actor),
+        grants: bootstrap
+            .grants
+            .iter()
+            .copied()
+            .chain([bootstrap.to])
+            .collect(),
+        pre_state: ActorState::empty(),
+        message: bootstrap.message.clone(),
+    })
+    .unwrap();
+    let consent = &consent.sync_messages[0];
+    assert_eq!(consent.to, holder);
+    assert!(
+        lez_compat_core::authority::handle(&ReceiveInput {
+            receiver: consent.to,
+            from: Some(bootstrap.to),
+            grants: consent.grants.clone(),
+            pre_state: ActorState::empty(),
+            message: consent.message.clone(),
+        })
+        .is_ok()
+    );
     let state = Config::decode(&response.post_state.unwrap()).unwrap();
     assert_eq!(state.protocol_fee_bps, 500);
     assert_eq!(state.treasury, TREASURY);
@@ -83,7 +115,7 @@ fn administrator_changes_only_the_fee_after_an_authenticated_role_reply() {
     let created = handle(&ReceiveInput {
         receiver: config_actor,
         from: Some(init.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: forward.message,
     })
@@ -102,7 +134,7 @@ fn administrator_changes_only_the_fee_after_an_authenticated_role_reply() {
     let pending = handle(&ReceiveInput {
         receiver: config_actor,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: before,
         message: forwarded.message,
     })
@@ -117,7 +149,7 @@ fn administrator_changes_only_the_fee_after_an_authenticated_role_reply() {
             proof.role,
             curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
         )),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: pending.post_state.unwrap(),
         message: borsh::to_vec(&proof).unwrap(),
     };
@@ -146,7 +178,7 @@ fn administrator_changes_only_the_treasury_after_an_authenticated_role_reply() {
     let created = handle(&ReceiveInput {
         receiver: config_actor,
         from: Some(init.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: forward.message,
     })
@@ -165,7 +197,7 @@ fn administrator_changes_only_the_treasury_after_an_authenticated_role_reply() {
     let pending = handle(&ReceiveInput {
         receiver: config_actor,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: before,
         message: forwarded.message,
     })
@@ -180,7 +212,7 @@ fn administrator_changes_only_the_treasury_after_an_authenticated_role_reply() {
             proof.role,
             curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
         )),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: pending.post_state.unwrap(),
         message: borsh::to_vec(&proof).unwrap(),
     };
@@ -201,7 +233,7 @@ fn authority_call(
     lez_compat_core::authority::handle(&ReceiveInput {
         receiver: call.to,
         from: Some(from),
-        is_authorized: authorized,
+        grants: (authorized).then_some(call.to).into_iter().collect(),
         pre_state: state,
         message: call.message,
     })
@@ -232,7 +264,7 @@ fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace()
     let created = handle(&ReceiveInput {
         receiver: config_actor,
         from: Some(init.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: forward.message,
     })
@@ -289,7 +321,7 @@ fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace()
     let owner_input = ReceiveInput {
         receiver: request.to,
         from: Some(role_actor),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: request.message,
     };
@@ -329,7 +361,7 @@ fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace()
     let pending = handle(&ReceiveInput {
         receiver: forward.to,
         from: Some(signed.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: config,
         message: forward.message,
     })
@@ -353,7 +385,7 @@ fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace()
     let updated = handle(&ReceiveInput {
         receiver: proof.to,
         from: Some(role_actor),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: pending.post_state.unwrap(),
         message: proof.message,
     })
@@ -610,7 +642,7 @@ fn admin_changes_preserve_emergency_control_and_validate_fee_treasury_and_succes
     let transferred = handle(&ReceiveInput {
         receiver: forward.to,
         from: Some(emergency.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: namespace_state(),
         message: forward.message,
     })
@@ -730,7 +762,7 @@ fn every_admin_action_requires_its_current_namespace_role_even_for_no_op_changes
         let pending = handle(&ReceiveInput {
             receiver: forward.to,
             from: Some(signed.receiver),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: namespace_state(),
             message: forward.message,
         })
@@ -747,7 +779,7 @@ fn every_admin_action_requires_its_current_namespace_role_even_for_no_op_changes
                 handle(&ReceiveInput {
                     receiver: forward.to,
                     from: Some(Actor::new(role, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)),
-                    is_authorized: false,
+                    grants: Default::default(),
                     pre_state: pending.post_state.clone().unwrap(),
                     message: borsh::to_vec(&lez_compat_core::authority::Authorized {
                         role,
@@ -776,7 +808,7 @@ fn namespace_state() -> ActorState {
     handle(&ReceiveInput {
         receiver: call.to,
         from: Some(signer.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: call.message,
     })
@@ -791,27 +823,48 @@ fn admin_change_result(
     state: ActorState,
     message: Message,
 ) -> Result<lee_core::program::Response, curve_core::Error> {
-    let signer = input(NAMESPACE, ActorState::empty(), true, message);
+    let authority = curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
+    let candidate = match message {
+        Message::TransferAdmin {
+            new_admin,
+            candidate: curve_core::AdminCandidate::Signer,
+            ..
+        } => Some(Actor::new(new_admin, authority)),
+        _ => None,
+    };
+    let mut signer = input(NAMESPACE, ActorState::empty(), true, message);
+    signer.grants.insert(Actor::new(NAMESPACE, authority));
+    signer.grants.extend(candidate);
     let call = handle(&signer).unwrap().sync_messages.remove(0);
     let pending = handle(&ReceiveInput {
         receiver: call.to,
         from: Some(signer.receiver),
-        is_authorized: false,
+        grants: call.grants,
         pre_state: state,
         message: call.message,
     })
     .unwrap();
     let role = curve_core::compute_admin_role(NAMESPACE, PROGRAM);
-    handle(&ReceiveInput {
+    let verified = handle(&ReceiveInput {
         receiver: call.to,
-        from: Some(Actor::new(role, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)),
-        is_authorized: false,
+        from: Some(Actor::new(role, authority)),
+        grants: Default::default(),
         pre_state: pending.post_state.unwrap(),
         message: borsh::to_vec(&lez_compat_core::authority::Authorized {
             role,
             authority: NAMESPACE,
         })
         .unwrap(),
+    })?;
+    let Some(commit) = pending.sync_messages.into_iter().nth(1) else {
+        return Ok(verified);
+    };
+    handle(&ReceiveInput {
+        receiver: commit.to,
+        from: Some(call.to),
+        grants: commit.grants,
+        pre_state: verified.post_state.unwrap(),
+        message: commit.message,
     })
 }
 
@@ -828,6 +881,17 @@ fn admin_transfer_uses_the_successor_consent_protocol_and_preserves_config() {
     );
     assert_eq!(response.post_state.unwrap(), before);
     let call = &response.sync_messages[0];
+    assert_eq!(
+        call.grants,
+        [
+            Actor::new(NAMESPACE, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            Actor::new(
+                AccountId::new([2; 32]),
+                curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+            ),
+        ]
+        .into()
+    );
     assert_eq!(
         call.to,
         Actor::new(NAMESPACE, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)

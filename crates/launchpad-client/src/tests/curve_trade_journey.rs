@@ -1,5 +1,8 @@
 use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
-use lee::{AccountId, ProgramId};
+use lee::{
+    AccountId, ProgramId, SignedTransaction as _, V03State, authenticate_transaction_at_head,
+    signature::{PublicAccountSecret, public_account_id},
+};
 use lee_core::account::Actor;
 use wallet::WalletSequencerClient;
 
@@ -15,7 +18,7 @@ use super::{
         CURVE_PROGRAM_ID, FACTORY_PROGRAM_ID, matching_factory_pool, pool_snapshot, sale,
         valid_factory_state,
     },
-    launchpad_transport::{FixtureTransport, write_wallet},
+    launchpad_transport::{FixtureTransport, TEST_ZONE, write_wallet},
 };
 
 const ENGINE_IMAGE_ID: ProgramId = [17; 8];
@@ -246,8 +249,7 @@ fn allowlisted_trade_fixture(approved: AccountId) -> (FixtureTransport, TradeMem
 
 #[tokio::test]
 async fn approved_participant_submits_an_exact_output_buy_with_membership() {
-    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
-    let approved = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let approved = public_account_id(&PublicAccountSecret::new([1; 32]));
     let (mut transport, membership) = allowlisted_trade_fixture(approved);
     let hash = HashType([44; 32]);
     transport.deploy(CURVE_PROGRAM_ID, ENGINE_IMAGE_ID);
@@ -276,6 +278,8 @@ async fn approved_participant_submits_an_exact_output_buy_with_membership() {
         panic!("expected a signed public transaction");
     };
     assert_eq!(tx.check_stateless().unwrap(), [participant]);
+    let head = V03State::new().with_zone(TEST_ZONE);
+    authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
     let bytes = tx.message.execution.root.message.as_ref();
     let curve_core::Message::Execute { pool, instruction } = borsh::from_slice(bytes).unwrap()
     else {
@@ -402,8 +406,7 @@ async fn membership_path_must_match_the_current_root() {
 
 #[tokio::test]
 async fn valid_membership_does_not_give_the_wallet_trader_authority() {
-    let key = lee::PrivateKey::try_new([2; 32]).unwrap();
-    let approved = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let approved = public_account_id(&PublicAccountSecret::new([2; 32]));
     let (mut transport, membership) = allowlisted_trade_fixture(approved);
     transport.deploy(CURVE_PROGRAM_ID, ENGINE_IMAGE_ID);
     let home = tempfile::tempdir().unwrap();
@@ -431,8 +434,7 @@ async fn valid_membership_does_not_give_the_wallet_trader_authority() {
 
 #[tokio::test]
 async fn a_wallet_cannot_use_the_proof_with_another_public_account_it_controls() {
-    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
-    let approved = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let approved = public_account_id(&PublicAccountSecret::new([1; 32]));
     let (transport, membership) = allowlisted_trade_fixture(approved);
     let home = tempfile::tempdir().unwrap();
     let (mut wallet, _) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
@@ -456,8 +458,7 @@ async fn a_wallet_cannot_use_the_proof_with_another_public_account_it_controls()
 
 #[tokio::test]
 async fn the_same_membership_can_be_used_for_a_later_exact_input_buy() {
-    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
-    let approved = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let approved = public_account_id(&PublicAccountSecret::new([1; 32]));
     let (mut transport, membership) = allowlisted_trade_fixture(approved);
     transport.deploy(CURVE_PROGRAM_ID, ENGINE_IMAGE_ID);
     let hashes = [HashType([45; 32]), HashType([46; 32])];

@@ -12,7 +12,7 @@ from pathlib import Path
 import re
 import sys
 root = Path(sys.argv[1])
-revision = '55c0bf37184728556e158a9ffa987e3e9b41732b'
+revision = '347821138182b9daf09b5a8472ef003d959f51b2'
 for relative in ['Cargo.toml', 'methods/guest/Cargo.toml']:
     path = root / relative
     path.write_text(re.sub(r'(logos-execution-zone.git", rev = ")[0-9a-f]{40}', rf'\g<1>{revision}', path.read_text()))
@@ -22,7 +22,7 @@ for relative in ['Cargo.lock', 'methods/guest/Cargo.lock']:
 PY
 output="$(bash "$fixture/verify/check-pins.sh")"
 case "$output" in
-  *'actor LEZ pinned at 55c0bf37184728556e158a9ffa987e3e9b41732b'*) ;;
+  *'actor LEZ pinned at 347821138182b9daf09b5a8472ef003d959f51b2'*) ;;
   *) printf 'application-pins: default command did not check the actor target\n%s\n' "$output" >&2; exit 1 ;;
 esac
 printf 'application-pins: default checks accept the pinned actor application\n'

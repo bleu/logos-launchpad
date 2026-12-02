@@ -102,8 +102,8 @@ fn call(
     adapter_call: bool,
 ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
     // An unrelated signer pays. No creator authority is required for either operation.
-    let key = PrivateKey::try_new([96; 32]).unwrap();
-    let signer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([96; 32]);
+    let signer = public_account_id(&key);
     let receiver = if adapter_call {
         lbp_adapter(env)
     } else {
@@ -116,7 +116,7 @@ fn call(
     };
     let mut message = Message::try_new(
         receiver,
-        env.actors.clone(),
+        declarations(env.actors.iter().copied(), &[]),
         BTreeMap::from([(signer, env.state.get_account_by_id(signer).nonce)]),
         (),
     )
@@ -175,7 +175,7 @@ fn call(
                 });
         }
     }
-    let witnesses = WitnessSet::for_message(&message, &[&key]);
+    let witnesses = test_witnesses(&message, &[&key]);
     env.state.transition_from_public_transaction(
         &PublicTransaction::new(message, witnesses),
         1,
@@ -194,7 +194,7 @@ fn graduate(env: &mut FixedFactoryEnv) {
 fn donate(env: &mut FixedFactoryEnv, asset: AccountId, amount: u128) {
     let creator = env.creator();
     let custody = lbp_adapter(env).account_id;
-    let key = PrivateKey::try_new([23; 32]).unwrap();
+    let key = PublicAccountSecret::new([23; 32]);
     lbp_signed_call(
         env,
         Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
@@ -525,8 +525,8 @@ fn graduation_reserve_stays_outside_trading_and_pays_only_recorded_amount_all_en
         if kind != factory_core::GraduationIntentKind::Curve {
             let creator = reserved.creator();
             let factory = reserved.factory;
-            let key = PrivateKey::try_new([23; 32]).unwrap();
-            lbp_signed_call(
+            let key = PublicAccountSecret::new([23; 32]);
+            lbp_signed_call_with_grants(
                 &mut reserved,
                 Actor::new(factory, LBP_FACTORY_PROGRAM),
                 lbp_allocation_message(
@@ -534,13 +534,17 @@ fn graduation_reserve_stays_outside_trading_and_pays_only_recorded_amount_all_en
                     creator,
                 ),
                 &[&key],
+                &[Actor::new(
+                    creator,
+                    factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
+                )],
                 vec![],
             )
             .unwrap();
         }
         let creator = reserved.creator();
         let launch = reserved.launch;
-        let key = PrivateKey::try_new([23; 32]).unwrap();
+        let key = PublicAccountSecret::new([23; 32]);
         lbp_signed_call(
             &mut reserved,
             Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
@@ -635,7 +639,7 @@ fn graduation_reserve_manual_settlement_returns_to_creator_once_all_engines() {
                         factory_core::GraduationPolicy::default(),
                         120,
                     );
-                let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+                let creator = public_account_id(&key);
                 let (_, path) = allowlist_for(pool, creator);
                 FixedFactoryEnv {
                     state,
@@ -652,9 +656,9 @@ fn graduation_reserve_manual_settlement_returns_to_creator_once_all_engines() {
         };
         reserved.state = clock_state(reserved.state, 300_000);
         let old_creator = reserved.creator();
-        let old_key = PrivateKey::try_new([23; 32]).unwrap();
-        let next_key = PrivateKey::try_new([95; 32]).unwrap();
-        let next_creator = AccountId::from(&PublicKey::new_from_private_key(&next_key));
+        let old_key = PublicAccountSecret::new([23; 32]);
+        let next_key = PublicAccountSecret::new([95; 32]);
+        let next_creator = public_account_id(&next_key);
         let role = if kind == factory_core::GraduationIntentKind::Curve {
             saved_curve_factory(&reserved).creator_role_id
         } else {

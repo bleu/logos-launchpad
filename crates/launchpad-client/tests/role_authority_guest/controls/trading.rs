@@ -1,10 +1,10 @@
 use super::{admin_call, emergency_key, fresh_sale, namespace_config, sale_with_pause, saved_pool};
 use crate::fixture::{
     AUTHORITY, COLLATERAL, CURVE, FACTORY, FactoryFixture, LAUNCH, SALT, TREASURY, account,
-    balance, curve_call, curve_call_at, execute, execute_at, holding, id, key,
+    balance, curve_call, curve_call_at, declare, execute, execute_at, holding, id, key,
     rejected_without_changes,
 };
-use lee::{Actor, PrivateKey};
+use lee::{Actor, test_utils::TestSigner};
 use lez_compat_core::{
     authority,
     token::{TokenKind, TokenState},
@@ -28,7 +28,7 @@ fn collect(fixture: &mut FactoryFixture) -> Result<(), lee::error::LeeError> {
     execute(
         &mut fixture.state,
         Actor::new(fixture.pool, CURVE),
-        fixture.actors.clone(),
+        declare(&fixture.actors, &[]),
         curve_core::Message::CollectFees,
         &[],
     )
@@ -199,7 +199,7 @@ fn failed_swap_and_fee_payout_restore_full_runtime_state_before_successful_retry
             execute(
                 state,
                 Actor::new(fixture.pool, CURVE),
-                fixture.actors.clone(),
+                declare(&fixture.actors, &[]),
                 curve_core::Message::CollectFees,
                 &[],
             )
@@ -299,7 +299,13 @@ fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collec
         execute(
             &mut fixture.state,
             Actor::new(id(&key(48)), AUTHORITY),
-            fixture.actors.clone(),
+            declare(
+                &fixture.actors,
+                &[
+                    Actor::new(id(&key(48)), AUTHORITY),
+                    Actor::new(id(&key(49)), AUTHORITY),
+                ],
+            ),
             authority::Message::Transfer {
                 role: factory_core::compute_curve_creator_role_pda(
                     fixture.namespace,
@@ -627,7 +633,7 @@ fn factory_expiry_rejects_current_and_stale_trades_and_can_close_while_frozen() 
 
 fn set_sale_paused(
     fixture: &mut FactoryFixture,
-    signer: &PrivateKey,
+    signer: &TestSigner,
     paused: bool,
 ) -> Result<(), lee::error::LeeError> {
     fixture.call(
@@ -673,7 +679,13 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
     execute(
         &mut fixture.state,
         Actor::new(id(&creator), AUTHORITY),
-        fixture.actors.clone(),
+        declare(
+            &fixture.actors,
+            &[
+                Actor::new(id(&creator), AUTHORITY),
+                Actor::new(id(&successor), AUTHORITY),
+            ],
+        ),
         authority::Message::Transfer {
             role: factory_core::compute_curve_creator_role_pda(fixture.namespace, FACTORY, SALT),
             successor: id(&successor),
@@ -817,7 +829,7 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
             execute_at(
                 state,
                 Actor::new(fixture.factory, FACTORY),
-                fixture.actors.clone(),
+                declare(&fixture.actors, &[Actor::new(id(&successor), AUTHORITY)]),
                 factory_core::Message::SetPaused {
                     creator: id(&successor),
                     paused: false,

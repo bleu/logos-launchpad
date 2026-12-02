@@ -64,19 +64,44 @@ pub(super) fn lbp_signed_call(
     env: &mut FixedFactoryEnv,
     receiver: Actor,
     instruction: impl borsh::BorshSerialize,
-    signers: &[&PrivateKey],
+    signers: &[&PublicAccountSecret],
+    evidence: Vec<lee::PublicAccountEvidence>,
+) -> Result<(), lee::error::LeeError> {
+    let grants: Vec<_> = signers
+        .iter()
+        .map(|key| Actor::new(public_account_id(key), receiver.program_account_id))
+        .filter(|actor| {
+            *actor == receiver
+                || receiver.program_account_id == factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+        })
+        .collect();
+    lbp_signed_call_with_grants(env, receiver, instruction, signers, &grants, evidence)
+}
+
+pub(super) fn lbp_signed_call_with_grants(
+    env: &mut FixedFactoryEnv,
+    receiver: Actor,
+    instruction: impl borsh::BorshSerialize,
+    signers: &[&PublicAccountSecret],
+    grants: &[Actor],
     evidence: Vec<lee::PublicAccountEvidence>,
 ) -> Result<(), lee::error::LeeError> {
     let nonces: BTreeMap<_, _> = signers
         .iter()
         .map(|key| {
-            let owner = AccountId::from(&PublicKey::new_from_private_key(key));
+            let owner = public_account_id(key);
             (owner, env.state.get_account_by_id(owner).nonce)
         })
         .collect();
-    let mut message = Message::try_new(receiver, env.actors.clone(), nonces, instruction).unwrap();
+    let mut message = Message::try_new(
+        receiver,
+        declarations(env.actors.iter().copied(), grants),
+        nonces,
+        instruction,
+    )
+    .unwrap();
     message.admission_evidence = evidence;
-    let witnesses = WitnessSet::for_message(&message, signers);
+    let witnesses = test_witnesses(&message, signers);
     env.state
         .transition_from_public_transaction(&PublicTransaction::new(message, witnesses), 1, 300_000)
         .map(|_| ())
@@ -93,8 +118,8 @@ pub(super) fn initialize_lbp_adapter(
         holding(adapter.account_id, env.launch),
         holding(adapter.account_id, COLLATERAL),
     ]);
-    let key = PrivateKey::try_new([96; 32]).unwrap();
-    let caller = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([96; 32]);
+    let caller = public_account_id(&key);
     env.actors.push(Actor::new(
         caller,
         factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
@@ -116,7 +141,7 @@ pub(super) fn lbp_manual_env(weighted: bool, buy: bool) -> FixedFactoryEnv {
     if weighted {
         let (state, factory, pool, launch, escrow, key, actors, salt) =
             weighted_factory_env_with_buy(buy);
-        let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let creator = public_account_id(&key);
         let (_, path) = allowlist_for(pool, creator);
         FixedFactoryEnv {
             state: clock_state(state, 300_000),
@@ -214,7 +239,7 @@ pub(super) fn lbp_graduation_env_with_reserve(
                 graduation_policy,
                 graduation_reserve,
             );
-        let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let creator = public_account_id(&key);
         let (_, path) = allowlist_for(pool, creator);
         FixedFactoryEnv {
             state,
@@ -268,7 +293,7 @@ pub(super) fn lbp_graduation_env_with_reserve(
 }
 
 pub(super) fn donate_lbp_surplus(env: &mut FixedFactoryEnv) {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
+    let key = PublicAccountSecret::new([23; 32]);
     let creator = env.creator();
     let pool = env.pool;
     for (definition, amount) in [(COLLATERAL, 41), (env.launch, 7)] {

@@ -947,27 +947,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                 },
             ))
         }
-        Message::Execute { pool, instruction } => {
-            if !input.is_authorized
-                || !matches!(
-                    *instruction,
-                    Message::BuyExactInput { .. }
-                        | Message::BuyExactOutput { .. }
-                        | Message::BuyWeightedExactInput { .. }
-                        | Message::BuyWeightedExactOutput { .. }
-                        | Message::SellExactInput { .. }
-                        | Message::SellWeightedExactInput { .. }
-                        | Message::SellExactOutput { .. }
-                        | Message::SellWeightedExactOutput { .. }
-                )
-            {
-                return Err(Error::Unauthorized);
-            }
-            Ok(Response::keep_state().send_sync(
-                Actor::new(pool, input.receiver.program_account_id),
-                &*instruction,
-            ))
-        }
+        Message::Execute { pool, instruction } => trading::execute(input, pool, &instruction),
         Message::BuyExactInput { .. }
         | Message::BuyExactOutput { .. }
         | Message::BuyWeightedExactInput { .. }

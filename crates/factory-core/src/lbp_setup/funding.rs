@@ -1,5 +1,112 @@
-//! LBP pool preparation, inventory and seed funding, and activation.
+//! LBP sale minting, pool preparation, funding, and activation.
 use super::*;
+
+pub(super) fn prepare_mint(
+    receiver: Actor,
+    mut state: LbpLaunchState,
+    pending: Pending,
+) -> Result<Response, Error> {
+    let start = match &pending.command {
+        Message::CreateFixedPriceLbp { inputs } => inputs.start,
+        Message::CreateWeightedLbp { inputs } => SaleStart::At {
+            timestamp: inputs.start_timestamp,
+        },
+        _ => return Err(Error::InvalidMessage),
+    };
+    let config = curve_core::Config::decode(&pending.values[0]).map_err(|_| Error::InvalidState)?;
+    if config.namespace != state.namespace {
+        return Err(Error::WrongAccount);
+    }
+    if !matches!(
+        TokenState::decode(&pending.values[1])?,
+        TokenState::Definition {
+            kind: TokenKind::Fungible,
+            ..
+        }
+    ) {
+        return Err(Error::InvalidDefinition);
+    }
+    state.pending = Some(pending);
+    let response = state.response();
+    let (at_least, at_most) = match start {
+        SaleStart::Now { timestamp } => (
+            curve_core::timestamp_millis(timestamp).map_err(|_| Error::InvalidTerms)?,
+            u64::MAX,
+        ),
+        SaleStart::At { timestamp } => (
+            0,
+            curve_core::timestamp_millis(timestamp).map_err(|_| Error::InvalidTerms)?,
+        ),
+    };
+    let response = if matches!(state.mode, LbpSetupMode::Weighted { .. }) {
+        let before = at_most.checked_add(1).ok_or(Error::InvalidTerms)?;
+        curve_core::with_inclusion_bounds(response, None, Some(before))
+            .map_err(|_| Error::InvalidTerms)?
+    } else {
+        match start {
+            SaleStart::Now { timestamp } => {
+                curve_core::with_time_bounds(response, Some(timestamp), None)
+                    .map_err(|_| Error::InvalidTerms)?
+            }
+            SaleStart::At { .. } => curve_core::with_inclusion_bounds(
+                response,
+                None,
+                Some(at_most.checked_add(1).ok_or(Error::InvalidTerms)?),
+            )
+            .map_err(|_| Error::InvalidTerms)?,
+        }
+    };
+    if matches!(state.mode, LbpSetupMode::FixedPrice) {
+        return state.with_setup_deadline(receiver, response);
+    }
+    state.with_setup_deadline(
+        receiver,
+        lez_compat_core::clock::guard(receiver, response, at_least, at_most)
+            .map_err(|_| Error::InvalidTerms)?,
+    )
+}
+
+pub(super) fn finish_mint(
+    input: &ReceiveInput,
+    state: LbpLaunchState,
+    creator: AccountId,
+) -> Response {
+    let holder = Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID);
+    state
+        .response()
+        .send(
+            SyncMessage::new(
+                Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID),
+                &authority::Message::Bootstrap { authority: creator },
+            )
+            .with_pda_seeds([compute_creator_role_seed(
+                state.namespace,
+                state.launch_salt,
+            )])
+            .with_grants(input.grants.get(&holder).copied()),
+        )
+        .send(
+            SyncMessage::new(
+                Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
+                &token::Message::Create {
+                    name: state.name.clone(),
+                    kind: TokenKind::Fungible,
+                    supply: state.total_supply,
+                    recipient: compute_mint_pda(
+                        state.namespace,
+                        input.receiver.program_account_id,
+                        state.launch_salt,
+                    ),
+                    metadata: Some(token::Metadata {
+                        standard: token::MetadataStandard::Simple,
+                        uri: state.uri.clone(),
+                        creators: String::new(),
+                    }),
+                },
+            )
+            .with_pda_seeds([compute_definition_seed(state.namespace, state.launch_salt)]),
+        )
+}
 
 pub(super) fn prepare(
     factory: Actor,
@@ -74,14 +181,14 @@ pub(super) fn prepare(
     )
 }
 
-pub(super) fn complete(
+pub(super) fn validate_completion(
     factory: Actor,
-    mut state: LbpLaunchState,
+    state: &LbpLaunchState,
     mint: AccountId,
     creator: AccountId,
     values: &[Vec<u8>],
-) -> Result<Response, Error> {
-    validate_allocated_custody(factory, &state, mint, values)?;
+) -> Result<(), Error> {
+    validate_allocated_custody(factory, state, mint, values)?;
     let pool = lbp_core::PoolAccount::decode(&values[4]).map_err(|_| Error::InvalidState)?;
     if pool.graduation_policy != state.graduation_policy
         || pool.graduation_adapter != state.adapter(factory)
@@ -131,6 +238,15 @@ pub(super) fn complete(
             .checked_add(collateral_seed)
             .ok_or(Error::Overflow)?;
     }
+    Ok(())
+}
+
+pub(super) fn complete(
+    input: &ReceiveInput,
+    mut state: LbpLaunchState,
+    creator: AccountId,
+) -> Result<Response, Error> {
+    let factory = input.receiver;
     state.pending = None;
     state.creation_stage = LbpCreationStage::Complete;
     state.creator_allocation_released =
@@ -147,13 +263,16 @@ pub(super) fn complete(
         collateral_seed, ..
     } = state.mode
     {
-        response.send_sync(
-            Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-            &token::Message::Transfer {
-                definition: state.collateral_definition_id,
-                recipient: state.pool_id,
-                amount: collateral_seed,
-            },
+        response.send(
+            SyncMessage::new(
+                Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
+                &token::Message::Transfer {
+                    definition: state.collateral_definition_id,
+                    recipient: state.pool_id,
+                    amount: collateral_seed,
+                },
+            )
+            .with_lent_grant(input),
         )
     } else {
         response
@@ -179,7 +298,10 @@ pub(super) fn complete(
     } else {
         response
     };
-    state.with_setup_deadline(factory, response)
+    match state.mode {
+        LbpSetupMode::FixedPrice => state.with_setup_deadline(factory, response),
+        LbpSetupMode::Weighted { .. } => Ok(response),
+    }
 }
 
 fn validate_allocated_custody(

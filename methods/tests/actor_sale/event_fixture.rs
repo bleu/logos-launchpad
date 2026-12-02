@@ -240,19 +240,17 @@ pub(super) fn assert_lbp_graduated_event(
     ));
 }
 
-pub(super) fn curve_event_env(end: Option<u64>) -> (V03State, AccountId, PrivateKey) {
+pub(super) fn curve_event_env(end: Option<u64>) -> (V03State, AccountId, PublicAccountSecret) {
     curve_event_env_with_sell_fee(end, 0)
 }
 
 pub(super) fn curve_event_env_with_sell_fee(
     end: Option<u64>,
     sell_fee_bps: u16,
-) -> (V03State, AccountId, PrivateKey) {
-    let key = PrivateKey::try_new([21; 32]).unwrap();
-    let owner = AccountId::from(&PublicKey::new_from_private_key(&key));
-    let bob = AccountId::from(&PublicKey::new_from_private_key(
-        &PrivateKey::try_new([22; 32]).unwrap(),
-    ));
+) -> (V03State, AccountId, PublicAccountSecret) {
+    let key = PublicAccountSecret::new([21; 32]);
+    let owner = public_account_id(&key);
+    let bob = public_account_id(&PublicAccountSecret::new([22; 32]));
     let (state, original_pool) = seeded_state_with_sell_fee(owner, bob, end, sell_fee_bps);
     let mut pool_state = PoolAccount::decode(
         state
@@ -290,11 +288,11 @@ pub(super) fn curve_event_env_with_sell_fee(
 pub(super) fn curve_execute_events_at(
     state: &mut V03State,
     pool: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     instruction: CurveMessage,
     timestamp: u64,
 ) -> Result<Vec<TransactionEvent>, lee::error::LeeError> {
-    let owner = AccountId::from(&PublicKey::new_from_private_key(key));
+    let owner = public_account_id(key);
     let collect = matches!(instruction, CurveMessage::CollectFees);
     let mut actors = vec![
         Actor::new(owner, CURVE),
@@ -319,6 +317,19 @@ pub(super) fn curve_execute_events_at(
     } else {
         BTreeMap::from([(owner, state.get_account_by_id(owner).nonce)])
     };
+    let grants = match instruction {
+        CurveMessage::CollectFees => vec![],
+        CurveMessage::ClosePool { .. }
+        | CurveMessage::SetPaused { .. }
+        | CurveMessage::WithdrawReserves { .. } => vec![
+            Actor::new(owner, CURVE),
+            Actor::new(owner, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+        ],
+        _ => vec![
+            Actor::new(owner, CURVE),
+            Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID),
+        ],
+    };
     let instruction = if collect {
         instruction
     } else {
@@ -329,7 +340,7 @@ pub(super) fn curve_execute_events_at(
     };
     let mut message = Message::try_new(
         Actor::new(if collect { pool } else { owner }, CURVE),
-        actors,
+        declarations(actors, &grants),
         nonces,
         instruction,
     )
@@ -355,7 +366,7 @@ pub(super) fn curve_execute_events_at(
         }
     }
     let keys = [key];
-    let witnesses = WitnessSet::for_message(&message, if collect { &[] } else { &keys });
+    let witnesses = test_witnesses(&message, if collect { &[] } else { &keys });
     state.transition_from_public_transaction(
         &PublicTransaction::new(message, witnesses),
         1,

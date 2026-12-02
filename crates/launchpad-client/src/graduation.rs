@@ -73,14 +73,14 @@ pub fn build_graduation_invocation(
                 .as_ref()
                 .ok_or(ClientError::GraduationNotConfigured)?;
             let a = lbp_addresses(sale);
-            let mut call = lbp_setup_invocation(
+            let call = lbp_setup_invocation(
                 sale,
                 creator_hint,
+                vec![],
                 FactoryInstruction::ExecuteGraduationHook {
                     creator_hint: Some(creator_hint),
                 },
             );
-            call.signer_accounts.clear();
             (
                 call,
                 a.factory,

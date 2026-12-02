@@ -18,7 +18,7 @@ fn fixture() -> (PoolAccount, Config) {
             namespace_program,
         ),
         from: Some(Actor::new(namespace, namespace_program)),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
             namespace,
@@ -138,7 +138,7 @@ fn final_buy_boundary_checks_common_pause_for_every_buy_form() {
             balances: [100, 800, 100],
         };
         assert_eq!(
-            pending.finish(Actor::new(id(9), id(8))).err(),
+            pending.finish(Actor::new(id(9), id(8)), None).err(),
             Some(Error::Paused)
         );
     }
@@ -244,12 +244,12 @@ fn saved_trade_and_settlement_replies_reject_malformed_policies_before_effects()
                     let input = ReceiveInput {
                         receiver,
                         from: None,
-                        is_authorized: false,
+                        grants: Default::default(),
                         pre_state: borsh::to_vec(&pending).unwrap().into(),
                         message: vec![],
                     };
                     assert_eq!(crate::handle(&input).err(), Some(expected));
-                    assert_eq!(pending.finish(receiver).err(), Some(expected));
+                    assert_eq!(pending.finish(receiver, None).err(), Some(expected));
                 }
             }
         }

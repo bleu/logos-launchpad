@@ -1,8 +1,8 @@
 use crate::fixture::{
-    COLLATERAL, CURVE, FactoryFixture, SALT, TOKEN, TREASURY, balance, execute, factory_fixture,
-    holding, id, key,
+    AUTHORITY, COLLATERAL, CURVE, FactoryFixture, SALT, TOKEN, TREASURY, balance, declare, execute,
+    factory_fixture, holding, id, key,
 };
-use lee::{AccountId, Actor, PrivateKey, V03State};
+use lee::{AccountId, Actor, V03State, test_utils::TestSigner};
 use lez_compat_core::token;
 
 #[path = "controls/authority.rs"]
@@ -23,19 +23,31 @@ fn namespace_config(state: &V03State, namespace: AccountId) -> curve_core::Confi
 fn admin_call(
     state: &mut V03State,
     actors: &[Actor],
-    signer: &PrivateKey,
+    signer: &TestSigner,
     message: curve_core::Message,
 ) -> Result<(), lee::error::LeeError> {
+    let receiver = Actor::new(id(signer), CURVE);
+    let mut grants = vec![receiver];
+    if matches!(
+        message,
+        curve_core::Message::InitializeNamespace { .. }
+            | curve_core::Message::UpdateFee { .. }
+            | curve_core::Message::UpdateTreasury { .. }
+            | curve_core::Message::TransferAdmin { .. }
+            | curve_core::Message::RenounceAdmin { .. }
+    ) {
+        grants.push(Actor::new(id(signer), AUTHORITY));
+    }
     execute(
         state,
-        Actor::new(id(signer), CURVE),
-        actors.to_vec(),
+        receiver,
+        declare(actors, &grants),
         message,
         &[signer],
     )
 }
 
-fn emergency_key() -> PrivateKey {
+fn emergency_key() -> TestSigner {
     let emergency = key(52);
     assert_eq!(
         id(&emergency).value(),
@@ -102,7 +114,7 @@ fn sale_with_pause(
     execute(
         &mut fixture.state,
         Actor::new(fixture.definition, TOKEN),
-        fixture.actors.clone(),
+        declare(&fixture.actors, &[]),
         token::Message::Initialize {
             owner: id(&key(49)),
         },
@@ -112,7 +124,7 @@ fn sale_with_pause(
     execute(
         &mut fixture.state,
         Actor::new(COLLATERAL, TOKEN),
-        fixture.actors.clone(),
+        declare(&fixture.actors, &[]),
         token::Message::Initialize { owner: TREASURY },
         &[],
     )

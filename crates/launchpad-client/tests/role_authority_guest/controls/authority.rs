@@ -1,7 +1,7 @@
 use super::{admin_call, emergency_key, fresh_sale, namespace_config};
 use crate::fixture::{
     AUTHORITY, COLLATERAL, CURVE, LAUNCH, TOKEN, TREASURY, account, balance, base_state,
-    curve_call, execute, holding, id, key, rejected_without_changes,
+    curve_call, declare, declare_mentions, execute, holding, id, key, rejected_without_changes,
 };
 use lee::{AccountId, Actor};
 use lez_compat_core::authority;
@@ -108,7 +108,14 @@ fn signer_admin_transfer_requires_consent_and_renunciation_keeps_emergency_and_o
     execute(
         &mut state,
         Actor::new(namespace_id, CURVE),
-        actors.clone(),
+        declare(
+            &actors,
+            &[
+                Actor::new(namespace_id, CURVE),
+                Actor::new(namespace_id, AUTHORITY),
+                Actor::new(id(&successor), AUTHORITY),
+            ],
+        ),
         transfer,
         &[&namespace, &successor],
     )
@@ -603,7 +610,13 @@ fn direct_curve_pause_follows_transferred_owner_and_keeps_reserve_recovery() {
     execute(
         &mut state,
         Actor::new(id(&owner), AUTHORITY),
-        actors.clone(),
+        declare(
+            &actors,
+            &[
+                Actor::new(id(&owner), AUTHORITY),
+                Actor::new(id(&successor), AUTHORITY),
+            ],
+        ),
         authority::Message::Transfer {
             role,
             successor: id(&successor),
@@ -637,7 +650,7 @@ fn direct_curve_pause_follows_transferred_owner_and_keeps_reserve_recovery() {
         execute(
             &mut state,
             call.destination,
-            call.actors,
+            declare_mentions(&call.account_mentions()),
             call.instruction,
             &[&successor],
         )

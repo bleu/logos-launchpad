@@ -726,9 +726,9 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
         allowlist::{AllowlistBundle, TradeMembership},
     };
     use lbp_core::Message;
+    use lee::signature::{PublicAccountSecret, public_account_id};
 
-    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
-    let address = lee::AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let address = public_account_id(&PublicAccountSecret::new([1; 32]));
     for (weighted, engine) in [(false, "fixed-price"), (true, "weighted")] {
         let (factory, launch) = lbp_state(weighted);
         let sale = LbpSale {

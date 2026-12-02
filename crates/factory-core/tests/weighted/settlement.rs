@@ -29,7 +29,7 @@ fn weighted_callback<T: borsh::BorshSerialize>(
     ReceiveInput {
         receiver: input.receiver,
         from: Some(response.sync_messages.last().unwrap().to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(message).unwrap(),
     }
@@ -92,7 +92,7 @@ fn weighted_hook_binds_both_assets_and_includes_seed_in_the_split() {
     let initialized = factory_core::handle_adapter(&ReceiveInput {
         receiver: adapter,
         from: None,
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&AdapterMessage::Initialize {
             factory_program_id: id(7),
@@ -106,7 +106,7 @@ fn weighted_hook_binds_both_assets_and_includes_seed_in_the_split() {
     let adapter_state = factory_core::handle_adapter(&ReceiveInput {
         receiver: adapter,
         from: Some(input.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: initialized.post_state.unwrap(),
         message: borsh::to_vec(&lee_core::program::StateReply {
             state: borsh::to_vec(&state).unwrap().into(),

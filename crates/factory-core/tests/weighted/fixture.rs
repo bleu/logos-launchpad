@@ -41,7 +41,11 @@ pub(super) fn creation(value: WeightedInputs) -> ReceiveInput {
             id(7),
         ),
         from: None,
-        is_authorized: false,
+        grants: [
+            Actor::new(value.creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            Actor::new(value.creator, factory_core::TOKEN_PROGRAM_ACCOUNT_ID),
+        ]
+        .into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::CreateWeightedLbp { inputs: value }).unwrap(),
     }
@@ -51,7 +55,11 @@ pub(super) fn config() -> Vec<u8> {
     let input = ReceiveInput {
         receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
         from: Some(Actor::new(id(40), id(6))),
-        is_authorized: true,
+        grants: [Actor::new(
+            curve_core::compute_config_pda(id(40), id(6)),
+            id(6),
+        )]
+        .into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
             namespace: id(40),
@@ -95,7 +103,7 @@ pub(super) fn reply(input: &ReceiveInput, response: &Response, value: Vec<u8>) -
     ReceiveInput {
         receiver: input.receiver,
         from: Some(response.sync_messages.last().unwrap().to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&StateReply {
             state: value.into(),
@@ -112,6 +120,7 @@ fn finish_clock(input: &ReceiveInput, mut response: Response) -> Result<Response
     {
         assert_eq!(response.sync_messages.len(), 1);
         assert_eq!(response.sync_messages[0].to, clock_core::clock_actor());
+        assert!(response.sync_messages[0].grants.is_empty());
         assert_eq!(
             borsh::from_slice::<clock_core::Message>(&response.sync_messages[0].message).unwrap(),
             clock_core::Message::ReadTimestamp { granularity: 1 }
@@ -119,7 +128,7 @@ fn finish_clock(input: &ReceiveInput, mut response: Response) -> Result<Response
         response = handle(&ReceiveInput {
             receiver: input.receiver,
             from: Some(clock_core::clock_actor()),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.unwrap(),
             message: borsh::to_vec(&clock_core::Reply::Timestamp(100_000)).unwrap(),
         })?;
@@ -140,8 +149,8 @@ fn minted_with_terms(value: WeightedInputs) -> (ReceiveInput, Response, Creation
     let input = setup.namespace_reply(&response, config());
     let response = handle(&input).unwrap();
     let input = reply(&input, &response, definition());
-    let response = finish_clock(&input, handle(&input).unwrap()).unwrap();
-    (input, response, setup)
+    let ready = finish_clock(&input, handle(&input).unwrap()).unwrap();
+    (input, setup.finish_mint(&ready), setup)
 }
 
 pub(super) fn advance(
@@ -152,16 +161,34 @@ pub(super) fn advance(
     let state = LbpLaunchState::decode(previous.post_state.as_ref().unwrap()).unwrap();
     let mut input = setup.continuation(previous, state.creation_stage);
     let response = handle(&input)?;
-    input.pre_state = response.post_state.unwrap();
-    input.from = Some(Actor::new(
-        state.creator_role_id,
-        factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-    ));
-    input.message = borsh::to_vec(&lez_compat_core::authority::Authorized {
-        role: state.creator_role_id,
-        authority: id(42),
-    })
-    .unwrap();
+    let [check, queued @ ..] = response.sync_messages.as_slice() else {
+        panic!("expected a creator role check");
+    };
+    assert_eq!(
+        check.to.program_account_id,
+        factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+    );
+    assert_eq!(check.grants, [check.to].into());
+    let funding = if state.creation_stage == LbpCreationStage::PoolPrepared {
+        let [call] = queued else {
+            panic!("expected a queued funding call after the role check");
+        };
+        assert_eq!(call.to, input.receiver);
+        assert!(call.pda_seeds.is_empty());
+        assert_eq!(
+            call.grants,
+            [Actor::new(
+                check.to.account_id,
+                factory_core::TOKEN_PROGRAM_ACCOUNT_ID
+            )]
+            .into()
+        );
+        Some(call)
+    } else {
+        assert!(queued.is_empty());
+        None
+    };
+    input = weighted_authorized(&input, &response);
     let mut response = handle(&input)?;
     let mint = factory_core::compute_mint_pda(
         state.namespace,
@@ -189,10 +216,20 @@ pub(super) fn advance(
     ];
     values.extend(extra);
     for value in values {
+        assert!(
+            response
+                .sync_messages
+                .iter()
+                .all(|call| call.grants.is_empty())
+        );
         input = reply(&input, &response, value);
         response = handle(&input)?;
     }
-    finish_clock(&input, response)
+    let ready = finish_clock(&input, response)?;
+    match funding {
+        Some(call) => Creation::finish_call(input.receiver, call, &ready),
+        None => Ok(ready),
+    }
 }
 
 pub(super) fn prepared(
@@ -258,7 +295,7 @@ pub(super) fn prepared_with_terms(
     let mut pool_input = ReceiveInput {
         receiver: call.to,
         from: Some(input.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: call.message.clone(),
     };
@@ -278,7 +315,7 @@ pub(super) fn prepared_with_terms(
     pool_input = ReceiveInput {
         receiver: pool_input.receiver,
         from: Some(clock_core::clock_actor()),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: pool.post_state.unwrap(),
         message: borsh::to_vec(&clock_core::Reply::Timestamp(100_000)).unwrap(),
     };
@@ -294,7 +331,7 @@ pub(super) fn weighted_authorized(input: &ReceiveInput, response: &Response) -> 
             state.creator_role_id,
             factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
         )),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&lez_compat_core::authority::Authorized {
             role: state.creator_role_id,

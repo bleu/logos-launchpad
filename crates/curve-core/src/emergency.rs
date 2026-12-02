@@ -15,7 +15,7 @@ pub fn handle(input: &ReceiveInput, message: Message) -> Result<Response, Error>
     let program = input.receiver.program_account_id;
     let config = Actor::new(compute_config_pda(namespace, program), program);
     if input.receiver != config {
-        if !input.is_authorized {
+        if !input.is_authorized() {
             return Err(Error::Unauthorized);
         }
         return Ok(Response::keep_state().send_sync(config, &message));

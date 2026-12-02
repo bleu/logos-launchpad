@@ -75,6 +75,7 @@ fn weighted_final_setup_requires_creator_seed_and_keeps_surplus_separate() {
             Some(Error::Overflow)
         );
         let response = advance(&setup, &previous, extra(100, 41)).unwrap();
+        assert_eq!(response.validity.timestamps.end(), Some(300_000));
         if release == CreatorAllocationRelease::AfterEnd {
             assert!(response.events.is_empty());
         } else {
@@ -96,18 +97,41 @@ fn weighted_final_setup_requires_creator_seed_and_keeps_surplus_separate() {
             next.creator_allocation_released,
             release == CreatorAllocationRelease::AfterSetup
         );
-        assert!(response.sync_messages.iter().any(|call| call.to
-            == Actor::new(id(42), factory_core::TOKEN_PROGRAM_ACCOUNT_ID)
-            && borsh::from_slice::<lez_compat_core::token::Message>(&call.message).unwrap()
-                == lez_compat_core::token::Message::Transfer {
-                    definition: state.collateral_definition_id,
-                    recipient: state.pool_id,
-                    amount: 100,
-                }));
-        assert!(response.sync_messages.iter().any(|call| call.to
-            == Actor::new(state.pool_id, state.lbp_program_id)
-            && borsh::from_slice::<lbp_core::Message>(&call.message).unwrap()
-                == lbp_core::Message::ActivateWeighted));
+        let [inventory, seed, activation, escrow @ ..] = response.sync_messages.as_slice() else {
+            panic!("expected inventory and seed transfers before activation");
+        };
+        let creator_token = Actor::new(id(42), factory_core::TOKEN_PROGRAM_ACCOUNT_ID);
+        assert_eq!(seed.to, creator_token);
+        assert_eq!(seed.grants, [creator_token].into());
+        assert!(seed.pda_seeds.is_empty());
+        assert_eq!(
+            borsh::from_slice::<lez_compat_core::token::Message>(&seed.message).unwrap(),
+            lez_compat_core::token::Message::Transfer {
+                definition: state.collateral_definition_id,
+                recipient: state.pool_id,
+                amount: 100,
+            }
+        );
+        assert_eq!(
+            borsh::from_slice::<lez_compat_core::token::Message>(&inventory.message).unwrap(),
+            lez_compat_core::token::Message::Transfer {
+                definition: state.token_definition_id,
+                recipient: state.pool_id,
+                amount: 800,
+            }
+        );
+        assert_eq!(
+            activation.to,
+            Actor::new(state.pool_id, state.lbp_program_id)
+        );
+        assert_eq!(
+            borsh::from_slice::<lbp_core::Message>(&activation.message).unwrap(),
+            lbp_core::Message::ActivateWeighted
+        );
+        assert!(inventory.grants.is_empty());
+        assert!(activation.grants.is_empty());
+        assert_eq!(escrow.len(), usize::from(next.creator_allocation_released));
+        assert!(escrow.iter().all(|call| call.grants.is_empty()));
         let mut changed = lbp_core::PoolAccount::decode(&pool).unwrap();
         if let lbp_core::PoolMode::Weighted {
             collateral_seed, ..

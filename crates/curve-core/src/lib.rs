@@ -287,22 +287,45 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             ))
         }
         Message::Execute { pool, instruction } => {
-            if !input.is_authorized
-                || !matches!(
-                    *instruction,
-                    Message::CreatePool { .. }
-                        | Message::ActivatePool { .. }
-                        | Message::WithdrawReserves { .. }
-                        | Message::ClosePool { .. }
-                        | Message::SetPaused { .. }
-                        | Message::SwapExactInput { .. }
-                        | Message::SwapExactOutput { .. }
-                        | Message::SellExactOutput { .. }
-                )
-            {
+            if !input.is_authorized() {
                 return Err(Error::Unauthorized);
             }
-            let mut call = SyncMessage::new(Actor::new(pool, program), &*instruction);
+            let (owner_role, token_debit) = match *instruction {
+                Message::CreatePool {
+                    owner_program_id,
+                    defer_funding,
+                    token0_amount,
+                    token1_amount,
+                    ..
+                } => (
+                    owner_program_id.is_none(),
+                    owner_program_id.is_none()
+                        && !defer_funding
+                        && (token0_amount != 0 || token1_amount != 0),
+                ),
+                Message::ActivatePool { .. } => (true, true),
+                Message::WithdrawReserves { .. }
+                | Message::ClosePool { .. }
+                | Message::SetPaused { .. } => (true, false),
+                Message::SwapExactInput { .. }
+                | Message::SwapExactOutput { .. }
+                | Message::SellExactOutput { .. } => (false, true),
+                _ => return Err(Error::Unauthorized),
+            };
+            let grants = [
+                owner_role.then_some(AUTHORITY_PROGRAM_ACCOUNT_ID),
+                token_debit.then_some(TOKEN_PROGRAM_ACCOUNT_ID),
+            ]
+            .into_iter()
+            .flatten()
+            .filter_map(|id| {
+                input
+                    .grants
+                    .get(&Actor::new(input.receiver.account_id, id))
+                    .copied()
+            });
+            let mut call =
+                SyncMessage::new(Actor::new(pool, program), &*instruction).with_grants(grants);
             if let Message::CreatePool {
                 namespace,
                 token0_definition_id,
@@ -364,13 +387,15 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                 return Err(Error::InvalidTreasury);
             }
             let config = Actor::new(compute_config_pda(namespace, program), program);
+            let holder = Actor::new(namespace, AUTHORITY_PROGRAM_ACCOUNT_ID);
             if input.receiver.account_id == namespace {
-                if !input.is_authorized {
+                if !input.is_authorized() {
                     return Err(Error::Unauthorized);
                 }
                 return Ok(Response::keep_state().send(
                     SyncMessage::new(config, &message)
-                        .with_pda_seeds([compute_config_pda_seed(namespace)]),
+                        .with_pda_seeds([compute_config_pda_seed(namespace)])
+                        .with_grants(input.grants.get(&holder).copied()),
                 ));
             }
             if input.receiver != config {
@@ -403,7 +428,8 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                         authority: namespace,
                     },
                 )
-                .with_pda_seeds([compute_admin_role_seed(namespace)]),
+                .with_pda_seeds([compute_admin_role_seed(namespace)])
+                .with_grants(input.grants.get(&holder).copied()),
             ))
         }
     }

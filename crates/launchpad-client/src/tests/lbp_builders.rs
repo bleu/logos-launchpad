@@ -53,7 +53,13 @@ fn fixed_price_exact_input_builder_keeps_membership_and_trader_authority() {
         call.destination,
         Actor::new(trader, selected.lbp_program_id)
     );
-    assert_eq!(call.signer_accounts, [trader]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(trader, selected.lbp_program_id),
+            Actor::new(trader, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     assert_eq!(
         call.instruction,
         lbp_core::Message::Execute {
@@ -132,7 +138,13 @@ fn fixed_price_creation_builder_preserves_policy_and_admits_setup_accounts() {
             inputs: inputs.clone()
         }
     );
-    assert_eq!(call.signer_accounts, [inputs.creator]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(inputs.creator, selected.factory_program_id),
+            Actor::new(inputs.creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     assert_eq!(
         call.destination,
         Actor::new(
@@ -181,7 +193,13 @@ fn weighted_exact_input_builder_keeps_membership_limits_and_pricing_clock() {
         call.destination,
         Actor::new(trader, lbp_sale().lbp_program_id)
     );
-    assert_eq!(call.signer_accounts, [trader]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(trader, lbp_sale().lbp_program_id),
+            Actor::new(trader, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     assert!(call.actors.contains(&lbp_core::pricing_clock::actor()));
     let lbp_core::Message::Execute { instruction, .. } = call.instruction else {
         panic!("signed purchase");
@@ -232,12 +250,21 @@ fn weighted_creation_builder_preserves_policy_weights_and_setup_admission() {
     let call = build_create_weighted_invocation(lbp_sale().factory_program_id, inputs.clone());
     assert_eq!(
         call.instruction,
-        factory_core::Message::CreateWeightedLbp { inputs }
+        factory_core::Message::CreateWeightedLbp {
+            inputs: inputs.clone()
+        }
     );
     let fixed =
         build_create_fixed_price_invocation(lbp_sale().factory_program_id, fixed_creation());
     assert_eq!(call.destination, fixed.destination);
-    assert_eq!(call.signer_accounts, fixed.signer_accounts);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(inputs.creator, lbp_sale().factory_program_id),
+            Actor::new(inputs.creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            Actor::new(inputs.creator, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     assert_eq!(call.actors, fixed.actors);
     assert_eq!(call.pda_accounts, fixed.pda_accounts);
 }
@@ -261,7 +288,13 @@ fn lbp_sell_builders_keep_participant_authority_reverse_holdings_and_clock() {
             call.destination,
             Actor::new(participant, sale.lbp_program_id)
         );
-        assert_eq!(call.signer_accounts, vec![participant]);
+        assert_eq!(
+            call.signer_grants(),
+            [
+                Actor::new(participant, sale.lbp_program_id),
+                Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+            ]
+        );
         let lbp_core::Message::Execute { pool, instruction } = &call.instruction else {
             panic!("expected Execute");
         };

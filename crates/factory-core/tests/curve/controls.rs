@@ -13,7 +13,8 @@ fn curve_pause_policy_survives_setup_and_checks_policy_instead_of_pause_value() 
         let setup = Creation::new(&input, &initial);
         let input = setup.namespace_reply(&initial, config());
         let checked = handle(&input).unwrap();
-        let mint = handle(&reply(&input, &checked, definition())).unwrap();
+        let ready = handle(&reply(&input, &checked, definition())).unwrap();
+        let mint = setup.finish_mint(&ready);
         for response in [&initial, &checked, &mint] {
             assert_eq!(
                 FactoryState::decode(response.post_state.as_ref().unwrap())

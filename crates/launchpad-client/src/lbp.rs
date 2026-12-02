@@ -6,7 +6,8 @@ use lee::AccountId;
 use lee_core::account::Actor;
 
 use crate::invocation::{
-    FactoryPoolAddresses, associated_token_account, clock_actor, invocation, token_actor,
+    FactoryPoolAddresses, associated_token_account, authority_actor, clock_actor, invocation,
+    token_actor,
 };
 use crate::{
     BuyPolicy, ClientError, ExactInputTradeTerms, ExactOutputTradeTerms, FixedPriceInputs, LbpSale,
@@ -84,6 +85,7 @@ pub fn lbp_buy_policy(sale: LbpSale, allowlist_root: Option<[u8; 32]>) -> BuyPol
 pub(super) fn lbp_setup_invocation(
     sale: LbpSale,
     creator: AccountId,
+    signer_grants: Vec<Actor>,
     instruction: FactoryInstruction,
 ) -> PublicInvocation<FactoryInstruction> {
     let a = lbp_addresses(sale);
@@ -117,7 +119,7 @@ pub(super) fn lbp_setup_invocation(
     let mut call = invocation(
         Actor::new(a.factory, sale.factory_program_id),
         actors,
-        vec![creator],
+        signer_grants,
         instruction,
     );
     for seed in [
@@ -156,6 +158,7 @@ pub fn build_set_lbp_paused_invocation(
     lbp_setup_invocation(
         sale,
         creator,
+        vec![authority_actor(creator)],
         FactoryInstruction::SetPaused { creator, paused },
     )
 }
@@ -182,6 +185,10 @@ pub fn build_create_fixed_price_invocation(
     lbp_setup_invocation(
         sale,
         inputs.creator,
+        vec![
+            Actor::new(inputs.creator, factory_program_id),
+            authority_actor(inputs.creator),
+        ],
         FactoryInstruction::CreateFixedPriceLbp { inputs },
     )
 }
@@ -205,6 +212,11 @@ pub fn build_create_weighted_invocation(
     lbp_setup_invocation(
         sale,
         inputs.creator,
+        vec![
+            Actor::new(inputs.creator, factory_program_id),
+            authority_actor(inputs.creator),
+            token_actor(inputs.creator),
+        ],
         FactoryInstruction::CreateWeightedLbp { inputs },
     )
 }
@@ -233,7 +245,10 @@ fn lbp_trade_invocation(
     let mut call = invocation(
         Actor::new(participant, sale.lbp_program_id),
         actors,
-        vec![participant],
+        vec![
+            Actor::new(participant, sale.lbp_program_id),
+            token_actor(participant),
+        ],
         lbp_core::Message::Execute {
             pool: a.pool,
             instruction: Box::new(instruction),

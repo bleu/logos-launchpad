@@ -192,8 +192,8 @@ fn fee_batch_rolls_back_an_earlier_payout_if_a_later_vault_is_underfunded() {
     assert_eq!(tracked.map(|id| state.get_account_by_id(id)), before);
 }
 
-fn fee_payer_key() -> PrivateKey {
-    PrivateKey::try_new([42; 32]).unwrap()
+fn fee_payer_key() -> PublicAccountSecret {
+    PublicAccountSecret::new([42; 32])
 }
 
 fn fixed_and_weighted() -> (V03State, [(AccountId, Actor); 2]) {
@@ -208,7 +208,7 @@ fn fixed_and_weighted() -> (V03State, [(AccountId, Actor); 2]) {
         0,
         [25; 32],
     );
-    let payer = AccountId::from(&PublicKey::new_from_private_key(&fee_payer_key()));
+    let payer = public_account_id(&fee_payer_key());
     let state = fixed.state.with_public_accounts(
         [launch, pool, holding(pool, COLLATERAL).account_id]
             .map(|id| (id, weighted.get_account_by_id(id)))
@@ -230,10 +230,9 @@ fn fee_transaction(
     treasury: AccountId,
 ) -> PublicTransaction {
     let payer_key = fee_payer_key();
-    let payer = AccountId::from(&PublicKey::new_from_private_key(&payer_key));
+    let payer = public_account_id(&payer_key);
     let root = Actor::new(sales[0].0, LBP_FACTORY_PROGRAM);
     let mut actors = vec![
-        Actor::new(payer, LBP_FACTORY_PROGRAM),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
         holding(treasury, COLLATERAL),
     ];
@@ -251,7 +250,7 @@ fn fee_transaction(
     }
     let mut message = Message::try_new(
         root,
-        actors,
+        declarations(actors, &[]),
         BTreeMap::from([(payer, state.get_account_by_id(payer).nonce)]),
         factory_core::Message::CollectFees {
             namespace: NAMESPACE,
@@ -266,6 +265,6 @@ fn fee_transaction(
             program: TOKEN_PROGRAM_ACCOUNT_ID,
             seed: token::holding_seed(treasury, COLLATERAL),
         });
-    let witnesses = WitnessSet::for_message(&message, &[&payer_key]);
+    let witnesses = test_witnesses(&message, &[&payer_key]);
     PublicTransaction::new(message, witnesses)
 }

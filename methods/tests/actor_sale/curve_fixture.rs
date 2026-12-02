@@ -84,6 +84,7 @@ pub(super) fn seeded_state_with_sell_fee(
     }
     (
         V03State::new()
+            .with_zone(TEST_ZONE)
             .with_programs_at(
                 [
                     (CURVE, curve),
@@ -100,11 +101,11 @@ pub(super) fn seeded_state_with_sell_fee(
 pub(super) fn buy_transaction(
     state: &V03State,
     pool: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     max_amount_in: u128,
     now: u64,
 ) -> PublicTransaction {
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(key));
+    let buyer = public_account_id(key);
     let actors = vec![
         Actor::new(buyer, CURVE),
         Actor::new(pool, CURVE),
@@ -115,14 +116,17 @@ pub(super) fn buy_transaction(
         holding(pool, COLLATERAL),
         holding(buyer, LAUNCH),
         holding(buyer, COLLATERAL),
-        Actor::new(
-            clock_core::CLOCK_PROGRAM_ACCOUNT_ID,
-            clock_core::clock_account_id(),
-        ),
+        clock_core::clock_actor(),
     ];
     let message = Message::try_new(
         Actor::new(buyer, CURVE),
-        actors,
+        declarations(
+            actors,
+            &[
+                Actor::new(buyer, CURVE),
+                Actor::new(buyer, TOKEN_PROGRAM_ACCOUNT_ID),
+            ],
+        ),
         BTreeMap::from([(buyer, state.get_account_by_id(buyer).nonce)]),
         CurveMessage::Execute {
             pool,
@@ -136,14 +140,14 @@ pub(super) fn buy_transaction(
         },
     )
     .unwrap();
-    let witnesses = WitnessSet::for_message(&message, &[key]);
+    let witnesses = test_witnesses(&message, &[key]);
     PublicTransaction::new(message, witnesses)
 }
 
 pub(super) fn buy(
     state: &mut V03State,
     pool: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     max_amount_in: u128,
 ) -> Result<(), lee::error::LeeError> {
     let transaction = buy_transaction(state, pool, key, max_amount_in, 1);
@@ -202,8 +206,8 @@ pub(super) fn curve_factory_env_with_fee(
     protocol_fee_bps: u16,
 ) -> FixedFactoryEnv {
     const FACTORY: AccountId = AccountId::new([17; 32]);
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let creator = public_account_id(&key);
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
     let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
@@ -213,6 +217,7 @@ pub(super) fn curve_factory_env_with_fee(
     let (policy, path) = allowlist_for(pool, creator);
     let mut state = fixed_config(
         V03State::new()
+            .with_zone(TEST_ZONE)
             .with_programs_at(
                 ([
                     (
@@ -282,7 +287,7 @@ pub(super) fn curve_factory_env_with_fee(
     let execute = |state: &mut V03State, instruction: factory_core::Message| {
         let mut message = Message::try_new(
             Actor::new(factory, FACTORY),
-            actors.clone(),
+            declarations(actors.iter().copied(), &creator_grants(creator, FACTORY)),
             BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)]),
             instruction,
         )
@@ -307,7 +312,7 @@ pub(super) fn curve_factory_env_with_fee(
                     });
             }
         }
-        let witnesses = WitnessSet::for_message(&message, &[&key]);
+        let witnesses = test_witnesses(&message, &[&key]);
         state
             .transition_from_public_transaction(&PublicTransaction::new(message, witnesses), 1, 0)
             .unwrap();
@@ -385,7 +390,13 @@ pub(super) fn curve_factory_env_with_fee(
     let creator = env.creator();
     let mut message = Message::try_new(
         Actor::new(creator, CURVE),
-        env.actors.clone(),
+        declarations(
+            env.actors.iter().copied(),
+            &[
+                Actor::new(creator, CURVE),
+                Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
+            ],
+        ),
         BTreeMap::from([(creator, env.state.get_account_by_id(creator).nonce)]),
         CurveMessage::Execute {
             pool,
@@ -405,7 +416,7 @@ pub(super) fn curve_factory_env_with_fee(
             program: TOKEN_PROGRAM_ACCOUNT_ID,
             seed: token::holding_seed(creator, launch),
         });
-    let witnesses = WitnessSet::for_message(&message, &[&env.key]);
+    let witnesses = test_witnesses(&message, &[&env.key]);
     env.state
         .transition_from_public_transaction(&PublicTransaction::new(message, witnesses), 1, 100_000)
         .unwrap();
@@ -429,8 +440,8 @@ pub(super) fn curve_factory_setup_case(
     buy_after_setup: bool,
 ) {
     const FACTORY: AccountId = AccountId::new([17; 32]);
-    let key = PrivateKey::try_new([21; 32]).unwrap();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([21; 32]);
+    let creator = public_account_id(&key);
     let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
     let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
@@ -441,6 +452,7 @@ pub(super) fn curve_factory_setup_case(
     let (policy, path) = allowlist_for(pool, creator);
     let mut state = fixed_config(
         V03State::new()
+            .with_zone(TEST_ZONE)
             .with_programs_at(
                 [
                     (
@@ -561,14 +573,14 @@ pub(super) fn curve_factory_setup_case(
     let nonce = state.get_account_by_id(creator).nonce;
     let mut message = Message::try_new_with_fees(
         factory_actor,
-        actors.clone(),
+        declarations(actors.iter().copied(), &creator_grants(creator, FACTORY)),
         BTreeMap::from([(creator, nonce)]),
         create,
         lee::FeeDeclaration::new(creator, CYCLE_BUDGET, 0, 100_000_000),
     )
     .unwrap();
     message.admission_evidence = admission_evidence;
-    let witnesses = WitnessSet::for_message(&message, &[&key]);
+    let witnesses = test_witnesses(&message, &[&key]);
     let transaction = PublicTransaction::new(message, witnesses);
     let (charge, result) = lee::ValidatedStateDiff::from_public_transaction_metered(
         &transaction,
@@ -622,7 +634,13 @@ pub(super) fn curve_factory_setup_case(
     }
     let mut message = Message::try_new(
         Actor::new(creator, CURVE),
-        actors,
+        declarations(
+            actors,
+            &[
+                Actor::new(creator, CURVE),
+                Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
+            ],
+        ),
         BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)]),
         CurveMessage::Execute {
             pool,
@@ -642,7 +660,7 @@ pub(super) fn curve_factory_setup_case(
             program: TOKEN_PROGRAM_ACCOUNT_ID,
             seed: token::holding_seed(creator, launch),
         });
-    let witnesses = WitnessSet::for_message(&message, &[&key]);
+    let witnesses = test_witnesses(&message, &[&key]);
     let transaction = PublicTransaction::new(message, witnesses);
     let (diff, charge) = lee::ValidatedStateDiff::from_public_transaction_with_cycle_budget(
         &transaction,

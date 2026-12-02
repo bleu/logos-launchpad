@@ -7,6 +7,7 @@ use lee_core::{
 pub struct Creation {
     factory: Actor,
     namespace: Actor,
+    mint: SyncMessage,
     continuations: [SyncMessage; 3],
 }
 
@@ -17,38 +18,52 @@ impl Creation {
             LbpCreationStage::Allocated,
             LbpCreationStage::PoolPrepared,
         ];
-        let (namespace, program, expected) = match borsh::from_slice(&input.message).unwrap() {
-            Message::CreateFactoryPool {
-                namespace,
-                curve_program_id,
-                creator,
-                now,
-                ..
-            } => (
-                namespace,
-                curve_program_id,
-                stages.map(|_| Message::ContinueCreation { creator, now }),
-            ),
-            Message::CreateFixedPriceLbp { inputs } => (
-                inputs.namespace,
-                inputs.namespace_program_id,
-                stages.map(|expected_stage| Message::ContinueFixedPriceCreation {
-                    expected_stage,
-                    creator: inputs.creator,
-                    now: inputs.now,
-                }),
-            ),
-            Message::CreateWeightedLbp { inputs } => (
-                inputs.namespace,
-                inputs.namespace_program_id,
-                stages.map(|expected_stage| Message::ContinueWeightedCreation {
-                    expected_stage,
-                    creator: inputs.creator,
-                }),
-            ),
-            _ => panic!("expected a create message"),
+        let (namespace, program, creator, expected) =
+            match borsh::from_slice(&input.message).unwrap() {
+                Message::CreateFactoryPool {
+                    namespace,
+                    curve_program_id,
+                    creator,
+                    now,
+                    ..
+                } => (
+                    namespace,
+                    curve_program_id,
+                    creator,
+                    stages.map(|_| Message::ContinueCreation { creator, now }),
+                ),
+                Message::CreateFixedPriceLbp { inputs } => (
+                    inputs.namespace,
+                    inputs.namespace_program_id,
+                    inputs.creator,
+                    stages.map(|expected_stage| Message::ContinueFixedPriceCreation {
+                        expected_stage,
+                        creator: inputs.creator,
+                        now: inputs.now,
+                    }),
+                ),
+                Message::CreateWeightedLbp { inputs } => (
+                    inputs.namespace,
+                    inputs.namespace_program_id,
+                    inputs.creator,
+                    stages.map(|expected_stage| Message::ContinueWeightedCreation {
+                        expected_stage,
+                        creator: inputs.creator,
+                    }),
+                ),
+                _ => panic!("expected a create message"),
+            };
+        let [read, mint, continuations @ ..] = response.sync_messages.as_slice() else {
+            panic!("expected a namespace read and queued setup calls");
         };
-        let (read, continuations) = response.sync_messages.split_first().unwrap();
+        assert!(read.grants.is_empty());
+        let role_actor = Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID);
+        let token_actor = Actor::new(creator, factory_core::TOKEN_PROGRAM_ACCOUNT_ID);
+        let role_grants: std::collections::BTreeSet<_> =
+            input.grants.get(&role_actor).copied().into_iter().collect();
+        assert_eq!(mint.to, input.receiver);
+        assert!(mint.pda_seeds.is_empty());
+        assert_eq!(mint.grants, role_grants);
         let namespace_actor =
             Actor::new(curve_core::compute_config_pda(namespace, program), program);
         assert_eq!(read.to, namespace_actor);
@@ -61,10 +76,22 @@ impl Creation {
             assert_eq!(call.to, input.receiver);
             assert!(call.pda_seeds.is_empty());
             assert_eq!(call.message, borsh::to_vec(&expected).unwrap());
+            let mut grants = role_grants.clone();
+            if matches!(
+                expected,
+                Message::ContinueWeightedCreation {
+                    expected_stage: LbpCreationStage::PoolPrepared,
+                    ..
+                }
+            ) {
+                grants.extend(input.grants.get(&token_actor).copied());
+            }
+            assert_eq!(call.grants, grants);
         }
         Self {
             factory: input.receiver,
             namespace: read.to,
+            mint: mint.clone(),
             continuations,
         }
     }
@@ -73,13 +100,28 @@ impl Creation {
         ReceiveInput {
             receiver: self.factory,
             from: Some(self.namespace),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.clone().unwrap(),
             message: borsh::to_vec(&StateReply {
                 state: bytes.into(),
             })
             .unwrap(),
         }
+    }
+
+    pub fn finish_mint(&self, ready: &Response) -> Response {
+        Self::finish_call(self.factory, &self.mint, ready).unwrap()
+    }
+
+    pub fn finish_call(
+        factory: Actor,
+        call: &SyncMessage,
+        ready: &Response,
+    ) -> Result<Response, factory_core::Error> {
+        assert!(ready.sync_messages.is_empty());
+        let mut response = factory_core::handle(&Self::delivery(factory, call, ready))?;
+        response.validity = ready.validity.intersect(response.validity).unwrap();
+        Ok(response)
     }
 
     pub fn assert_rejects_external_continuation(&self, previous: &Response) {
@@ -110,11 +152,14 @@ impl Creation {
             LbpCreationStage::PoolPrepared => 2,
             LbpCreationStage::Complete => panic!("creation is already complete"),
         };
-        let call = &self.continuations[index];
+        Self::delivery(self.factory, &self.continuations[index], previous)
+    }
+
+    fn delivery(factory: Actor, call: &SyncMessage, previous: &Response) -> ReceiveInput {
         ReceiveInput {
             receiver: call.to,
-            from: Some(self.factory),
-            is_authorized: false,
+            from: Some(factory),
+            grants: call.grants.clone(),
             pre_state: previous.post_state.clone().unwrap(),
             message: call.message.clone(),
         }

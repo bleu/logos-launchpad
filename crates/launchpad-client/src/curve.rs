@@ -8,7 +8,8 @@ use lee_core::account::Actor;
 use wallet::{WalletCore, WalletSequencerClient};
 
 use crate::invocation::{
-    FactoryPoolAddresses, associated_token_account, clock_actor, invocation, token_actor,
+    FactoryPoolAddresses, associated_token_account, authority_actor, clock_actor, invocation,
+    token_actor,
 };
 use crate::wallet_ops::read_actor_with_client;
 use crate::{
@@ -211,7 +212,10 @@ pub fn build_create_sale_invocation(
         invocation(
             Actor::new(a.factory, sale.factory_program_id),
             factory_actors(sale, creator, None),
-            vec![creator],
+            vec![
+                Actor::new(creator, sale.factory_program_id),
+                authority_actor(creator),
+            ],
             FactoryInstruction::CreateFactoryPool {
                 buy_policy: request.buy_policy,
                 pause_policy: request.pause_policy,
@@ -256,7 +260,7 @@ pub fn build_set_factory_paused_invocation(
         invocation(
             Actor::new(a.factory, sale.factory_program_id),
             factory_actors(sale, creator, None),
-            vec![creator],
+            vec![authority_actor(creator)],
             FactoryInstruction::SetPaused { creator, paused },
         ),
         sale,
@@ -281,7 +285,7 @@ pub fn build_set_curve_paused_invocation(
             Actor::new(owner, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
             clock_actor(),
         ],
-        vec![owner],
+        vec![Actor::new(owner, curve), authority_actor(owner)],
         CurveInstruction::Execute {
             pool,
             instruction: Box::new(CurveInstruction::SetPaused { paused }),
@@ -304,7 +308,7 @@ pub fn build_withdraw_factory_proceeds_invocation(
         invocation(
             Actor::new(a.factory, sale.factory_program_id),
             factory_actors(sale, creator, Some(treasury)),
-            vec![creator],
+            vec![authority_actor(creator)],
             FactoryInstruction::WithdrawFactoryProceeds { creator, now },
         ),
         sale,
@@ -324,7 +328,7 @@ pub fn build_claim_creator_allocation_invocation(
         invocation(
             Actor::new(a.factory, sale.factory_program_id),
             factory_actors(sale, creator, None),
-            vec![creator],
+            vec![authority_actor(creator)],
             FactoryInstruction::ClaimCreatorAllocation { creator, now },
         ),
         sale,
@@ -357,7 +361,10 @@ fn trade_invocation(
     let mut call = invocation(
         Actor::new(participant, sale.curve_program_id),
         actors,
-        vec![participant],
+        vec![
+            Actor::new(participant, sale.curve_program_id),
+            token_actor(participant),
+        ],
         CurveInstruction::Execute {
             pool: a.pool,
             instruction: Box::new(instruction),

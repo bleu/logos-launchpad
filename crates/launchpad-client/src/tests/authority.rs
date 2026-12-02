@@ -58,7 +58,13 @@ fn config_initialization_uses_the_curve_config_pda_and_namespace_signature() {
         curve_core::compute_config_pda(namespace, CURVE_PROGRAM_ID),
         CURVE_PROGRAM_ID
     )));
-    assert_eq!(call.signer_accounts, [namespace]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(namespace, CURVE_PROGRAM_ID),
+            Actor::new(namespace, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
+        ]
+    );
 }
 
 #[test]
@@ -72,12 +78,18 @@ fn authority_creation_and_transfer_use_all_required_signers() {
         "Admin".into(),
         "https://example.invalid/admin".into(),
     );
-    assert_eq!(creation.signer_accounts, [definition]);
+    assert_eq!(
+        creation.signer_grants(),
+        [Actor::new(definition, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)]
+    );
     assert!(
         matches!(creation.instruction, token::Message::Create { kind: token::TokenKind::NftMaster, supply: 1, recipient, .. } if recipient == holder)
     );
     let transfer = build_transfer_authority_invocation(holder, recipient, definition);
-    assert_eq!(transfer.signer_accounts, [holder]);
+    assert_eq!(
+        transfer.signer_grants(),
+        [Actor::new(holder, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)]
+    );
     assert_eq!(
         transfer.instruction,
         token::Message::Transfer {

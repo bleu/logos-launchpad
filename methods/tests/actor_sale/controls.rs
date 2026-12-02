@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn weighted_factory_controls_and_settlement_full_flow() {
     let (mut state, factory, pool, launch, escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
 
     let sale = fixed_pool(&state, pool);
     assert!(sale.funded);
@@ -200,7 +200,7 @@ fn weighted_factory_controls_and_settlement_full_flow() {
 #[test]
 fn weighted_controls_after_end_rejected_by_inclusion_window() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
 
     // Pause after end must be rejected (pool enforces time bound before end)
     state = clock_state(state, 300_000);
@@ -230,8 +230,8 @@ fn weighted_controls_after_end_rejected_by_inclusion_window() {
 fn weighted_unauthorized_factory_controls_rejected() {
     let (mut state, factory, pool, launch, _escrow, _key, actors, salt) = weighted_factory_env();
 
-    let wrong_key = PrivateKey::try_new([99; 32]).unwrap();
-    let wrong_caller = AccountId::from(&PublicKey::new_from_private_key(&wrong_key));
+    let wrong_key = PublicAccountSecret::new([99; 32]);
+    let wrong_caller = public_account_id(&wrong_key);
 
     // The caller signs but does not hold this sale's creator role.
     let mut actors_with_wrong = actors.clone();
@@ -263,7 +263,7 @@ fn weighted_unauthorized_factory_controls_rejected() {
 #[test]
 fn weighted_frozen_buys_blocked_but_settlement_allowed() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
 
     state = fixed_config(state, 100, TREASURY, true);
 
@@ -501,7 +501,7 @@ fn shared_lbp_controls_authenticate_no_ops_and_reject_direct_pool_bypass() {
                 env.salt,
             )
         };
-        let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let creator = public_account_id(&key);
         // The participant Execute wrapper rejects controls before calling the pool.
         let before = state.clone();
         let nonce = state.get_account_by_id(creator).nonce;
@@ -542,8 +542,8 @@ fn shared_lbp_controls_authenticate_no_ops_and_reject_direct_pool_bypass() {
                 ),
                 (99, Some(curve_core::compute_admin_role(NAMESPACE, CURVE))),
             ] {
-                let wrong_key = PrivateKey::try_new([seed; 32]).unwrap();
-                let caller = AccountId::from(&PublicKey::new_from_private_key(&wrong_key));
+                let wrong_key = PublicAccountSecret::new([seed; 32]);
+                let caller = public_account_id(&wrong_key);
                 let mut rejected = state.clone();
                 let mut actors = actors.clone();
                 if let Some(role) = role {
@@ -583,7 +583,7 @@ fn shared_lbp_controls_authenticate_no_ops_and_reject_direct_pool_bypass() {
                 let mut direct = fixed_transaction(&state, pool, &key, instruction.clone()).message;
                 direct.execution.root.to = Actor::new(pool, LBP);
                 direct.execution.root.message = borsh::to_vec(&instruction).unwrap();
-                let witnesses = WitnessSet::for_message(&direct, &[&key]);
+                let witnesses = test_witnesses(&direct, &[&key]);
                 let before = state.clone();
                 let nonce = state.get_account_by_id(creator).nonce;
                 let result = state.transition_from_public_transaction(
@@ -605,7 +605,7 @@ fn shared_lbp_controls_authenticate_no_ops_and_reject_direct_pool_bypass() {
 #[test]
 fn weighted_shared_controls_keep_pause_and_frozen_resume_independent() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
     for paused in [false, true, true, false, true] {
         factory_execute_at(
             &mut state,

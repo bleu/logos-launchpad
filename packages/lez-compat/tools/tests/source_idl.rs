@@ -254,7 +254,7 @@ fn application_settlement_schema_links_pool_receipts_and_shared_rules() {
 }
 
 #[test]
-fn compatibility_idl_exposes_resolution_without_private_role_state() {
+fn compatibility_idl_exposes_role_messages_without_private_role_state() {
     let output = Command::new(env!("CARGO_BIN_EXE_lez-compat-tools"))
         .arg("idl")
         .output()
@@ -267,12 +267,23 @@ fn compatibility_idl_exposes_resolution_without_private_role_state() {
     let idl: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let authority = &idl["modules"]["authority"];
     let variants = authority["Message"]["variants"].as_array().unwrap();
-    assert_eq!(variants.len(), 14);
+    assert_eq!(variants.len(), 15);
     assert_eq!(variants[12]["name"], "BootstrapTransferOnly");
     assert_eq!(variants[12]["tag"], 12);
     assert_eq!(
         variants[13],
         serde_json::json!({"tag": 13, "name": "Resolve", "fields": []})
+    );
+    assert_eq!(
+        variants[14],
+        serde_json::json!({
+            "tag": 14,
+            "name": "Forward",
+            "fields": [
+                {"name": "program", "type": "AccountId"},
+                {"name": "message", "type": "Vec<u8>"}
+            ]
+        })
     );
     assert_eq!(
         authority["CurrentAuthority"]["fields"],

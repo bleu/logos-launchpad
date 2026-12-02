@@ -3,7 +3,11 @@ use lee::AccountId;
 use lee_core::account::Actor;
 
 use crate::PublicInvocation;
-use crate::invocation::invocation;
+use crate::invocation::{authority_actor, invocation};
+
+fn namespace_grants(signer: AccountId, curve: AccountId) -> Vec<Actor> {
+    vec![Actor::new(signer, curve), authority_actor(signer)]
+}
 
 fn namespace_actors(namespace: AccountId, curve: AccountId, signer: AccountId) -> Vec<Actor> {
     vec![
@@ -26,7 +30,7 @@ pub fn build_initialize_namespace_invocation(
     invocation(
         Actor::new(namespace, curve),
         namespace_actors(namespace, curve, namespace),
-        vec![namespace],
+        namespace_grants(namespace, curve),
         CurveInstruction::InitializeNamespace {
             namespace,
             protocol_fee_bps: fee.into(),
@@ -45,7 +49,7 @@ pub fn build_update_fee_invocation(
     invocation(
         Actor::new(admin, curve),
         namespace_actors(namespace, curve, admin),
-        vec![admin],
+        namespace_grants(admin, curve),
         CurveInstruction::UpdateFee {
             namespace,
             protocol_fee_bps: fee.into(),
@@ -61,7 +65,7 @@ pub fn build_update_treasury_invocation(
     invocation(
         Actor::new(admin, curve),
         namespace_actors(namespace, curve, admin),
-        vec![admin],
+        namespace_grants(admin, curve),
         CurveInstruction::UpdateTreasury {
             namespace,
             treasury,
@@ -76,7 +80,7 @@ pub fn build_renounce_admin_invocation(
     invocation(
         Actor::new(admin, curve),
         namespace_actors(namespace, curve, admin),
-        vec![admin],
+        namespace_grants(admin, curve),
         CurveInstruction::RenounceAdmin { namespace },
     )
 }
@@ -88,29 +92,25 @@ pub fn build_transfer_admin_invocation(
     candidate: curve_core::AdminCandidate,
 ) -> PublicInvocation<CurveInstruction> {
     let mut actors = namespace_actors(namespace, curve, admin);
-    actors.push(Actor::new(
-        new_admin,
-        curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-    ));
-    let signers = match candidate {
-        curve_core::AdminCandidate::Signer => vec![admin, new_admin],
-        curve_core::AdminCandidate::Pda { program_id, .. } => {
-            actors.push(Actor::new(new_admin, program_id));
-            vec![admin]
+    let successor = authority_actor(new_admin);
+    actors.push(successor);
+    let mut signer_grants = namespace_grants(admin, curve);
+    let successor_proof = match candidate {
+        curve_core::AdminCandidate::Signer => {
+            signer_grants.push(successor);
+            None
         }
-    };
-    let successor_proof = match &candidate {
         curve_core::AdminCandidate::Pda { program_id, seed } => {
-            let seed = lee_core::program::PdaSeed::new(*seed);
-            (AccountId::for_public_pda(program_id, &seed) == new_admin)
-                .then_some((*program_id, seed))
+            actors.push(Actor::new(new_admin, program_id));
+            let seed = lee_core::program::PdaSeed::new(seed);
+            (AccountId::for_public_pda(&program_id, &seed) == new_admin)
+                .then_some((program_id, seed))
         }
-        curve_core::AdminCandidate::Signer => None,
     };
     let call = invocation(
         Actor::new(admin, curve),
         actors,
-        signers,
+        signer_grants,
         CurveInstruction::TransferAdmin {
             namespace,
             new_admin,

@@ -1,21 +1,15 @@
 use super::fixture::{
-    HOLDER, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, event_kinds,
+    HOLDER, OWNER, TOKEN0, TOKEN1, answer_reads, create_message, create_request, event_kinds,
     namespace, pool_id, pool_state, start,
 };
 use crate::{Config, Message, PoolAccount, handle};
-use lee_core::account::{Actor, ActorState};
+use lee_core::account::ActorState;
 
 #[test]
 fn creation_events_separate_preparation_from_activation() {
     use crate::events::{EventPoliciesV1, SaleEventKindV1};
     for deferred in [false, true] {
-        let pending = handle(&call(
-            pool_id(),
-            ActorState::empty(),
-            Some(Actor::new(OWNER, PROGRAM)),
-            create_message(deferred),
-        ))
-        .unwrap();
+        let pending = handle(&create_request(create_message(deferred))).unwrap();
         let created = answer_reads(pending, &pool_state(), namespace(), [0, 0]).unwrap();
         let prepared = SaleEventKindV1::Prepared {
             owner: *OWNER.value(),

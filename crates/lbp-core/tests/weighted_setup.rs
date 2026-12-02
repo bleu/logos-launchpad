@@ -48,7 +48,7 @@ fn prepare() -> ReceiveInput {
             id(8),
         ),
         from: Some(Actor::new(factory, id(7))),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::PrepareWeighted { inputs }).unwrap(),
     }
@@ -58,7 +58,7 @@ fn namespace_state() -> Vec<u8> {
     let input = ReceiveInput {
         receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
         from: Some(Actor::new(id(40), id(6))),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
             namespace: id(40),
@@ -83,7 +83,7 @@ fn reply(
     ReceiveInput {
         receiver: input.receiver,
         from: Some(from),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&lee_core::program::StateReply {
             state: bytes.into(),
@@ -344,7 +344,7 @@ fn handle_completed(input: &ReceiveInput) -> lee_core::program::Response {
         response = handle(&ReceiveInput {
             receiver: input.receiver,
             from: Some(clock_core::clock_actor()),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.unwrap(),
             message: borsh::to_vec(&clock_core::Reply::Timestamp(100_000)).unwrap(),
         })
@@ -634,6 +634,7 @@ fn snapshot_quotes_and_weighted_sells_use_the_same_saved_time() {
     assert!(quoted.amount_out > 0);
     let trader = id(50);
     input.from = Some(Actor::new(trader, input.receiver.program_account_id));
+    input.grants = [Actor::new(trader, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)].into();
     input.pre_state = borsh::to_vec(&state).unwrap().into();
     input.message = borsh::to_vec(&Message::SellWeightedExactInput {
         amount_in: 1000,
@@ -641,13 +642,14 @@ fn snapshot_quotes_and_weighted_sells_use_the_same_saved_time() {
     })
     .unwrap();
     let mut response = handle(&input).unwrap();
+    let commit = response.sync_messages[1].clone();
     for bytes in [
         namespace_state(),
         holding(input.receiver.account_id, id(42), state.recorded_collateral),
         holding(input.receiver.account_id, id(41), state.remaining_inventory),
         holding(trader, id(41), 1000),
     ] {
-        let source = response.sync_messages.last().unwrap().to;
+        let source = response.sync_messages[0].to;
         input = reply(&input, &response, source, bytes);
         response = handle(&input).unwrap();
     }
@@ -662,6 +664,14 @@ fn snapshot_quotes_and_weighted_sells_use_the_same_saved_time() {
     input.from = Some(clock_core::clock_actor());
     input.message = borsh::to_vec(&clock_core::Reply::Timestamp(150_999)).unwrap();
     let response = handle(&input).unwrap();
+    let response = handle(&ReceiveInput {
+        receiver: commit.to,
+        from: Some(input.receiver),
+        grants: commit.grants,
+        pre_state: response.post_state.unwrap(),
+        message: commit.message,
+    })
+    .unwrap();
     let saved = lbp_core::PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(
         saved.recorded_collateral,

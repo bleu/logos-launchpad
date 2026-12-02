@@ -369,7 +369,7 @@ fn malformed_saved_policy_blocks_reads_activation_swaps_controls_and_settlement(
                 handle(&ReceiveInput {
                     receiver: Actor::new(pool_id(), PROGRAM),
                     from: Some(Actor::new(compute_config_pda(NS, PROGRAM), PROGRAM)),
-                    is_authorized: false,
+                    grants: Default::default(),
                     pre_state: borsh::to_vec(&pending).unwrap().into(),
                     message: borsh::to_vec(&StateReply { state: namespace() }).unwrap(),
                 }),

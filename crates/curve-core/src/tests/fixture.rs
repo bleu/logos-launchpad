@@ -32,7 +32,7 @@ pub(super) fn call(
         pre_state: state,
         from,
         message: borsh::to_vec(&message).unwrap(),
-        is_authorized: false,
+        grants: Default::default(),
     }
 }
 
@@ -47,12 +47,12 @@ pub(super) fn namespace() -> ActorState {
             treasury: AccountId::new([6; 32]),
         },
     );
-    signed.is_authorized = true;
+    signed.grants.insert(signed.receiver);
     let forward = handle(&signed).unwrap().sync_messages.remove(0);
     handle(&ReceiveInput {
         receiver: forward.to,
         from: Some(signed.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: forward.message,
     })
@@ -87,6 +87,29 @@ pub(super) fn create_message(defer_funding: bool) -> Message {
     }
 }
 
+pub(super) fn create_request(message: Message) -> ReceiveInput {
+    let funds_reserves = matches!(
+        message,
+        Message::CreatePool { defer_funding: false, token0_amount, token1_amount, .. }
+            if token0_amount != 0 || token1_amount != 0
+    );
+    let mut request = call(
+        pool_id(),
+        ActorState::empty(),
+        Some(Actor::new(OWNER, PROGRAM)),
+        message,
+    );
+    request
+        .grants
+        .insert(Actor::new(OWNER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID));
+    if funds_reserves {
+        request
+            .grants
+            .insert(Actor::new(OWNER, TOKEN_PROGRAM_ACCOUNT_ID));
+    }
+    request
+}
+
 pub(super) fn reply_to(
     state: ActorState,
     query: &SyncMessage,
@@ -95,7 +118,7 @@ pub(super) fn reply_to(
     handle(&ReceiveInput {
         receiver: Actor::new(pool_id(), PROGRAM),
         from: Some(query.to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: state,
         message,
     })
@@ -129,12 +152,37 @@ pub(super) fn pool_state() -> PoolAccount {
 }
 
 pub(super) fn start(state: &PoolAccount, message: Message) -> Result<Response, crate::Error> {
-    handle(&call(
+    let needs_role = matches!(
+        message,
+        Message::ActivatePool { .. }
+            | Message::ClosePool { .. }
+            | Message::SetPaused { .. }
+            | Message::WithdrawReserves { .. }
+    );
+    let needs_token = matches!(
+        message,
+        Message::ActivatePool { .. }
+            | Message::SwapExactInput { .. }
+            | Message::SwapExactOutput { .. }
+            | Message::SellExactOutput { .. }
+    );
+    let mut input = call(
         pool_id(),
         borsh::to_vec(state).unwrap().into(),
         Some(Actor::new(HOLDER, PROGRAM)),
         message,
-    ))
+    );
+    if needs_role {
+        input
+            .grants
+            .insert(Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID));
+    }
+    if needs_token {
+        input
+            .grants
+            .insert(Actor::new(HOLDER, TOKEN_PROGRAM_ACCOUNT_ID));
+    }
+    handle(&input)
 }
 
 pub(super) fn answer_reads(
@@ -143,16 +191,28 @@ pub(super) fn answer_reads(
     config: ActorState,
     balances: [u128; 2],
 ) -> Result<Response, crate::Error> {
+    let mut queued = Vec::new();
     while response
         .post_state
         .as_ref()
         .is_some_and(|s| s.starts_with(b"LZCVPEND"))
     {
-        if response.sync_messages[0].to == clock_core::clock_actor() {
+        queued.extend(response.sync_messages.drain(..).rev());
+        let query = queued.pop().unwrap();
+        let is_commit = query.to == Actor::new(pool_id(), PROGRAM);
+        if query.to == Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID) {
+            assert_eq!(query.grants, [query.to].into());
+        } else if !is_commit {
+            assert!(query.grants.is_empty());
+        }
+        if query.to == clock_core::clock_actor() {
+            response.sync_messages.push(query);
+            response.sync_messages.extend(queued.into_iter().rev());
             break;
         }
-        let query = response.sync_messages.remove(0);
-        let (from, bytes) = if query.to == Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID) {
+        let (from, bytes) = if is_commit {
+            (query.to, query.message)
+        } else if query.to == Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID) {
             let role = crate::compute_pool_owner_role(NS, pool_id(), PROGRAM);
             (
                 Actor::new(role, crate::AUTHORITY_PROGRAM_ACCOUNT_ID),
@@ -211,7 +271,11 @@ pub(super) fn answer_reads(
         response = handle(&ReceiveInput {
             receiver: Actor::new(pool_id(), PROGRAM),
             from: Some(from),
-            is_authorized: false,
+            grants: if is_commit {
+                query.grants
+            } else {
+                Default::default()
+            },
             pre_state: response.post_state.unwrap(),
             message: bytes,
         })?;

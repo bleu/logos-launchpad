@@ -1,6 +1,8 @@
 //! Bonding-curve sale mint, allocation, pool preparation and funding.
 use super::*;
 
+pub(super) const MINT_COMMIT: [u8; 8] = *b"LZCVMINT";
+
 pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
     let Message::CreateFactoryPool {
         buy_policy,
@@ -154,10 +156,16 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
         },
     ));
     let advance = Message::ContinueCreation { creator, now };
+    let grant = input
+        .grants
+        .get(&Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID))
+        .copied();
+    let stage = SyncMessage::new(input.receiver, &advance).with_grants(grant);
     Ok(response
-        .send_sync(input.receiver, &advance)
-        .send_sync(input.receiver, &advance)
-        .send_sync(input.receiver, &advance))
+        .send(SyncMessage::new(input.receiver, &MINT_COMMIT).with_grants(grant))
+        .send(stage.clone())
+        .send(stage.clone())
+        .send(stage))
 }
 
 pub(crate) fn begin(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
@@ -197,12 +205,15 @@ pub(crate) fn begin(input: &ReceiveInput, command: Message) -> Result<Response, 
             holding_read(state.pool_id, state.token_definition_id),
         ]);
     }
-    Ok(state.response().send_sync(
-        Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID),
-        &authority::Message::Check {
-            role: state.creator_role_id,
-            callback: input.receiver,
-        },
+    Ok(state.response().send(
+        SyncMessage::new(
+            Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID),
+            &authority::Message::Check {
+                role: state.creator_role_id,
+                callback: input.receiver,
+            },
+        )
+        .with_lent_grant(input),
     ))
 }
 
@@ -251,7 +262,13 @@ pub(super) fn finish_mint(
             .with_pda_seeds([compute_curve_creator_role_seed(
                 state.namespace,
                 state.launch_salt,
-            )]),
+            )])
+            .with_grants(
+                input
+                    .grants
+                    .get(&Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID))
+                    .copied(),
+            ),
         )
         .send(
             SyncMessage::new(

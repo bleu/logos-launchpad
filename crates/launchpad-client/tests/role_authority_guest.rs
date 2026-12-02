@@ -1,9 +1,9 @@
 use fixture::{
-    AUTHORITY, COLLATERAL, CURVE, FACTORY, LAUNCH, SALT, TOKEN, TREASURY, account, balance,
-    base_state, curve_call, curve_call_at, execute, execute_with_evidence, factory_fixture, guest,
-    holding, id, key, rejected_without_changes,
+    AUTHORITY, COLLATERAL, CURVE, FACTORY, LAUNCH, SALT, TOKEN, TREASURY, ZONE, account, balance,
+    base_state, curve_call, curve_call_at, declare, execute, execute_with_evidence,
+    factory_fixture, guest, holding, id, key, rejected_without_changes,
 };
-use lee::{AccountId, Actor, PublicKey, V03State};
+use lee::{AccountId, Actor, V03State};
 use lez_compat_core::{
     authority,
     token::{self, TokenKind, TokenState},
@@ -42,7 +42,13 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
     execute_with_evidence(
         &mut state,
         Actor::new(namespace_id, CURVE),
-        actors.clone(),
+        declare(
+            &actors,
+            &[
+                Actor::new(namespace_id, CURVE),
+                Actor::new(namespace_id, AUTHORITY),
+            ],
+        ),
         curve_core::Message::TransferAdmin {
             namespace: namespace_id,
             new_admin: successor,
@@ -65,7 +71,7 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
             execute_with_evidence(
                 state,
                 Actor::new(id(&controller), owner_program),
-                actors.clone(),
+                declare(&actors, &[]),
                 (
                     CURVE,
                     curve_core::Message::UpdateFee {
@@ -74,9 +80,7 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
                     },
                 ),
                 &[],
-                vec![lee::PublicAccountEvidence::Key(
-                    PublicKey::new_from_private_key(&controller),
-                )],
+                vec![controller.evidence()],
                 1_000,
             )
         },
@@ -85,7 +89,7 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
     execute(
         &mut state,
         Actor::new(id(&controller), owner_program),
-        actors.clone(),
+        declare(&actors, &[Actor::new(id(&controller), owner_program)]),
         (
             CURVE,
             curve_core::Message::UpdateFee {
@@ -110,7 +114,13 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
             execute(
                 state,
                 Actor::new(namespace_id, CURVE),
-                actors,
+                declare(
+                    &actors,
+                    &[
+                        Actor::new(namespace_id, CURVE),
+                        Actor::new(namespace_id, AUTHORITY),
+                    ],
+                ),
                 curve_core::Message::UpdateFee {
                     namespace: namespace_id,
                     protocol_fee_bps: 500,
@@ -187,7 +197,13 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
     execute(
         &mut fixture.state,
         Actor::new(id(&creator), AUTHORITY),
-        fixture.actors.clone(),
+        declare(
+            &fixture.actors,
+            &[
+                Actor::new(id(&creator), AUTHORITY),
+                Actor::new(id(&successor), AUTHORITY),
+            ],
+        ),
         authority::Message::Transfer {
             role,
             successor: id(&successor),
@@ -212,7 +228,7 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
         execute(
             &mut fixture.state,
             Actor::new(fixture.definition, TOKEN),
-            fixture.actors.clone(),
+            declare(&fixture.actors, &[]),
             token::Message::Initialize { owner },
             &[],
         )
@@ -424,7 +440,13 @@ fn transferred_direct_pool_owner_funds_closes_and_receives_reserves() {
     execute(
         &mut state,
         Actor::new(id(&first), AUTHORITY),
-        actors.clone(),
+        declare(
+            &actors,
+            &[
+                Actor::new(id(&first), AUTHORITY),
+                Actor::new(id(&next), AUTHORITY),
+            ],
+        ),
         authority::Message::Transfer {
             role,
             successor: id(&next),
@@ -534,7 +556,13 @@ fn another_namespace_pool_role_and_namespace_admin_cannot_fund_a_pool() {
     execute(
         &mut state,
         Actor::new(id(&other_namespace), CURVE),
-        actors.clone(),
+        declare(
+            &actors,
+            &[
+                Actor::new(id(&other_namespace), CURVE),
+                Actor::new(id(&other_namespace), AUTHORITY),
+            ],
+        ),
         curve_core::Message::InitializeNamespace {
             namespace: id(&other_namespace),
             protocol_fee_bps: 0,
@@ -639,6 +667,7 @@ fn transfer_only_role_requires_successor_consent_and_cannot_renounce() {
         Actor::new(id(&next), AUTHORITY),
     ];
     let mut state = V03State::new()
+        .with_zone(ZONE)
         .with_programs_at(
             [(AUTHORITY, guest("LAUNCHPAD_AUTHORITY_ELF"))]
                 .map(|(address, program)| (address, program, true)),
@@ -647,7 +676,7 @@ fn transfer_only_role_requires_successor_consent_and_cannot_renounce() {
     execute(
         &mut state,
         actors[0],
-        actors.clone(),
+        declare(&actors, &actors[..2]),
         authority::Message::BootstrapTransferOnly {
             authority: id(&first),
         },
@@ -659,7 +688,7 @@ fn transfer_only_role_requires_successor_consent_and_cannot_renounce() {
     let rejected = execute(
         &mut state,
         actors[1],
-        actors.clone(),
+        declare(&actors, &[actors[1]]),
         authority::Message::Transfer {
             role,
             successor: id(&next),
@@ -678,7 +707,7 @@ fn transfer_only_role_requires_successor_consent_and_cannot_renounce() {
     execute(
         &mut state,
         actors[1],
-        actors.clone(),
+        declare(&actors, &actors[1..]),
         authority::Message::Transfer {
             role,
             successor: id(&next),
@@ -690,7 +719,7 @@ fn transfer_only_role_requires_successor_consent_and_cannot_renounce() {
     let rejected = execute(
         &mut state,
         actors[1],
-        actors.clone(),
+        declare(&actors, &[actors[1]]),
         authority::Message::Transfer {
             role,
             successor: id(&first),
@@ -706,7 +735,7 @@ fn transfer_only_role_requires_successor_consent_and_cannot_renounce() {
     let rejected = execute(
         &mut state,
         actors[2],
-        actors,
+        declare(&actors, &[actors[2]]),
         authority::Message::Renounce { role },
         &[&next],
     );

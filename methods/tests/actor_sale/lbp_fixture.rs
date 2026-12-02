@@ -90,6 +90,7 @@ pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, Acco
         ));
     }
     let state = V03State::new()
+        .with_zone(TEST_ZONE)
         .with_programs_at(
             [
                 (

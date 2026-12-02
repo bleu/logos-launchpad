@@ -10,7 +10,10 @@ use common::{
     block::{Block, TransactionReceipt},
     transaction::LeeTransaction,
 };
-use lee::{Account, AccountId, EncryptedNote, ProgramId, PublicationsPage};
+use lee::{
+    Account, AccountId, EncryptedNote, ProgramId, PublicationsPage,
+    signature::{PublicAccountSecret, public_account_id},
+};
 use lee_core::{
     BlockId, Commitment, CommitmentPosition, CommitmentSetDigest, MembershipProof,
     account::{Actor, ActorState, Nonce},
@@ -21,6 +24,8 @@ use program_loader_core::LoaderActorState as _;
 use wallet::{ExecutionFailureKind, FeeParams, FeeStateQuote, WalletCore, WalletSequencerClient};
 
 const DEFAULT_SIGNER_BALANCE: u128 = 1_000_000_000;
+#[allow(dead_code)]
+pub const TEST_ZONE: [u8; 32] = [7; 32];
 
 #[derive(Clone, Default)]
 pub struct FixtureTransport {
@@ -29,6 +34,7 @@ pub struct FixtureTransport {
     transaction_lookup_fails: bool,
     transaction_lookup_override: Option<HashType>,
     receipt_lookup_fails: bool,
+    zone_lookup_fails: bool,
     signer_balance: Option<u128>,
 }
 
@@ -131,6 +137,11 @@ impl FixtureTransport {
         self.receipt_lookup_fails = true;
     }
 
+    #[allow(dead_code)]
+    pub fn fail_zone_lookup(&mut self) {
+        self.zone_lookup_fails = true;
+    }
+
     pub fn sent_count(&self) -> usize {
         self.writes.lock().unwrap().attempts
     }
@@ -153,7 +164,7 @@ pub fn creator_role_state(role: Actor, factory: Actor, holder: AccountId) -> Vec
     let bootstrap = authority::handle(&ReceiveInput {
         receiver: role,
         from: Some(factory),
-        is_authorized: true,
+        grants: [role].into(),
         pre_state: ActorState::empty(),
         message: borsh::to_vec(&authority::Message::BootstrapTransferOnly { authority: holder })
             .unwrap(),
@@ -163,7 +174,7 @@ pub fn creator_role_state(role: Actor, factory: Actor, holder: AccountId) -> Vec
     let accepted = authority::handle(&ReceiveInput {
         receiver: consent.to,
         from: Some(role),
-        is_authorized: true,
+        grants: [consent.to].into(),
         pre_state: ActorState::empty(),
         message: consent.message.clone(),
     })
@@ -172,7 +183,7 @@ pub fn creator_role_state(role: Actor, factory: Actor, holder: AccountId) -> Vec
     authority::handle(&ReceiveInput {
         receiver: install.to,
         from: Some(consent.to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: bootstrap.post_state.unwrap(),
         message: install.message.clone(),
     })
@@ -187,8 +198,8 @@ pub fn write_wallet<C: WalletSequencerClient>(
     mut transport: FixtureTransport,
     wrap: impl FnOnce(FixtureTransport) -> C,
 ) -> (WalletCore<C>, AccountId) {
-    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
-    let signer = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([1; 32]);
+    let signer = public_account_id(&key);
     let balance = transport.signer_balance.unwrap_or(DEFAULT_SIGNER_BALANCE);
     transport.accounts.insert(signer, Account::funded(balance));
     let config_path = home.join("wallet_config.json");
@@ -227,6 +238,13 @@ impl From<TransportError> for ExecutionFailureKind {
 
 impl WalletSequencerClient for FixtureTransport {
     type Error = TransportError;
+
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
+        if self.zone_lookup_fails {
+            return Err(TransportError);
+        }
+        Ok(TEST_ZONE)
+    }
 
     async fn get_account_view(&self, actor: Actor) -> Result<Option<Account>, Self::Error> {
         self.get_account(actor.account_id).await

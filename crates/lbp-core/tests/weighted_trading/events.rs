@@ -201,7 +201,7 @@ fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks
     let manual_retry = handle(&ReceiveInput {
         receiver: input.receiver,
         from: Some(Actor::new(next.factory_owner, next.factory_program_id)),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: borsh::to_vec(&next).unwrap().into(),
         message: borsh::to_vec(&Message::SettleWeighted { creator: id(50) }).unwrap(),
     })
@@ -231,7 +231,7 @@ fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks
     let done = handle(&ReceiveInput {
         receiver: input.receiver,
         from: Some(receipt.factory),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: hook.post_state.unwrap(),
         message: borsh::to_vec(&Message::FinalizeSettlement {
             receipt_hash: receipt.hash(),
@@ -255,7 +255,7 @@ fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks
             completed.factory_owner,
             completed.factory_program_id,
         )),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: borsh::to_vec(&completed).unwrap().into(),
         message: borsh::to_vec(&Message::SettleWeighted { creator: id(51) }).unwrap(),
     });

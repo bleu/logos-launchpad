@@ -209,7 +209,7 @@ async fn validate_creator(
         return Err(ClientError::CreatorAuthorityMismatch);
     }
     wallet
-        .get_account_public_signing_key(creator)
+        .get_account_initial_key(creator)
         .ok_or(ClientError::PublicSigningKeyUnavailable(creator))?;
     Ok(())
 }
