@@ -153,26 +153,102 @@ async fn curve_sale_info(
     let state = decode_curve_launch(bytes)?;
     validate_factory_state(sale, &state)?;
     let pool = if state.creation_stage == CreationStage::Active {
-        let account = transport
-            .get_account_view(Actor::new(state.pool_id, sale.curve_program_id))
-            .await
-            .map_err(|error| ClientError::ReadFactoryPool(Box::new(error)))?
-            .ok_or_else(|| {
-                ClientError::ReadFactoryPool(Box::new(std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "actor state is missing",
-                )))
-            })?;
-        let saved = curve_core::PoolAccount::decode(
-            account.data.actor_state(sale.curve_program_id).as_ref(),
-        )
-        .map_err(ClientError::DecodeFactoryPool)?;
-        validate_factory_pool(sale, &state, &saved)?;
-        Some(saved)
+        Some(load_curve_pool(transport, sale, &state).await?)
     } else {
         None
     };
     curve_info(factory, state, pool)
+}
+
+pub(super) enum SavedFactorySale {
+    Curve(FactorySale, FactoryState),
+    Lbp(LbpSale, LbpLaunchState),
+}
+
+pub(super) async fn load_funded_sale(
+    transport: &impl WalletSequencerClient,
+    namespace: AccountId,
+    deployment: AccountId,
+    salt: [u8; 32],
+) -> Result<SavedFactorySale> {
+    let (factory, sale) = read_saved_factory_sale(transport, namespace, deployment, salt).await?;
+    match &sale {
+        SavedFactorySale::Curve(sale, state) => {
+            if state.creation_stage != CreationStage::Active {
+                return Err(ClientError::PoolFundingPending);
+            }
+            let pool = load_curve_pool(transport, *sale, state).await?;
+            pool.validate_address(Actor::new(state.pool_id, sale.curve_program_id))
+                .map_err(ClientError::DecodeFactoryPool)?;
+            if !pool.funded {
+                return Err(ClientError::PoolFundingPending);
+            }
+        }
+        SavedFactorySale::Lbp(sale, state) => {
+            if state.creation_stage != LbpCreationStage::Complete
+                || !load_lbp_pool(transport, *sale, state, factory)
+                    .await?
+                    .funded
+            {
+                return Err(ClientError::PoolFundingPending);
+            }
+        }
+    }
+    Ok(sale)
+}
+
+pub(super) async fn read_saved_factory_sale(
+    transport: &impl WalletSequencerClient,
+    namespace: AccountId,
+    deployment: AccountId,
+    salt: [u8; 32],
+) -> Result<(AccountId, SavedFactorySale)> {
+    let (factory, bytes) = read_sale_factory(transport, namespace, deployment, salt).await?;
+    if let Ok(state) = LbpLaunchState::decode(&bytes) {
+        let sale = LbpSale {
+            namespace,
+            namespace_program_id: state.namespace_program_id,
+            factory_program_id: deployment,
+            lbp_program_id: state.lbp_program_id,
+            launch_salt: salt,
+            collateral_definition: state.collateral_definition_id,
+        };
+        validate_lbp_factory_state(sale, &state)?;
+        return Ok((factory, SavedFactorySale::Lbp(sale, state)));
+    }
+    let state = decode_curve_launch(&bytes)?;
+    let sale = FactorySale {
+        namespace,
+        factory_program_id: deployment,
+        curve_program_id: state.curve_program_id,
+        launch_salt: salt,
+        collateral_definition: state.collateral_definition_id,
+    };
+    validate_factory_state(sale, &state)?;
+    Ok((factory, SavedFactorySale::Curve(sale, state)))
+}
+
+async fn load_curve_pool(
+    transport: &impl WalletSequencerClient,
+    sale: FactorySale,
+    state: &FactoryState,
+) -> Result<curve_core::PoolAccount> {
+    let actor = Actor::new(state.pool_id, sale.curve_program_id);
+    let account = transport
+        .get_account_view(actor)
+        .await
+        .map_err(|error| ClientError::ReadFactoryPool(Box::new(error)))?
+        .ok_or_else(|| {
+            ClientError::ReadFactoryPool(Box::new(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "actor state is missing",
+            )))
+        })?;
+    let saved =
+        curve_core::PoolAccount::decode(account.data.actor_state(sale.curve_program_id).as_ref())
+            .map_err(ClientError::DecodeFactoryPool)?;
+    validate_factory_pool(sale, state, &saved)?;
+    Ok(saved)
 }
 
 fn curve_info(

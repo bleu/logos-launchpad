@@ -257,24 +257,57 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
         balance(&fixture.state, fixture.factory, fixture.definition),
         0
     );
+    let factory_before = fixture.state.get_account_by_id(fixture.factory).data;
+    let pool_before = fixture.state.get_account_by_id(fixture.pool).data;
+    let escrow = factory_core::compute_escrow_pda(fixture.namespace, FACTORY, SALT);
+    let escrow_before = balance(&fixture.state, escrow, fixture.definition);
+    let launch = factory_core::FactoryState::decode(factory_before.actor_state(FACTORY)).unwrap();
     let role = factory_core::compute_curve_creator_role_pda(fixture.namespace, FACTORY, SALT);
-    execute(
+    assert_eq!(launch.creator_role_id, role);
+    let call =
+        launchpad_client::build_transfer_creator_invocation(&launch, id(&creator), id(&successor))
+            .unwrap();
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(id(&creator), AUTHORITY),
+            Actor::new(id(&successor), AUTHORITY),
+        ]
+    );
+    let actors = declare(&call.actors, call.signer_grants());
+    let evidence = call
+        .pda_accounts
+        .into_iter()
+        .map(|(program, seed)| lee::PublicAccountEvidence::Pda { program, seed })
+        .collect();
+    execute_with_evidence(
         &mut fixture.state,
-        Actor::new(id(&creator), AUTHORITY),
-        declare(
-            &fixture.actors,
-            &[
-                Actor::new(id(&creator), AUTHORITY),
-                Actor::new(id(&successor), AUTHORITY),
-            ],
-        ),
-        authority::Message::Transfer {
-            role,
-            successor: id(&successor),
-        },
+        call.destination,
+        actors,
+        call.instruction,
         &[&creator, &successor],
+        evidence,
+        fixture.inclusion_timestamp_ms,
     )
     .unwrap();
+    assert_eq!(
+        authority::current_holder(
+            fixture
+                .state
+                .get_account_by_id(role)
+                .data
+                .actor_state(AUTHORITY)
+                .as_ref()
+        )
+        .unwrap(),
+        id(&successor),
+    );
+    assert!(fixture.state.get_account_by_id(fixture.factory).data == factory_before);
+    assert!(fixture.state.get_account_by_id(fixture.pool).data == pool_before);
+    assert_eq!(
+        balance(&fixture.state, escrow, fixture.definition),
+        escrow_before
+    );
     rejected_without_changes(
         &mut fixture.state,
         |state| {
@@ -318,19 +351,21 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
     );
     assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 112);
     fixture.inclusion_timestamp_ms = 301_000;
-    let before = fixture.state.clone();
-    let rejected = fixture.call(
-        &creator,
-        factory_core::Message::ClaimCreatorAllocation {
-            creator: id(&creator),
-            now: 301,
-        },
-    );
-    assert!(
-        matches!(&rejected, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Unauthorized")),
-        "{rejected:?}"
-    );
-    assert!(fixture.state == before, "former creator claimed allocation");
+    for signer in [&creator, &key(47)] {
+        let before = fixture.state.clone();
+        let rejected = fixture.call(
+            signer,
+            factory_core::Message::ClaimCreatorAllocation {
+                creator: id(signer),
+                now: 301,
+            },
+        );
+        assert!(
+            matches!(&rejected, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Unauthorized")),
+            "{rejected:?}"
+        );
+        assert!(fixture.state == before, "non-creator claimed allocation");
+    }
     let valid_state = fixture.state.clone();
     fixture.state = fixture.state.clone().with_public_accounts([account(
         holding(id(&successor), fixture.definition),

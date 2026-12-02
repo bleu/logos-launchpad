@@ -314,6 +314,8 @@ pub enum ClientError {
     LaunchSelectionMismatch,
     #[error("graduation hook is not configured")]
     GraduationNotConfigured,
+    #[error("the saved graduation stage did not advance after the receipt")]
+    GraduationProgressUnverified,
     #[error("too many graduation adapter accounts")]
     TooManyGraduationAccounts,
     #[error("settlement did not complete; retry with the same launch salt")]
