@@ -1,0 +1,195 @@
+use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
+use lbp_core::Message;
+use lee::AccountId;
+use lee_core::account::Actor;
+use lez_compat_core::token::{self, TokenKind, TokenState};
+use wallet::WalletSequencerClient;
+
+use crate::{
+    BuyPolicy, MembershipPath, ProgramHandle, SaleSelection, TOKEN_PROGRAM_ACCOUNT_ID, Trade,
+    TradeLimit, WriteTransport,
+    allowlist::{AllowlistBundle, TradeMembership},
+    prepare_trade,
+};
+
+use super::{
+    fixtures::{lbp_sale, pool_snapshot, valid_lbp_factory_state},
+    launchpad_transport::{FixtureTransport, write_wallet},
+    lbp_fixture::funded_pool,
+};
+
+fn save_holding(
+    node: &mut FixtureTransport,
+    owner: AccountId,
+    definition: AccountId,
+    balance: u128,
+) {
+    node.save(
+        Actor::new(
+            token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition),
+            TOKEN_PROGRAM_ACCOUNT_ID,
+        ),
+        borsh::to_vec(&TokenState::Holding {
+            owner,
+            definition,
+            kind: TokenKind::Fungible,
+            balance,
+        })
+        .unwrap(),
+    );
+}
+
+async fn submit_lbp_buy(weighted: bool, trade: Trade, limit: u128) -> (Message, MembershipPath) {
+    let sale = lbp_sale();
+    let selection = if weighted {
+        SaleSelection::Weighted(sale)
+    } else {
+        SaleSelection::FixedPrice(sale)
+    };
+    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
+    let approved = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let bundle = AllowlistBundle::build(selection, &[approved.to_string()]).unwrap();
+    let mut launch = valid_lbp_factory_state(weighted);
+    launch.buy_policy = BuyPolicy::Allowlist(bundle.policy);
+    let factory = Actor::new(
+        factory_core::compute_factory_pda(
+            sale.namespace,
+            sale.factory_program_id,
+            sale.launch_salt,
+        ),
+        sale.factory_program_id,
+    );
+    let pool = funded_pool(factory, &launch);
+    let mut node = FixtureTransport::default();
+    node.save(factory, borsh::to_vec(&launch).unwrap());
+    node.save(
+        Actor::new(launch.pool_id, sale.lbp_program_id),
+        borsh::to_vec(&pool).unwrap(),
+    );
+    node.save(
+        Actor::new(
+            curve_core::compute_config_pda(sale.namespace, sale.namespace_program_id),
+            sale.namespace_program_id,
+        ),
+        borsh::to_vec(&pool_snapshot().1).unwrap(),
+    );
+    if weighted {
+        node.save(
+            clock_core::clock_actor(),
+            borsh::to_vec(&clock_core::ClockAccountData {
+                block_id: 12,
+                timestamp: 20_000,
+            })
+            .unwrap(),
+        );
+    }
+    save_holding(
+        &mut node,
+        launch.pool_id,
+        launch.token_definition_id,
+        pool.remaining_inventory,
+    );
+    save_holding(
+        &mut node,
+        launch.pool_id,
+        launch.collateral_definition_id,
+        pool.recorded_collateral,
+    );
+    let program = ProgramHandle {
+        account_id: sale.lbp_program_id,
+        image: programs::clock(),
+    };
+    node.deploy(program.account_id, program.image_id());
+    let hash = HashType([44; 32]);
+    node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+    let home = tempfile::tempdir().unwrap();
+    let (wallet, participant) = write_wallet(home.path(), node.clone(), WriteTransport::new);
+    let path = bundle.members.into_iter().next().unwrap().path;
+    let prepared = prepare_trade(
+        wallet.client(),
+        selection,
+        participant,
+        trade,
+        Some(TradeLimit::Absolute(limit)),
+        20,
+        Some(TradeMembership {
+            version: 1,
+            namespace: sale.namespace,
+            pool: launch.pool_id,
+            address: approved,
+            path: path.clone(),
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(prepared.submit(&wallet, &program).await.unwrap(), hash);
+    let Some((LeeTransaction::Public(tx), _)) = node.get_transaction(hash).await.unwrap() else {
+        panic!("expected a signed public transaction");
+    };
+    assert_eq!(tx.check_stateless().unwrap(), [approved]);
+    let Message::Execute { pool, instruction } =
+        borsh::from_slice(tx.message.execution.root.message.as_ref()).unwrap()
+    else {
+        panic!("expected a signed LBP trade");
+    };
+    assert_eq!(pool, launch.pool_id);
+    (*instruction, path)
+}
+
+#[tokio::test]
+async fn fixed_price_exact_output_buy_carries_membership_and_cap() {
+    let (instruction, path) =
+        submit_lbp_buy(false, Trade::BuyExactOutput { tokens: 100 }, 260).await;
+    assert_eq!(
+        instruction,
+        Message::BuyExactOutput {
+            membership: Some(path),
+            amount_out: 100,
+            max_amount_in: 260,
+            now: 20,
+        }
+    );
+}
+
+#[tokio::test]
+async fn fixed_price_exact_input_buy_carries_membership_and_floor() {
+    let (instruction, path) =
+        submit_lbp_buy(false, Trade::BuyExactInput { collateral: 260 }, 100).await;
+    assert_eq!(
+        instruction,
+        Message::BuyExactInput {
+            membership: Some(path),
+            amount_in: 260,
+            min_amount_out: 100,
+            now: 20,
+        }
+    );
+}
+
+#[tokio::test]
+async fn weighted_exact_output_buy_carries_membership_and_cap() {
+    let (instruction, path) =
+        submit_lbp_buy(true, Trade::BuyExactOutput { tokens: 100 }, 1_000).await;
+    assert_eq!(
+        instruction,
+        Message::BuyWeightedExactOutput {
+            membership: Some(path),
+            amount_out: 100,
+            max_amount_in: 1_000,
+        }
+    );
+}
+
+#[tokio::test]
+async fn weighted_exact_input_buy_carries_membership_and_floor() {
+    let (instruction, path) =
+        submit_lbp_buy(true, Trade::BuyExactInput { collateral: 260 }, 1).await;
+    assert!(
+        matches!(instruction, Message::BuyWeightedExactInput {
+        membership: Some(actual),
+        amount_in: 260,
+        min_amount_out: 1,
+    } if actual == path),
+        "expected weighted buy with the approved proof and reviewed floor"
+    );
+}

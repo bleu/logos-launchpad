@@ -72,6 +72,16 @@ pub enum ClientError {
     InputTokenRestricted,
     #[error("this buy requires a sale allowlist membership proof")]
     TradeMembershipRequired,
+    #[error("membership proof is only accepted for an allowlisted buy")]
+    TradeMembershipUnexpected,
+    #[error("unsupported membership file version")]
+    TradeMembershipVersion,
+    #[error("membership proof belongs to a different sale")]
+    TradeMembershipSaleMismatch,
+    #[error("membership proof belongs to a different public trading account")]
+    TradeMembershipTraderMismatch,
+    #[error("membership proof does not match the sale allowlist")]
+    TradeMembershipInvalid,
     #[error("namespace is frozen")]
     NamespaceFrozen,
     #[error("pool funding is pending")]

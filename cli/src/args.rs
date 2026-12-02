@@ -730,6 +730,9 @@ pub(super) struct BuyArgs {
     /// Minimum launch tokens to receive. Use with --collateral.
     #[arg(long, requires = "collateral", conflicts_with_all = ["tokens", "slippage_bps"])]
     pub(super) min_tokens: Option<u128>,
+    /// Local JSON proof for the selected trader on an allowlisted buy.
+    #[arg(long, value_name = "PATH")]
+    pub(super) membership_file: Option<PathBuf>,
 }
 
 #[derive(Debug, Args)]

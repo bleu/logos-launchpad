@@ -730,3 +730,125 @@ async fn fixed_price_buy_sends_the_reviewed_floor() {
         }
     ));
 }
+
+#[tokio::test]
+async fn lbp_buys_read_membership_files_for_both_amount_forms() {
+    use launchpad_client::{
+        BuyPolicy, LbpSale, SaleSelection,
+        allowlist::{AllowlistBundle, TradeMembership},
+    };
+    use lbp_core::Message;
+
+    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
+    let address = lee::AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    for (weighted, engine) in [(false, "fixed-price"), (true, "weighted")] {
+        let (factory, launch) = lbp_state(weighted);
+        let sale = LbpSale {
+            namespace: launch.namespace,
+            factory_program_id: factory.program_account_id,
+            lbp_program_id: launch.lbp_program_id,
+            namespace_program_id: id(5),
+            collateral_definition: launch.collateral_definition_id,
+            launch_salt: launch.launch_salt,
+        };
+        let selection = if weighted {
+            SaleSelection::Weighted(sale)
+        } else {
+            SaleSelection::FixedPrice(sale)
+        };
+        let bundle = AllowlistBundle::build(selection, &[address.to_string()]).unwrap();
+        let mut node = custom_trade_fixture(
+            weighted,
+            |launch| {
+                launch.buy_policy = BuyPolicy::Allowlist(bundle.policy);
+            },
+            |_| {},
+        );
+        if weighted {
+            save_clock(&mut node, 11, 60_000);
+        }
+        let membership = TradeMembership {
+            version: 1,
+            namespace: sale.namespace,
+            pool: launch.pool_id,
+            address,
+            path: bundle.members.into_iter().next().unwrap().path,
+        };
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("membership.json");
+        std::fs::write(&path, serde_json::to_vec(&membership).unwrap()).unwrap();
+
+        for (i, (flags, limit)) in [
+            (
+                ["--tokens", "100", "--max-collateral", "260"],
+                "Maximum spend: 260 collateral",
+            ),
+            (
+                ["--collateral", "257", "--min-tokens", "99"],
+                "Minimum receipt: 99 launch tokens",
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let hash = HashType([60 + i as u8; 32]);
+            node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+            let args: Vec<_> = flags
+                .into_iter()
+                .chain(["--membership-file", path.to_str().unwrap()])
+                .collect();
+            let (code, result, review) = write_trade(&node, engine, "buy", &args, |_| {
+                assert_eq!(node.sent_count(), i);
+                Ok(true)
+            })
+            .await;
+            assert_eq!(code, 0, "{engine}: {result}");
+            assert_eq!(result["status"], "executed");
+            assert!(review.contains(limit));
+            assert_eq!(review.contains("Saved chain second: 60"), weighted);
+            let proof = match (weighted, i, sent_instruction(&node, hash).await) {
+                (
+                    false,
+                    0,
+                    Message::BuyExactOutput {
+                        membership,
+                        amount_out: 100,
+                        max_amount_in: 260,
+                        ..
+                    },
+                )
+                | (
+                    true,
+                    0,
+                    Message::BuyWeightedExactOutput {
+                        membership,
+                        amount_out: 100,
+                        max_amount_in: 260,
+                    },
+                )
+                | (
+                    false,
+                    1,
+                    Message::BuyExactInput {
+                        membership,
+                        amount_in: 257,
+                        min_amount_out: 99,
+                        ..
+                    },
+                )
+                | (
+                    true,
+                    1,
+                    Message::BuyWeightedExactInput {
+                        membership,
+                        amount_in: 257,
+                        min_amount_out: 99,
+                    },
+                ) => membership,
+                _ => panic!("expected a {engine} buy with the reviewed limit"),
+            };
+            assert!(proof.as_ref() == Some(&membership.path));
+        }
+        assert_eq!(node.sent_count(), 2);
+    }
+}

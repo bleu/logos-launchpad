@@ -21,10 +21,20 @@ fn trade_fixture() -> FixtureTransport {
     trade_fixture_with_mode(factory_core::TradeMode::BuyAndSell)
 }
 
+mod membership;
+
 fn trade_fixture_with_mode(mode: factory_core::TradeMode) -> FixtureTransport {
+    trade_fixture_with_policy(mode, launchpad_client::BuyPolicy::Open)
+}
+
+fn trade_fixture_with_policy(
+    mode: factory_core::TradeMode,
+    policy: launchpad_client::BuyPolicy,
+) -> FixtureTransport {
     let sale = curve_sale();
     let mut state = curve_state(sale);
     state.trade_mode = mode;
+    state.buy_policy = policy;
     state.virtual_collateral_reserve = 1_000;
     state.sell_fee_bps = 500;
     let factory = Actor::new(

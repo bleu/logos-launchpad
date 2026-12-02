@@ -4,7 +4,9 @@ use wallet::WalletSequencerClient;
 
 use crate::{
     BuyPolicy, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale, ProgramHandle,
-    PublicInvocation, PublicWriteWallet, Result, Trade as CurveTrade, TradeBound, TradeLimit,
+    PublicInvocation, PublicWriteWallet, Result, SaleSelection, Trade as CurveTrade, TradeBound,
+    TradeLimit,
+    allowlist::TradeMembership,
     build_buy_invocation, build_buy_with_collateral_invocation, build_sell_invocation,
     curve::{build_sell_exact_output_invocation, read_curve_config, read_factory_pool},
     quote_buy, quote_buy_with_collateral, quote_sell,
@@ -100,7 +102,7 @@ impl PreparedCurveTrade {
     }
 }
 
-/// Prepares an open buy or permitted sell. Use the buy builders for a membership proof.
+/// Prepares an open buy or permitted sell. Use [`crate::prepare_trade`] for allowlisted buys.
 pub async fn prepare_curve_trade(
     client: &impl WalletSequencerClient,
     sale: FactorySale,
@@ -109,8 +111,26 @@ pub async fn prepare_curve_trade(
     limit: Option<TradeLimit>,
     now: u64,
 ) -> Result<PreparedCurveTrade> {
+    prepare_curve_trade_with_membership(client, sale, participant, trade, limit, now, None).await
+}
+
+pub(super) async fn prepare_curve_trade_with_membership(
+    client: &impl WalletSequencerClient,
+    sale: FactorySale,
+    participant: AccountId,
+    trade: CurveTrade,
+    limit: Option<TradeLimit>,
+    now: u64,
+    membership: Option<TradeMembership>,
+) -> Result<PreparedCurveTrade> {
     let (quote, buy_policy) = observe_trade(client, sale, trade, limit, now).await?;
-    check_trade_membership(trade, buy_policy)?;
+    let path = check_trade_membership(
+        trade,
+        &buy_policy,
+        SaleSelection::BondingCurve(sale),
+        participant,
+        membership,
+    )?;
     let bound = quote.bound.amount();
     let invocation = match trade {
         CurveTrade::BuyExactOutput { tokens } => build_buy_invocation(
@@ -120,7 +140,7 @@ pub async fn prepare_curve_trade(
                 amount_out: tokens,
                 max_amount_in: bound,
             },
-            None,
+            path,
             now,
         ),
         CurveTrade::BuyExactInput { collateral } => build_buy_with_collateral_invocation(
@@ -130,7 +150,7 @@ pub async fn prepare_curve_trade(
                 amount_in: collateral,
                 min_amount_out: bound,
             },
-            None,
+            path,
             now,
         ),
         CurveTrade::SellExactInput { tokens } => build_sell_invocation(

@@ -5,14 +5,16 @@ use wallet::WalletSequencerClient;
 
 use crate::{
     BuyPolicy, ClientError, CurveTradeQuote, ExactInputTradeTerms, ExactOutputTradeTerms,
-    LbpQuoteRequest, LbpSale, ProgramHandle, PublicInvocation, PublicWriteWallet, Result,
-    SaleSelection, build_fixed_price_buy_invocation,
-    build_fixed_price_buy_with_collateral_invocation,
+    LbpQuoteRequest, LbpSale, MembershipPath, ProgramHandle, PublicInvocation, PublicWriteWallet,
+    Result, SaleSelection,
+    allowlist::TradeMembership,
+    build_fixed_price_buy_invocation, build_fixed_price_buy_with_collateral_invocation,
     build_fixed_price_sell_exact_output_invocation, build_fixed_price_sell_invocation,
     build_weighted_buy_invocation, build_weighted_buy_with_collateral_invocation,
     build_weighted_sell_exact_output_invocation, build_weighted_sell_invocation,
     curve::read_curve_config,
-    prepare_curve_trade, quote_curve_trade, quote_lbp_trade,
+    curve_trade::prepare_curve_trade_with_membership,
+    quote_curve_trade, quote_lbp_trade,
     quotes::check_lbp_backing,
     sale_info::read_lbp_trade_pool,
     submit_public_invocation,
@@ -159,7 +161,8 @@ impl PreparedTrade {
     }
 }
 
-/// Prepares an open buy or permitted sell. Use the buy builders when a membership proof is needed.
+/// Prepares a public trade with the reviewed limit.
+/// Supply `membership` only for an allowlisted buy. It must match the saved sale policy and trader.
 /// Weighted trades ignore `now` and do not carry a caller timestamp.
 pub async fn prepare_trade(
     client: &impl WalletSequencerClient,
@@ -168,11 +171,20 @@ pub async fn prepare_trade(
     trade: Trade,
     limit: Option<TradeLimit>,
     now: u64,
+    membership: Option<TradeMembership>,
 ) -> Result<PreparedTrade> {
-    let (sale, fixed_price_time) = match sale {
+    let (lbp, fixed_price_time) = match sale {
         SaleSelection::BondingCurve(sale) => {
-            let prepared =
-                prepare_curve_trade(client, sale, participant, trade, limit, now).await?;
+            let prepared = prepare_curve_trade_with_membership(
+                client,
+                sale,
+                participant,
+                trade,
+                limit,
+                now,
+                membership,
+            )
+            .await?;
             let (quote, call) = prepared.into_parts();
             return Ok(PreparedTrade {
                 quote: quote.into(),
@@ -183,9 +195,9 @@ pub async fn prepare_trade(
         SaleSelection::Weighted(sale) => (sale, None),
     };
     let (quote, buy_policy) =
-        observe_lbp_trade(client, sale, trade, limit, fixed_price_time).await?;
-    check_trade_membership(trade, buy_policy)?;
-    let call = build_lbp_trade(sale, participant, &quote, fixed_price_time);
+        observe_lbp_trade(client, lbp, trade, limit, fixed_price_time).await?;
+    let path = check_trade_membership(trade, &buy_policy, sale, participant, membership)?;
+    let call = build_lbp_trade(lbp, participant, &quote, fixed_price_time, path);
     Ok(PreparedTrade {
         quote,
         invocation: TradeInvocation::Lbp(call),
@@ -274,6 +286,7 @@ fn build_lbp_trade(
     participant: AccountId,
     quote: &TradeQuote,
     fixed_price_time: Option<u64>,
+    membership: Option<MembershipPath>,
 ) -> PublicInvocation<lbp_core::Message> {
     let bound = quote.bound.amount();
     match quote.trade {
@@ -287,12 +300,15 @@ fn build_lbp_trade(
                     sale,
                     participant,
                     terms,
-                    None,
+                    membership,
                     now,
                 ),
-                None => {
-                    build_weighted_buy_with_collateral_invocation(sale, participant, terms, None)
-                }
+                None => build_weighted_buy_with_collateral_invocation(
+                    sale,
+                    participant,
+                    terms,
+                    membership,
+                ),
             }
         }
         Trade::BuyExactOutput { tokens } => {
@@ -301,8 +317,10 @@ fn build_lbp_trade(
                 max_amount_in: bound,
             };
             match fixed_price_time {
-                Some(now) => build_fixed_price_buy_invocation(sale, participant, terms, None, now),
-                None => build_weighted_buy_invocation(sale, participant, terms, None),
+                Some(now) => {
+                    build_fixed_price_buy_invocation(sale, participant, terms, membership, now)
+                }
+                None => build_weighted_buy_invocation(sale, participant, terms, membership),
             }
         }
         Trade::SellExactInput { tokens } => {
@@ -330,11 +348,23 @@ fn build_lbp_trade(
     }
 }
 
-pub(super) fn check_trade_membership(trade: Trade, buy_policy: BuyPolicy) -> Result<()> {
-    if trade.is_buy() && matches!(buy_policy, BuyPolicy::Allowlist(_)) {
-        return Err(ClientError::TradeMembershipRequired);
+pub(super) fn check_trade_membership(
+    trade: Trade,
+    buy_policy: &BuyPolicy,
+    sale: SaleSelection,
+    participant: AccountId,
+    membership: Option<TradeMembership>,
+) -> Result<Option<MembershipPath>> {
+    if !trade.is_buy() || matches!(buy_policy, BuyPolicy::Open) {
+        return match membership {
+            Some(_) => Err(ClientError::TradeMembershipUnexpected),
+            None => Ok(None),
+        };
     }
-    Ok(())
+    let membership = membership.ok_or(ClientError::TradeMembershipRequired)?;
+    membership
+        .verify_for(sale, buy_policy, participant)
+        .map(Some)
 }
 
 pub(super) fn trade_limit(limit: Option<TradeLimit>) -> Result<TradeLimit> {

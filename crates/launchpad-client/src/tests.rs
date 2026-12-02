@@ -16,6 +16,7 @@ mod graduation;
 mod lbp_builders;
 mod lbp_creation_journey;
 mod lbp_quotes;
+mod lbp_trade_journey;
 mod public_write;
 mod sale_reads;
 mod settlement;

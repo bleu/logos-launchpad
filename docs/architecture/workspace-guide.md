@@ -77,7 +77,18 @@ Use `sale-info` with the same engine and deployment accounts to read the saved t
 - `sell --tokens 100 --min-collateral 40` fixes the number of launch tokens to sell.
 - `sell --collateral 40 --max-tokens 100` fixes the collateral to receive after both fees. Use `price --sell --collateral 40` to quote it without a wallet.
 
-Weighted quotes and previews show the saved chain second used for pricing. The program checks the inclusion window separately. `price` can quote an allowlisted buy. The CLI does not yet accept membership proofs for submission.
+Weighted quotes and previews show the saved chain second used for pricing. The program checks the inclusion window separately. `price` does not need a membership file.
+
+For an allowlisted sale, use the existing wallet to prepare a public trading address before the creator sets the allowlist:
+
+```sh
+wallet account new public --label member-a
+wallet account id --account-id member-a
+```
+
+Share only the base58 public address with the creator. Keep your keys, recovery data, private funding IDs and private return IDs to yourself.
+
+When you receive your [membership file](allowlist-proof.md#participant-membership-file), keep it in private storage. For either `buy` form, add `--membership-file <PATH>` and set `--participant` to the approved address. Use the wallet that controls that address. You can reuse the file for later buys. Omit it for open buys and sells. The CLI reads the supplied file for that command and does not keep a copy or print the proof.
 
 `buy` and `sell` preview the limit on standard error and ask for approval. For scripts, pass `--yes` to skip the prompt. A decline reports `cancelled` and exits `1` without sending. See [ADR 0017](../adr/0017-quotes-and-slippage.md) for limit options and the default.
 
