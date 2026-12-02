@@ -12,8 +12,6 @@ Plain `cargo test --locked` selects only the root core crates. Client and CLI te
 
 Full checks use LEZ `55c0bf37184728556e158a9ffa987e3e9b41732b`, host Rust 1.98.1, guest Rust 1.94.1, RISC0 3.1.0 and zkOS wrapper 2.2.3. The RISC0 build library is 3.0.7; it has a separate version from the zkVM and executor. The [development base guide](../../packages/lez-compat/README.md) gives installation requirements. Scaffold and SPEL CLI are not required.
 
-LEZ guest checks and weighted-math parity use the same `r0vm` 3.1.0 executor. Run `bash verify/check-builds.sh --preflight` to check the selected tools.
-
 Curve host and guest builds require `CURVE_EMERGENCY_AUTHORITY`, a nonzero 64-character hex account ID. For local tests, run this from the repository root:
 
 ```sh
