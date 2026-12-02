@@ -78,3 +78,17 @@ cargo +1.98.1 test --locked -p launchpad-cli --features standalone-test --test l
 ```
 
 When done, stop the node with `kill "$node_pid"`, then wait for it to exit. Delete the scratch directory created above. It contains unencrypted test wallet keys.
+
+## Deploy a guest to a public testnet
+
+Use public mode only for a planned deployment. Verify LEZ v0.4.1 compatibility with the testnet operator first. Get the expected zone ID from a trusted source separate from the RPC response. A zone match checks identity. It does not check the software version. This guide does not identify a compatible public endpoint.
+
+Use a dedicated wallet with test funds. Do not use the standalone genesis keys or a wallet with real funds. In the wallet's existing `wallet_config.json`, set `sequencer.sequencer_addr` to the exact HTTPS endpoint. If `zone_id` is set, it must match the expected zone. Set `CURVE_EMERGENCY_AUTHORITY` as needed for the build. Set `PUBLIC_TEST_ENDPOINT`, `EXPECTED_ZONE` (64 hex characters, no prefix), `PUBLIC_TEST_WALLET_HOME`, `PUBLIC_TEST_PAYER` and `GUEST_BIN` for this deployment, then run:
+
+```sh
+SUPPRESS_VERBOSE_PRINTS=1 cargo +1.98.1 run --locked -p launchpad-cli --example deploy_local_guest -- \
+  "$GUEST_BIN" --payer "$PUBLIC_TEST_PAYER" --public-endpoint "$PUBLIC_TEST_ENDPOINT" \
+  --expected-zone "$EXPECTED_ZONE" --test-wallet-home "$PUBLIC_TEST_WALLET_HOME"
+```
+
+The example checks the guest against the v0.4.1 loader limits before it spends fees. It calls `getZoneId` before it opens the wallet or creates keys. A failed or different response stops the deployment. The wallet then uses the same RPC client and signs for the checked zone. The payer pays a separate fee for each segment and for the header. The example reads the installed program back and checks its image ID before it prints the program account. A partial upload can spend fees without installing a program. The ignored standalone checks do not use public mode.

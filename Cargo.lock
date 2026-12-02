@@ -3579,6 +3579,7 @@ dependencies = [
  "program_loader_core",
  "programs",
  "risc0-binfmt",
+ "sequencer_service_rpc",
  "serde",
  "serde_json",
  "strum",
