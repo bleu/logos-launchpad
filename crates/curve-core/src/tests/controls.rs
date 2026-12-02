@@ -110,7 +110,7 @@ fn pause_controls_emit_only_authenticated_changes() {
                 handle(&ReceiveInput {
                     receiver: Actor::new(pool_id(), PROGRAM),
                     from: Some(sender),
-                    is_authorized: false,
+                    grants: Default::default(),
                     pre_state: pending.clone(),
                     message: borsh::to_vec(&lez_compat_core::authority::Authorized {
                         role,
@@ -250,11 +250,22 @@ fn paused_curve_blocks_both_swap_forms_and_directions_at_both_boundaries() {
                 start(&state, message.clone()),
                 Err(crate::Error::Paused)
             ));
-            let mut pending = crate::dispatch::Pending::new(state.clone(), message, HOLDER, vec![]);
+            let mut pending = crate::dispatch::Pending::new(
+                state.clone(),
+                message,
+                HOLDER,
+                vec![crate::dispatch::Query::TradeCommit],
+            );
             pending.config = Some(Config::decode(&namespace()).unwrap());
             pending.balances = [800, 100];
             assert!(matches!(
-                pending.advance(Actor::new(pool_id(), PROGRAM)),
+                handle(&ReceiveInput {
+                    receiver: Actor::new(pool_id(), PROGRAM),
+                    from: Some(Actor::new(pool_id(), PROGRAM)),
+                    grants: Default::default(),
+                    pre_state: borsh::to_vec(&pending).unwrap().into(),
+                    message: crate::dispatch::TRADE_COMMIT.to_vec(),
+                }),
                 Err(crate::Error::Paused)
             ));
         }

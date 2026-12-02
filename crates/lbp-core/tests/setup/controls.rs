@@ -75,7 +75,7 @@ fn fixed_control_noops_authenticate_and_reject_disabled_unfunded_and_ended_sales
             Some(Actor::new(state.factory_owner, id(99))),
         ] {
             input.from = from;
-            input.is_authorized = true;
+            input.grants.insert(input.receiver);
             assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
         }
         let mut unfunded = state.clone();

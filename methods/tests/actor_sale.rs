@@ -5,15 +5,17 @@ use curve_core::events::{
 };
 use curve_core::{Message as CurveMessage, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID};
 use lee::{
-    AccountId, Actor, PrivateKey, PublicKey, PublicTransaction, V03State,
+    AccountId, Actor, Authority, PublicTransaction, V03State,
     program::Program,
     public_transaction::{Message, WitnessSet},
+    signature::{PublicAccountSecret, Signer, initial_key, public_account_id},
 };
-use lee_core::account::Account;
 use lee_core::program::TransactionEvent;
+use lee_core::{account::Account, signing_key::KeyType};
 use lez_compat_core::token::{self, TokenKind, TokenState};
 use std::{borrow::Cow, collections::BTreeMap};
 
+const TEST_ZONE: [u8; 32] = [1; 32];
 const CURVE: AccountId = AccountId::new([7; 32]);
 const NAMESPACE: AccountId = AccountId::new([8; 32]);
 const OWNER: AccountId = AccountId::new([9; 32]);

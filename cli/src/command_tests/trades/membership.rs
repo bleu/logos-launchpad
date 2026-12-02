@@ -4,6 +4,7 @@ use launchpad_client::{
     BuyPolicy, SaleSelection, WriteTransport,
     allowlist::{AllowlistBundle, TradeMembership},
 };
+use lee::signature::{PublicAccountSecret, public_account_id};
 use serde_json::Value;
 
 use super::{
@@ -14,8 +15,7 @@ use crate::{args::Cli, run_command};
 
 fn allowlisted_curve() -> (FixtureTransport, TradeMembership) {
     let sale = curve_sale();
-    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
-    let address = lee::AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let address = public_account_id(&PublicAccountSecret::new([1; 32]));
     let bundle =
         AllowlistBundle::build(SaleSelection::BondingCurve(sale), &[address.to_string()]).unwrap();
     let transport = trade_fixture_with_policy(

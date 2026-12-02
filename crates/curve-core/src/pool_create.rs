@@ -1,15 +1,16 @@
 //! Pool creation preserves the bounded AMM and token custody rules.
 use crate::{
-    Error, Message, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID,
+    AUTHORITY_PROGRAM_ACCOUNT_ID, Error, Message, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID,
     dispatch::{Pending, Query},
 };
 use lee_core::{
     account::{AccountId, Actor},
-    program::{ReceiveInput, Response},
+    program::{ReceiveInput, Response, SyncMessage},
 };
 use lez_compat_core::token;
 use pool::{Pool, PoolCreateParams, TokenSide};
 use sale_policy::events::{ClosureReasonV1, SaleEventKindV1};
+use std::collections::BTreeSet;
 
 pub(crate) fn side(side: Option<u8>) -> Result<Option<TokenSide>, Error> {
     match side {
@@ -96,7 +97,7 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
                 return Err(Error::Unauthorized);
             }
             if input.receiver.account_id == owner {
-                if !input.is_authorized || sender != Actor::new(owner, program) {
+                if !input.is_authorized() || sender != Actor::new(owner, program) {
                     return Err(Error::Unauthorized);
                 }
                 let seed = crate::compute_pool_pda_seed(
@@ -145,25 +146,43 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
     if owner_program.is_some() && !defer_funding {
         queries.extend([Query::Vault0, Query::Vault1]);
     }
-    Pending::new(state, message, sender.account_id, queries).advance(input.receiver)
+    let role_grant = owner_program
+        .is_none()
+        .then_some(Actor::new(owner, AUTHORITY_PROGRAM_ACCOUNT_ID));
+    let token_grant = (!defer_funding)
+        .then(|| funding_actor(&state, owner, input.receiver))
+        .flatten();
+    Pending::new(state, message, sender.account_id, queries)
+        .begin_setup(input, role_grant.into_iter().chain(token_grant))
 }
-pub(crate) fn transfer(
+
+fn funding_actor(state: &PoolAccount, owner: AccountId, receiver: Actor) -> Option<Actor> {
+    (state.owner_program.is_none()
+        && owner != receiver.account_id
+        && (state.pool.real_reserve0 != 0 || state.pool.real_reserve1 != 0))
+        .then_some(Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID))
+}
+
+fn transfer(
     response: Response,
-    owner: AccountId,
+    token_owner: Actor,
     definition: AccountId,
     recipient: AccountId,
     amount: u128,
 ) -> Response {
-    if amount == 0 || owner == recipient {
+    if amount == 0 {
         return response;
     }
-    response.send_sync(
-        Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID),
-        &token::Message::Transfer {
-            definition,
-            recipient,
-            amount,
-        },
+    response.send(
+        SyncMessage::new(
+            token_owner,
+            &token::Message::Transfer {
+                definition,
+                recipient,
+                amount,
+            },
+        )
+        .with_grants([token_owner]),
     )
 }
 pub fn activate(input: &ReceiveInput, message: Message) -> Result<Response, Error> {
@@ -174,10 +193,16 @@ pub fn activate(input: &ReceiveInput, message: Message) -> Result<Response, Erro
     }
     let (authority, mut queries) = crate::authority::owner(input, &state)?;
     queries.extend([Query::Namespace, Query::Vault0, Query::Vault1]);
-    Pending::new(state, message, authority, queries).advance(input.receiver)
+    let token_grant = funding_actor(&state, authority, input.receiver);
+    Pending::new(state, message, authority, queries).begin_setup(input, token_grant)
 }
-pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, Error> {
+pub(crate) fn finish(
+    mut pending: Pending,
+    receiver: Actor,
+    grants: &BTreeSet<Actor>,
+) -> Result<Response, Error> {
     pending.state.validate_address(receiver)?;
+    let token_owner = funding_actor(&pending.state, pending.authority, receiver);
     pending
         .state
         .pool
@@ -227,17 +252,20 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
         if let Some(event) = closure {
             response = response.event(event);
         }
-        if pending.state.owner_program.is_none() {
+        if let Some(token_owner) = token_owner {
+            if !grants.contains(&token_owner) {
+                return Err(Error::Unauthorized);
+            }
             response = transfer(
                 response,
-                pending.authority,
+                token_owner,
                 pending.state.token0_definition_id,
                 receiver.account_id,
                 pending.state.pool.real_reserve0,
             );
             response = transfer(
                 response,
-                pending.authority,
+                token_owner,
                 pending.state.token1_definition_id,
                 receiver.account_id,
                 pending.state.pool.real_reserve1,
@@ -305,6 +333,10 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
             },
         ));
     }
+    let token_owner = token_owner.filter(|_| !defer_funding);
+    if token_owner.is_some_and(|owner| !grants.contains(&owner)) {
+        return Err(Error::Unauthorized);
+    }
     for (definition, amount) in [
         (
             pending.state.token0_definition_id,
@@ -321,10 +353,10 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
                 owner: receiver.account_id,
             },
         );
-        if !defer_funding && pending.state.owner_program.is_none() {
+        if let Some(token_owner) = token_owner {
             response = transfer(
                 response,
-                pending.authority,
+                token_owner,
                 definition,
                 receiver.account_id,
                 amount,
@@ -332,8 +364,12 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
         }
     }
     if pending.state.owner_program.is_none() {
+        let holder = Actor::new(pending.state.owner, AUTHORITY_PROGRAM_ACCOUNT_ID);
+        if !grants.contains(&holder) {
+            return Err(Error::Unauthorized);
+        }
         response = response.send(
-            lee_core::program::SyncMessage::new(
+            SyncMessage::new(
                 Actor::new(
                     crate::compute_pool_owner_role(
                         pending.state.namespace,
@@ -349,7 +385,8 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
             .with_pda_seeds([crate::compute_pool_owner_role_seed(
                 pending.state.namespace,
                 receiver.account_id,
-            )]),
+            )])
+            .with_grants([holder]),
         );
     }
     Ok(response)

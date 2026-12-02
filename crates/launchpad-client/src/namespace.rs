@@ -74,8 +74,8 @@ pub async fn submit_namespace_action(
             build_renounce_admin_invocation(namespace, program.account_id, admin)
         }
     };
-    for &signer in &call.signer_accounts {
-        if wallet.get_account_public_signing_key(signer).is_none() {
+    for signer in call.required_signers() {
+        if wallet.get_account_initial_key(signer).is_none() {
             return Err(ClientError::PublicSigningKeyUnavailable(signer));
         }
     }

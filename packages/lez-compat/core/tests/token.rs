@@ -17,7 +17,10 @@ fn receive(
     ReceiveInput {
         receiver: Actor::new(account, PROGRAM),
         from: None,
-        is_authorized: authorized,
+        grants: (authorized)
+            .then_some(Actor::new(account, PROGRAM))
+            .into_iter()
+            .collect(),
         pre_state: state,
         message: borsh::to_vec(&message).unwrap(),
     }
@@ -47,7 +50,7 @@ fn creator_defines_an_exact_supply_and_credits_the_initial_holding() {
     let holding = token::handle(&ReceiveInput {
         receiver: credit.to,
         from: Some(input.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: credit.message.clone(),
     })
@@ -107,7 +110,7 @@ fn owner_transfers_tokens_between_associated_holdings() {
     let response = token::handle(&ReceiveInput {
         receiver: debit.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state,
         message: debit.message,
     })
@@ -120,7 +123,7 @@ fn owner_transfers_tokens_between_associated_holdings() {
     let received = token::handle(&ReceiveInput {
         receiver: credit.to,
         from: Some(debit.to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: credit.message.clone(),
     })
@@ -159,7 +162,7 @@ fn definition_authority_mints_checked_supply_into_an_associated_holding() {
     let received = token::handle(&ReceiveInput {
         receiver: credit.to,
         from: Some(input.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: credit.message.clone(),
     })
@@ -185,7 +188,7 @@ fn owner_burns_tokens_and_reduces_the_definition_supply() {
     let response = token::handle(&ReceiveInput {
         receiver: debit.to,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: borsh::to_vec(&TokenState::Holding {
             definition: DEFINITION,
             owner: ALICE,
@@ -205,7 +208,7 @@ fn owner_burns_tokens_and_reduces_the_definition_supply() {
     let definition = token::handle(&ReceiveInput {
         receiver: burn.to,
         from: Some(debit.to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: borsh::to_vec(&TokenState::Definition {
             name: "Launch".into(),
             kind: TokenKind::Fungible,
@@ -242,7 +245,7 @@ fn anyone_can_prepare_an_empty_holding_for_an_existing_definition() {
     let response = token::handle(&ReceiveInput {
         receiver: credit.to,
         from: Some(input.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: credit.message,
     })
@@ -274,7 +277,7 @@ fn an_authorized_master_holder_can_prove_its_role() {
     let response = token::handle(&ReceiveInput {
         receiver: check.to,
         from: Some(input.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: borsh::to_vec(&TokenState::Holding {
             definition: DEFINITION,
             owner: ALICE,
@@ -293,7 +296,7 @@ fn an_authorized_master_holder_can_prove_its_role() {
             &ReceiveInput {
                 receiver: callback,
                 from: Some(check.to),
-                is_authorized: false,
+                grants: Default::default(),
                 pre_state: ActorState::empty(),
                 message: reply.message.clone()
             },
@@ -409,7 +412,7 @@ fn transferring_the_master_removes_the_former_holders_role() {
     let sent = token::handle(&ReceiveInput {
         receiver: debit.to,
         from: Some(transfer.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: borsh::to_vec(&TokenState::Holding {
             definition: DEFINITION,
             owner: ALICE,
@@ -425,7 +428,7 @@ fn transferring_the_master_removes_the_former_holders_role() {
     let received = token::handle(&ReceiveInput {
         receiver: credit.to,
         from: Some(Actor::new(source, PROGRAM)),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: credit.message.clone(),
     })
@@ -448,7 +451,7 @@ fn transferring_the_master_removes_the_former_holders_role() {
             token::handle(&ReceiveInput {
                 receiver: check.to,
                 from: Some(request.receiver),
-                is_authorized: false,
+                grants: Default::default(),
                 pre_state: state,
                 message: check.message
             })
@@ -481,7 +484,7 @@ fn another_program_can_read_and_authenticate_token_state() {
     let input = ReceiveInput {
         receiver: reader,
         from: Some(request.receiver),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: ActorState::empty(),
         message: reply.message.clone(),
     };

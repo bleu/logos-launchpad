@@ -179,7 +179,7 @@ fn settlement_is_factory_only_and_cannot_be_forwarded_through_buyer_execute() {
     assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
     input.pre_state = vec![].into();
     input.receiver.account_id = id(60);
-    input.is_authorized = true;
+    input.grants.insert(input.receiver);
     input.message = borsh::to_vec(&Message::Execute {
         pool: prepare().receiver.account_id,
         instruction: Box::new(command),

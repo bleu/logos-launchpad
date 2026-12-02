@@ -1,5 +1,46 @@
 use super::*;
 
+pub(super) fn declarations<'a>(
+    actors: impl IntoIterator<Item = Actor> + 'a,
+    grants: &'a [Actor],
+) -> impl Iterator<Item = (Actor, Authority)> + 'a {
+    actors.into_iter().map(|actor| {
+        let authority = if grants.contains(&actor) {
+            Authority::Signer
+        } else {
+            Authority::None
+        };
+        (actor, authority)
+    })
+}
+
+pub(super) fn test_witnesses(message: &Message, keys: &[&PublicAccountSecret]) -> WitnessSet {
+    let signers: Vec<_> = keys
+        .iter()
+        .map(|key| {
+            Signer::new(
+                key,
+                message
+                    .nonces
+                    .get(&public_account_id(key))
+                    .copied()
+                    .unwrap_or_default(),
+                KeyType::Schnorr,
+                KeyType::Schnorr,
+            )
+        })
+        .collect();
+    WitnessSet::sign(message, &TEST_ZONE, &signers)
+}
+
+pub(super) fn creator_grants(creator: AccountId, factory: AccountId) -> [Actor; 3] {
+    [
+        Actor::new(creator, factory),
+        Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
+        Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+    ]
+}
+
 pub(super) fn test_graduation_policy(adapter: bool) -> factory_core::GraduationPolicy {
     if adapter {
         factory_core::GraduationPolicy {
@@ -53,11 +94,11 @@ pub(super) fn clock_state(state: V03State, timestamp: u64) -> V03State {
 pub(super) fn fixed_transaction(
     state: &V03State,
     pool: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     instruction: lbp_core::Message,
 ) -> PublicTransaction {
     let launch = fixed_pool(state, pool).token_definition_id;
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(key));
+    let buyer = public_account_id(key);
     let collect = matches!(instruction, lbp_core::Message::CollectFees);
     let receiver = Actor::new(if collect { pool } else { buyer }, LBP);
     let actors = vec![
@@ -72,10 +113,7 @@ pub(super) fn fixed_transaction(
         holding(buyer, COLLATERAL),
         holding(TREASURY, COLLATERAL),
         holding(NEXT_TREASURY, COLLATERAL),
-        Actor::new(
-            clock_core::CLOCK_PROGRAM_ACCOUNT_ID,
-            clock_core::clock_account_id(),
-        ),
+        clock_core::clock_actor(),
     ];
     let nonces = if collect {
         BTreeMap::new()
@@ -90,7 +128,17 @@ pub(super) fn fixed_transaction(
             instruction: Box::new(instruction),
         }
     };
-    let mut message = Message::try_new(receiver, actors, nonces, instruction).unwrap();
+    let trade_grants = [
+        Actor::new(buyer, LBP),
+        Actor::new(buyer, TOKEN_PROGRAM_ACCOUNT_ID),
+    ];
+    let mut message = Message::try_new(
+        receiver,
+        declarations(actors, if collect { &[] } else { &trade_grants }),
+        nonces,
+        instruction,
+    )
+    .unwrap();
     message
         .admission_evidence
         .push(lee::PublicAccountEvidence::Pda {
@@ -98,14 +146,14 @@ pub(super) fn fixed_transaction(
             seed: token::holding_seed(buyer, launch),
         });
     let keys = [key];
-    let witnesses = WitnessSet::for_message(&message, if collect { &[] } else { &keys });
+    let witnesses = test_witnesses(&message, if collect { &[] } else { &keys });
     PublicTransaction::new(message, witnesses)
 }
 
 pub(super) fn fixed_execute(
     state: &mut V03State,
     pool: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     instruction: lbp_core::Message,
 ) -> Result<(), lee::error::LeeError> {
     fixed_execute_at(state, pool, key, instruction, 100_000)
@@ -114,7 +162,7 @@ pub(super) fn fixed_execute(
 pub(super) fn fixed_execute_at(
     state: &mut V03State,
     pool: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     instruction: lbp_core::Message,
     timestamp: u64,
 ) -> Result<(), lee::error::LeeError> {
@@ -124,7 +172,7 @@ pub(super) fn fixed_execute_at(
 pub(super) fn fixed_execute_events_at(
     state: &mut V03State,
     pool: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     instruction: lbp_core::Message,
     timestamp: u64,
 ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
@@ -135,11 +183,11 @@ pub(super) fn fixed_execute_events_at(
 pub(super) fn fixed_rejected(
     state: &mut V03State,
     pool: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     instruction: lbp_core::Message,
     reason: &str,
 ) {
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(key));
+    let buyer = public_account_id(key);
     let before = state.clone();
     let nonce = state.get_account_by_id(buyer).nonce;
     let rejected = fixed_execute(state, pool, key, instruction);
@@ -159,7 +207,7 @@ pub(super) fn factory_execute_at(
     state: &mut V03State,
     factory: AccountId,
     actors: &[Actor],
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     salt: [u8; 32],
     launch: AccountId,
     pool: AccountId,
@@ -185,7 +233,7 @@ pub(super) fn factory_execute_events_at(
     state: &mut V03State,
     factory: AccountId,
     actors: &[Actor],
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     salt: [u8; 32],
     launch: AccountId,
     pool: AccountId,
@@ -202,17 +250,20 @@ pub(super) fn factory_transaction(
     state: &V03State,
     factory: AccountId,
     actors: &[Actor],
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     salt: [u8; 32],
     launch: AccountId,
     pool: AccountId,
     instruction: factory_core::Message,
 ) -> PublicTransaction {
     const FACTORY_PROGRAM: AccountId = AccountId::new([17; 32]);
-    let creator = AccountId::from(&PublicKey::new_from_private_key(key));
+    let creator = public_account_id(key);
     let mut message = Message::try_new(
         Actor::new(factory, FACTORY_PROGRAM),
-        actors.to_vec(),
+        declarations(
+            actors.iter().copied(),
+            &creator_grants(creator, FACTORY_PROGRAM),
+        ),
         BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)]),
         instruction,
     )
@@ -255,7 +306,7 @@ pub(super) fn factory_transaction(
                 });
         }
     }
-    let witnesses = WitnessSet::for_message(&message, &[key]);
+    let witnesses = test_witnesses(&message, &[key]);
     PublicTransaction::new(message, witnesses)
 }
 
@@ -271,7 +322,7 @@ pub(super) fn tick_clock(state: &mut V03State, timestamp: u64) {
     );
     let message = Message::try_new(
         clock,
-        vec![clock],
+        [(clock, Authority::None)],
         BTreeMap::new(),
         clock_core::Message::Tick {
             timestamp,
@@ -279,7 +330,7 @@ pub(super) fn tick_clock(state: &mut V03State, timestamp: u64) {
         },
     )
     .unwrap();
-    let tx = PublicTransaction::new(message.clone(), WitnessSet::for_message(&message, &[]));
+    let tx = PublicTransaction::new(message.clone(), test_witnesses(&message, &[]));
     state
         .transition_from_public_transaction(&tx, old.block_id + 1, timestamp)
         .unwrap();
@@ -333,7 +384,7 @@ pub(super) fn seeded_role(role: AccountId, holder: AccountId) -> (AccountId, Acc
     let bootstrap = authority::handle(&ReceiveInput {
         receiver: actor,
         from: None,
-        is_authorized: true,
+        grants: [actor].into(),
         pre_state: ActorState::empty(),
         message: borsh::to_vec(&AuthorityMessage::Bootstrap { authority: holder }).unwrap(),
     })
@@ -344,7 +395,7 @@ pub(super) fn seeded_role(role: AccountId, holder: AccountId) -> (AccountId, Acc
             holder,
             factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
         )),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: bootstrap.post_state.unwrap(),
         message: borsh::to_vec(&AuthorityMessage::Install { epoch: 0 }).unwrap(),
     })

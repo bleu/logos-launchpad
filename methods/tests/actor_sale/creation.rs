@@ -25,8 +25,8 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
             lbp_core::EndingPolicy::Either,
         ),
     ] {
-        let key = PrivateKey::try_new([23; 32]).unwrap();
-        let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let key = PublicAccountSecret::new([23; 32]);
+        let creator = public_account_id(&key);
         let salt = [24; 32];
         let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
         let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
@@ -37,6 +37,7 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
         let (policy, path) = allowlist_for(pool, creator);
         let authority = factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
         let mut state = V03State::new()
+            .with_zone(TEST_ZONE)
             .with_programs_at(
                 [
                     (
@@ -95,10 +96,7 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
             Actor::new(launch, TOKEN_PROGRAM_ACCOUNT_ID),
             Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
             Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-            Actor::new(
-                clock_core::CLOCK_PROGRAM_ACCOUNT_ID,
-                clock_core::clock_account_id(),
-            ),
+            clock_core::clock_actor(),
         ];
         for owner in [factory, mint, escrow, pool, creator, role, launch] {
             actors.push(Actor::new(owner, FACTORY));
@@ -192,6 +190,11 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
         );
         let mut signer = state.get_account_by_id(creator);
         signer.nonce.0 += 1;
+        let next_key = lee::signature::key_state(&key, KeyType::Schnorr, signer.nonce);
+        let signer = signer.with_actor_state(
+            lee_core::signing_key::signature_program_id(),
+            next_key.encode(),
+        );
         let expected = state.clone().with_public_accounts([(creator, signer)]);
         assert!(state.apply_state_diff(diff.unwrap()).unwrap().is_empty());
         assert!(
@@ -352,8 +355,8 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
 fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
     use curve_core::{EndingPolicy, PausePolicy};
     const FACTORY: AccountId = AccountId::new([17; 32]);
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let creator = public_account_id(&key);
     let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
     let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
@@ -363,6 +366,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
     let mut state = fixed_config(
         clock_state(
             V03State::new()
+                .with_zone(TEST_ZONE)
                 .with_programs_at(
                     [
                         (
@@ -548,7 +552,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
             let nonce = state.get_account_by_id(creator).nonce;
             let mut message = Message::try_new(
                 Actor::new(factory, FACTORY),
-                actors.clone(),
+                declarations(actors.iter().copied(), &creator_grants(creator, FACTORY)),
                 BTreeMap::from([(creator, nonce)]),
                 command,
             )
@@ -559,7 +563,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                     program: FACTORY,
                     seed: factory_core::compute_factory_seed(NAMESPACE, salt),
                 });
-            let witnesses = WitnessSet::for_message(&message, &[&key]);
+            let witnesses = test_witnesses(&message, &[&key]);
             let rejected = state.transition_from_public_transaction(
                 &PublicTransaction::new(message, witnesses),
                 1,
@@ -581,8 +585,8 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
 #[test]
 fn curve_short_setup_is_atomic_and_enforces_exclusive_expiry() {
     const FACTORY: AccountId = AccountId::new([17; 32]);
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let creator = public_account_id(&key);
     let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
     let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
@@ -592,6 +596,7 @@ fn curve_short_setup_is_atomic_and_enforces_exclusive_expiry() {
     let pool = curve_core::compute_pool_pda(NAMESPACE, CURVE, launch, COLLATERAL, factory);
     let mut state = fixed_config(
         V03State::new()
+            .with_zone(TEST_ZONE)
             .with_programs_at([
                 (
                     FACTORY,

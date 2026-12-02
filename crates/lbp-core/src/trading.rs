@@ -10,6 +10,9 @@ use lee_core::{
 };
 use lez_compat_core::token::{self, TokenKind, TokenState};
 
+const TRADE_COMMIT: [u8; 8] = *b"LZLBPSWP";
+const TRADE_READY: u8 = 6;
+
 #[derive(BorshSerialize, BorshDeserialize)]
 struct Pending {
     tag: [u8; 8],
@@ -90,8 +93,10 @@ impl Pending {
                 ),
             );
         }
-        if self.step == 4
-            || (self.step == 2 && matches!(self.message, Message::CollectFees))
+        if self.step == 4 {
+            return Ok(self.ready());
+        }
+        if (self.step == 2 && matches!(self.message, Message::CollectFees))
             || (self.step == 3
                 && matches!(
                     self.message,
@@ -100,7 +105,7 @@ impl Pending {
                         | Message::Settle { .. }
                 ))
         {
-            return self.finish(receiver);
+            return self.finish(receiver, None);
         }
         let expected = self.expected(receiver);
         let response = Response::set_state(borsh::to_vec(&self).unwrap());
@@ -115,7 +120,12 @@ impl Pending {
             response.send_sync(expected, &token::Message::ReadState)
         })
     }
-    fn finish(mut self, receiver: Actor) -> Result<Response, Error> {
+    fn ready(mut self) -> Response {
+        self.step = TRADE_READY;
+        Response::set_state(borsh::to_vec(&self).unwrap())
+    }
+
+    fn finish(mut self, receiver: Actor, token_grant: Option<Actor>) -> Result<Response, Error> {
         self.state.validate_policies()?;
         let config = self.config.as_ref().ok_or(Error::InvalidState)?;
         let liabilities = self
@@ -371,17 +381,24 @@ impl Pending {
         } else {
             response
         };
-        let response = response.send_sync(
-            Actor::new(self.buyer, TOKEN_PROGRAM_ACCOUNT_ID),
-            &token::Message::Transfer {
-                definition: if sell {
-                    self.state.token_definition_id
-                } else {
-                    self.state.collateral_definition_id
+        let token_owner = Actor::new(self.buyer, TOKEN_PROGRAM_ACCOUNT_ID);
+        if token_grant != Some(token_owner) {
+            return Err(Error::Unauthorized);
+        }
+        let response = response.send(
+            SyncMessage::new(
+                token_owner,
+                &token::Message::Transfer {
+                    definition: if sell {
+                        self.state.token_definition_id
+                    } else {
+                        self.state.collateral_definition_id
+                    },
+                    recipient: receiver.account_id,
+                    amount: amount_in,
                 },
-                recipient: receiver.account_id,
-                amount: amount_in,
-            },
+            )
+            .with_grants(token_grant),
         );
         Ok(payout(
             response,
@@ -468,6 +485,36 @@ fn quote_request(message: &Message) -> Result<QuoteRequest, Error> {
 // Public entry points
 // ---------------------------------------------------------------------------
 
+pub(super) fn execute(
+    input: &ReceiveInput,
+    pool: AccountId,
+    instruction: &Message,
+) -> Result<Response, Error> {
+    if !input.is_authorized()
+        || !matches!(
+            *instruction,
+            Message::BuyExactInput { .. }
+                | Message::BuyExactOutput { .. }
+                | Message::BuyWeightedExactInput { .. }
+                | Message::BuyWeightedExactOutput { .. }
+                | Message::SellExactInput { .. }
+                | Message::SellWeightedExactInput { .. }
+                | Message::SellExactOutput { .. }
+                | Message::SellWeightedExactOutput { .. }
+        )
+    {
+        return Err(Error::Unauthorized);
+    }
+    let token_owner = Actor::new(input.receiver.account_id, TOKEN_PROGRAM_ACCOUNT_ID);
+    Ok(Response::keep_state().send(
+        SyncMessage::new(
+            Actor::new(pool, input.receiver.program_account_id),
+            instruction,
+        )
+        .with_grants(input.grants.get(&token_owner).copied()),
+    ))
+}
+
 pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> {
     let state = PoolAccount::decode(&input.pre_state)?;
     state.validate_address(input.receiver)?;
@@ -488,13 +535,14 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
     {
         return Err(Error::Paused);
     }
-    if !matches!(
+    let trade = !matches!(
         message,
         Message::CollectFees
             | Message::SettleFixedPrice { .. }
             | Message::SettleWeighted { .. }
             | Message::Settle { .. }
-    ) {
+    );
+    if trade {
         validate_trade_window(&state, &message)?;
     }
     let buyer = if let Message::Settle {
@@ -554,7 +602,7 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
         }
         sender.account_id
     };
-    Pending {
+    let mut response = Pending {
         tag: *b"LZLBPEND",
         state,
         message,
@@ -565,7 +613,16 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
         config: None,
         balances: [0; 3],
     }
-    .advance(input.receiver)
+    .advance(input.receiver)?;
+    if trade {
+        let token_owner = Actor::new(buyer, TOKEN_PROGRAM_ACCOUNT_ID);
+        // The read subtree finishes before this grant-bearing self-call.
+        response = response.send(
+            SyncMessage::new(input.receiver, &TRADE_COMMIT)
+                .with_grants(input.grants.get(&token_owner).copied()),
+        );
+    }
+    Ok(response)
 }
 pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
     if !input.pre_state.starts_with(b"LZLBPEND") {
@@ -589,7 +646,17 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 return Err(Error::InvalidMessage);
             };
             pending.allocation_block = Some(block);
-            return pending.finish(input.receiver);
+            return Ok(pending.ready());
+        }
+        if pending.step == TRADE_READY {
+            if input.from != Some(input.receiver) {
+                return Err(Error::Unauthorized);
+            }
+            if input.message != TRADE_COMMIT {
+                return Err(Error::InvalidMessage);
+            }
+            let token_owner = Actor::new(pending.buyer, TOKEN_PROGRAM_ACCOUNT_ID);
+            return pending.finish(input.receiver, input.grants.get(&token_owner).copied());
         }
         if pending.step > 3 {
             return Err(Error::InvalidState);

@@ -64,7 +64,7 @@ fn graduation_builder_uses_typed_callback_and_adapter_custody() {
         AccountId::new([4; 32]),
     )
     .unwrap();
-    assert!(call.signer_accounts.is_empty());
+    assert!(call.signer_grants().is_empty());
     assert!(call.actors.contains(&Actor::new(
         factory_core::compute_graduation_pda(adapter, factory_pool_addresses(sale()).factory),
         adapter
@@ -98,7 +98,7 @@ fn lbp_graduation_admits_setup_callback_and_custody_without_creator_authorizatio
                 call.destination,
                 Actor::new(a.factory, sale.factory_program_id)
             );
-            assert!(call.signer_accounts.is_empty());
+            assert!(call.signer_grants().is_empty());
             assert_eq!(
                 call.instruction,
                 factory_core::Message::ExecuteGraduationHook {
@@ -248,7 +248,7 @@ fn curve_graduation_admits_both_current_creator_holdings_without_signing() {
             AccountId::new([23; 32]),
         )
         .unwrap();
-        assert!(call.signer_accounts.is_empty());
+        assert!(call.signer_grants().is_empty());
         assert_eq!(
             call.instruction,
             factory_core::Message::ExecuteGraduationHook {

@@ -62,7 +62,13 @@ fn exact_output_buy_uses_collateral_input_and_typed_participant_limits() {
         0,
     );
     assert_eq!(call.destination, Actor::new(participant, CURVE_PROGRAM_ID));
-    assert_eq!(call.signer_accounts, [participant]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(participant, CURVE_PROGRAM_ID),
+            Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     let curve_core::Message::Execute { pool, instruction } = call.instruction else {
         panic!("signed trade envelope");
     };
@@ -86,7 +92,13 @@ fn collateral_buy_uses_collateral_input_and_typed_participant_limits() {
         0,
     );
     assert_eq!(call.destination, Actor::new(participant, CURVE_PROGRAM_ID));
-    assert_eq!(call.signer_accounts, [participant]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(participant, CURVE_PROGRAM_ID),
+            Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     let curve_core::Message::Execute { pool, instruction } = call.instruction else {
         panic!("signed trade envelope");
     };
@@ -109,7 +121,13 @@ fn sell_uses_launch_token_input_and_typed_participant_limits() {
         0,
     );
     assert_eq!(call.destination, Actor::new(participant, CURVE_PROGRAM_ID));
-    assert_eq!(call.signer_accounts, [participant]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(participant, CURVE_PROGRAM_ID),
+            Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     let curve_core::Message::Execute { pool, instruction } = call.instruction else {
         panic!("signed trade envelope");
     };

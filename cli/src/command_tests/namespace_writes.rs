@@ -6,7 +6,7 @@ use std::{
 use clap::Parser;
 use common::block::TransactionReceipt;
 use launchpad_client::{PublicWriteWallet, WriteTransport};
-use lee::AccountId;
+use lee::signature::{PublicAccountSecret, public_account_id};
 use lee_core::account::Actor;
 use serde_json::Value;
 
@@ -218,6 +218,18 @@ async fn configure_reports_preparation_failure_without_sending() {
 }
 
 #[tokio::test]
+async fn configure_does_not_submit_when_zone_lookup_fails() {
+    let mut transport = FixtureTransport::default();
+    transport.fail_zone_lookup();
+    let (code, result) = run_configure(transport.clone(), HeaderOnly).await;
+    assert_eq!(code, 1, "{result}");
+    assert_eq!(result["status"], "preparation_failed");
+    assert_eq!(result["submission"], "not_sent");
+    assert!(result["transaction_hash"].is_null());
+    assert_eq!(transport.sent_count(), 0);
+}
+
+#[tokio::test]
 async fn configure_reports_preparation_failure_when_wallet_cannot_load_program() {
     let transport = FixtureTransport::default();
     let (code, result) = run_configure(transport.clone(), MissingSegments).await;
@@ -326,7 +338,7 @@ async fn run_namespace_write(
     mut transport: FixtureTransport,
     command: &str,
     args: &[&str],
-    successor_key: Option<lee::PrivateKey>,
+    successor_key: Option<PublicAccountSecret>,
 ) -> (u8, Value) {
     let program = programs::clock();
     let program_account = id(7);
@@ -469,8 +481,8 @@ async fn transfer_admin_names_the_successor_only_after_execution() {
     ] {
         let mut transport = FixtureTransport::default();
         transport.acknowledge(hash, receipt);
-        let key = lee::PrivateKey::try_new([2; 32]).unwrap();
-        let new_admin = AccountId::from(&lee::PublicKey::new_from_private_key(&key)).to_string();
+        let key = PublicAccountSecret::new([2; 32]);
+        let new_admin = public_account_id(&key).to_string();
         let (code, result) = run_namespace_write(
             transport.clone(),
             "transfer-admin",

@@ -1,8 +1,7 @@
 //! Curve pricing stays in the pure pool crate.
 use crate::{
     Error, Message, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID,
-    dispatch::{Pending, Query},
-    pool_create::transfer,
+    dispatch::{Pending, Query, TRADE_COMMIT},
 };
 use lee_core::{
     account::Actor,
@@ -48,7 +47,14 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
     if token_in == state.token1_definition_id && state.block_allocation.limit.is_some() {
         queries.push(Query::AllocationBlock);
     }
-    Pending::new(state, message, sender.account_id, queries).advance(input.receiver)
+    queries.push(Query::TradeCommit);
+    let token_owner = Actor::new(sender.account_id, TOKEN_PROGRAM_ACCOUNT_ID);
+    // The read subtree finishes before this grant-bearing self-call.
+    let commit = SyncMessage::new(input.receiver, &TRADE_COMMIT)
+        .with_grants(input.grants.get(&token_owner).copied());
+    Ok(Pending::new(state, message, sender.account_id, queries)
+        .advance(input.receiver)?
+        .send(commit))
 }
 pub(crate) fn backed(pending: &Pending) -> Result<(), Error> {
     let collateral = pending
@@ -90,7 +96,8 @@ pub(crate) fn payout(
         )]),
     )
 }
-pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, Error> {
+pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Response, Error> {
+    let receiver = input.receiver;
     pending.state.validate_address(receiver)?;
     if pending.state.trade_control.is_paused() {
         return Err(Error::Paused);
@@ -226,13 +233,23 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
     if let Some(event) = closure {
         response = response.event(event);
     }
-    response = transfer(
-        response,
-        pending.authority,
-        token_in,
-        receiver.account_id,
-        outcome.amount_in,
-    );
+    let token_owner = Actor::new(pending.authority, TOKEN_PROGRAM_ACCOUNT_ID);
+    if !input.grants.contains(&token_owner) {
+        return Err(Error::Unauthorized);
+    }
+    if outcome.amount_in != 0 && pending.authority != receiver.account_id {
+        response = response.send(
+            SyncMessage::new(
+                token_owner,
+                &lez_compat_core::token::Message::Transfer {
+                    definition: token_in,
+                    recipient: receiver.account_id,
+                    amount: outcome.amount_in,
+                },
+            )
+            .with_lent_grant(input),
+        );
+    }
     Ok(payout(
         response,
         &pending.state,

@@ -421,9 +421,9 @@ fn fixed_sell_execute_is_appended_and_requires_transaction_authority() {
         instruction: Box::new(sell.clone()),
     })
     .unwrap();
-    input.is_authorized = false;
+    input.grants.remove(&input.receiver);
     assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
-    input.is_authorized = true;
+    input.grants.insert(input.receiver);
     let response = handle(&input).unwrap();
     assert_eq!(response.sync_messages[0].to.account_id, id(90));
     assert_eq!(

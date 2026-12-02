@@ -538,7 +538,7 @@ fn capped_curve_buys_share_one_allowance_and_bind_inclusion() {
         let call = |from| ReceiveInput {
             receiver: Actor::new(pool_id(), PROGRAM),
             from: Some(from),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.clone().unwrap(),
             message: reply.clone(),
         };
@@ -546,7 +546,15 @@ fn capped_curve_buys_share_one_allowance_and_bind_inclusion() {
             handle(&call(Actor::new(HOLDER, PROGRAM))),
             Err(crate::Error::Unauthorized)
         ));
-        handle(&call(clock_core::clock_actor()))
+        let ready = handle(&call(clock_core::clock_actor()))?;
+        let commit = &response.sync_messages[1];
+        handle(&ReceiveInput {
+            receiver: commit.to,
+            from: Some(commit.to),
+            grants: commit.grants.clone(),
+            pre_state: ready.post_state.unwrap(),
+            message: commit.message.clone(),
+        })
     };
 
     let buy = Message::SwapExactOutput {

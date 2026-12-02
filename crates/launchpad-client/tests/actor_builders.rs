@@ -190,7 +190,10 @@ fn authority_transfer_admits_the_new_recipient_holding_without_its_signature() {
         &mention.identity,
         wallet::AccountIdentity::PublicPda { .. }
     ));
-    assert_eq!(call.signer_accounts, [owner]);
+    assert_eq!(
+        call.signer_grants(),
+        [Actor::new(owner, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)]
+    );
 }
 
 #[test]
@@ -259,7 +262,7 @@ fn fee_collection_admits_the_current_treasury_holding_without_application_signer
         &mention.identity,
         wallet::AccountIdentity::PublicPda { .. }
     ));
-    assert!(call.signer_accounts.is_empty());
+    assert!(call.signer_grants().is_empty());
 }
 
 #[test]
@@ -301,7 +304,13 @@ fn pda_administrator_successor_declares_its_integrating_owner_without_a_key_sign
         },
     );
     assert!(call.actors.contains(&Actor::new(successor, owner)));
-    assert_eq!(call.signer_accounts, [admin]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(admin, AccountId::new([24; 32])),
+            Actor::new(admin, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
+        ]
+    );
 }
 
 #[test]
@@ -331,16 +340,18 @@ fn pda_administrator_successor_has_derivation_checked_admission_without_authoriz
 }
 
 #[test]
-fn creation_request_preserves_unix_seconds_on_the_public_wire() {
+fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
+    let factory = AccountId::new([2; 32]);
+    let creator = AccountId::new([6; 32]);
     let call = launchpad_client::build_create_sale_invocation(
         launchpad_client::FactorySale {
             namespace: AccountId::new([1; 32]),
-            factory_program_id: AccountId::new([2; 32]),
+            factory_program_id: factory,
             curve_program_id: AccountId::new([3; 32]),
             launch_salt: [4; 32],
             collateral_definition: AccountId::new([5; 32]),
         },
-        AccountId::new([6; 32]),
+        creator,
         launchpad_client::CreateSaleRequest {
             buy_policy: curve_core::BuyPolicy::Open,
             pause_policy: curve_core::PausePolicy::Disabled,
@@ -362,6 +373,24 @@ fn creation_request_preserves_unix_seconds_on_the_public_wire() {
         },
     )
     .unwrap();
+    assert_eq!(call.required_signers().collect::<Vec<_>>(), [creator]);
+    let mentions = call.account_mentions();
+    let grants: Vec<_> = mentions
+        .iter()
+        .filter(|mention| mention.authorizes)
+        .map(wallet::AccountMention::actor)
+        .collect();
+    assert!(mentions.iter().any(|mention| {
+        mention.actor() == Actor::new(creator, launchpad_client::TOKEN_PROGRAM_ACCOUNT_ID)
+            && !mention.authorizes
+    }));
+    assert_eq!(
+        grants,
+        [
+            Actor::new(creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            Actor::new(creator, factory),
+        ]
+    );
     assert!(matches!(
         &call.instruction,
         factory_core::Message::CreateFactoryPool {
@@ -385,7 +414,13 @@ fn namespace_initialization_starts_at_the_signed_namespace_actor() {
     let call = build_initialize_namespace_invocation(namespace, deployment, 75, treasury);
 
     assert_eq!(call.destination, Actor::new(namespace, deployment));
-    assert_eq!(call.signer_accounts, [namespace]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(namespace, deployment),
+            Actor::new(namespace, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     assert_eq!(
         call.instruction,
         curve_core::Message::InitializeNamespace {

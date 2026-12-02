@@ -1,6 +1,6 @@
 # Standalone LEZ checks
 
-Run these checks on demand. Use a separate Bash shell from the Launchpad root. Use a fresh node home, a fresh wallet home and upstream test accounts. Do not connect to a shared node or use real funds. Keep the wallet storage, private keys, recovery phrase and signed transactions out of logs and commits.
+Run these checks on demand against LEZ v0.4.1. Use a separate Bash shell from the Launchpad root. Use a fresh node home, a fresh wallet home and upstream test accounts. The standalone checks stay on loopback. Do not use real funds. Keep wallet storage, private keys, recovery phrases and signed transactions out of logs and commits.
 
 ## Start the node
 
@@ -32,15 +32,15 @@ kill -0 "$node_pid" && curl --noproxy '*' -fsS http://127.0.0.1:3040 -H 'Content
   -d '{"jsonrpc":"2.0","id":1,"method":"getLastBlockId"}'
 ```
 
-Copy `$LEZ_SRC/lez/wallet/configs/debug/wallet_config.json` into `$LEE_WALLET_HOME_DIR` and set `sequencer.sequencer_addr` to `http://127.0.0.1:3040`. Use `$wallet` to import the two test accounts from the [`wallet-import-test-accounts` recipe](https://github.com/logos-blockchain/logos-execution-zone/blob/55c0bf37184728556e158a9ffa987e3e9b41732b/Justfile#L181-L184). Redirect the first wallet invocation's output to `/dev/null`. It can print a recovery phrase even with `SUPPRESS_VERBOSE_PRINTS=1`. Do not copy the private keys into this repository.
+Copy `$LEZ_SRC/lez/wallet/configs/debug/wallet_config.json` into `$LEE_WALLET_HOME_DIR` and set `sequencer.sequencer_addr` to `http://127.0.0.1:3040`. Use `$wallet` to import the two test accounts from the [v0.4.1 `wallet-import-test-accounts` recipe](https://github.com/logos-blockchain/logos-execution-zone/blob/347821138182b9daf09b5a8472ef003d959f51b2/Justfile#L175-L179). Redirect the first wallet invocation's output to `/dev/null`. It can print a recovery phrase even with `SUPPRESS_VERBOSE_PRINTS=1`. Do not copy the private keys into this repository.
 
 ## Check the Rust wallet
 
 From the Launchpad root, set `CURVE_EMERGENCY_AUTHORITY` as shown in the [workspace guide](workspace-guide.md#build-contexts). Set the test accounts to plain base58 IDs, without `Public/`. Run one wallet test at a time so the tests do not use the same signer nonce:
 
 ```sh
-export LAUNCHPAD_LOCAL_SENDER=6iArKUXxhUJqS7kCaPNhwMWt3ro71PDyBj7jwAyE2VQV
-export LAUNCHPAD_LOCAL_RECIPIENT=7wHg9sbJwc6h3NP1S9bekfAzB8CHifEcxKswCKUt3YQo
+export LAUNCHPAD_LOCAL_SENDER=CcW7moBaTvevSPRaSVh7MWobnDkReSjb7Bnvdaqk7oaP
+export LAUNCHPAD_LOCAL_RECIPIENT=D2c6uvpxM7wVUTZsxbc6gdeqiPWfSU5WkE6ymPRh276F
 cargo +1.98.1 test --locked -p launchpad-cli --test local_node wallet_ -- --ignored --nocapture --test-threads=1
 ```
 

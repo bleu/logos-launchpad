@@ -18,7 +18,7 @@ fn reply(pending: Response, timestamp: u64) -> ReceiveInput {
     ReceiveInput {
         receiver: receiver(),
         from: Some(clock_core::clock_actor()),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: pending.post_state.unwrap(),
         message: borsh::to_vec(&clock_core::Reply::Timestamp(timestamp)).unwrap(),
     }

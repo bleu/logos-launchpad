@@ -37,12 +37,17 @@ pub(super) fn inputs() -> FixedPriceInputs {
 }
 
 pub(super) fn creation() -> ReceiveInput {
+    let inputs = inputs();
     ReceiveInput {
         receiver: Actor::new(compute_factory_pda(id(40), id(7), [3; 32]), id(7)),
         from: None,
-        is_authorized: false,
+        grants: [Actor::new(
+            inputs.creator,
+            factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
+        )]
+        .into(),
         pre_state: vec![].into(),
-        message: borsh::to_vec(&Message::CreateFixedPriceLbp { inputs: inputs() }).unwrap(),
+        message: borsh::to_vec(&Message::CreateFixedPriceLbp { inputs }).unwrap(),
     }
 }
 
@@ -68,16 +73,7 @@ pub(super) fn continue_sale(
     let mut response = handle(&input).unwrap();
     let state =
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
-    input.pre_state = response.post_state.unwrap();
-    input.from = Some(Actor::new(
-        state.creator_role_id,
-        factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-    ));
-    input.message = borsh::to_vec(&lez_compat_core::authority::Authorized {
-        role: state.creator_role_id,
-        authority: id(42),
-    })
-    .unwrap();
+    input = authorized(&input, &response, id(42));
     response = handle(&input).unwrap();
     let definition = lez_compat_core::token::TokenState::Definition {
         name: state.name.clone(),
@@ -144,7 +140,7 @@ pub(super) fn prepared_pool(
     let mut input = ReceiveInput {
         receiver: Actor::new(state.pool_id, state.lbp_program_id),
         from: Some(factory),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&lbp_core::Message::PrepareFixedPrice { inputs }).unwrap(),
     };
@@ -184,7 +180,7 @@ pub(super) fn authorized(
             state.creator_role_id,
             factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
         )),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&lez_compat_core::authority::Authorized {
             role: state.creator_role_id,
@@ -250,7 +246,7 @@ pub(super) fn reply(
     ReceiveInput {
         receiver: input.receiver,
         from: Some(response.sync_messages.last().unwrap().to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&lee_core::program::StateReply {
             state: bytes.into(),
@@ -263,7 +259,7 @@ pub(super) fn namespace_state() -> Vec<u8> {
     let input = ReceiveInput {
         receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
         from: Some(Actor::new(id(40), id(6))),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
             namespace: id(40),
@@ -299,8 +295,8 @@ pub(super) fn mint_from(input: &ReceiveInput) -> (ReceiveInput, Response, Creati
     let input = setup.namespace_reply(&response, namespace_state());
     let response = handle(&input).unwrap();
     let input = reply(&input, &response, collateral());
-    let response = handle(&input).unwrap();
-    (input, response, setup)
+    let ready = handle(&input).unwrap();
+    (input, setup.finish_mint(&ready), setup)
 }
 
 pub(super) fn allowlisted_prepared() -> (ReceiveInput, Response, Creation) {
@@ -325,7 +321,8 @@ pub(super) fn allowlisted_prepared() -> (ReceiveInput, Response, Creation) {
     let setup = Creation::new(&input, &initial);
     let namespace_reply = setup.namespace_reply(&initial, namespace_state());
     let checked = handle(&namespace_reply).unwrap();
-    let mut response = handle(&reply(&namespace_reply, &checked, collateral())).unwrap();
+    let ready = handle(&reply(&namespace_reply, &checked, collateral())).unwrap();
+    let mut response = setup.finish_mint(&ready);
     for response in [&checked, &response] {
         assert_eq!(
             factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap())

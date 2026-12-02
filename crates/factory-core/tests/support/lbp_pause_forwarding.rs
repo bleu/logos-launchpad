@@ -15,7 +15,7 @@ pub fn assert_creator_authority_and_pool_forwarding(
     for paused in [true, false] {
         input.pre_state = borsh::to_vec(&state).unwrap().into();
         input.from = None;
-        input.is_authorized = true;
+        input.grants.insert(input.receiver);
         input.message = borsh::to_vec(&Message::SetPaused {
             creator: id(99),
             paused,
@@ -42,7 +42,7 @@ pub fn assert_creator_authority_and_pool_forwarding(
                 state.creator_role_id,
                 factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
             )),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.clone().unwrap(),
             message: borsh::to_vec(&lez_compat_core::authority::Authorized {
                 role: state.creator_role_id,

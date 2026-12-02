@@ -8,7 +8,7 @@ pub(super) fn creation() -> ReceiveInput {
     ReceiveInput {
         receiver: Actor::new(compute_factory_pda(id(40), id(7), [3; 32]), id(7)),
         from: None,
-        is_authorized: false,
+        grants: [Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID)].into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::CreateFactoryPool {
             buy_policy: curve_core::BuyPolicy::Open,
@@ -46,7 +46,7 @@ pub(super) fn reply(input: &ReceiveInput, response: &Response, bytes: Vec<u8>) -
     ReceiveInput {
         receiver: input.receiver,
         from: Some(response.sync_messages.last().unwrap().to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&StateReply {
             state: bytes.into(),
@@ -59,7 +59,7 @@ pub(super) fn config() -> Vec<u8> {
     curve_core::handle(&ReceiveInput {
         receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
         from: Some(Actor::new(id(40), id(6))),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
             namespace: id(40),
@@ -91,7 +91,7 @@ pub(super) fn proof(input: &ReceiveInput, response: &Response, creator: AccountI
             compute_curve_creator_role_pda(id(40), id(7), [3; 32]),
             AUTHORITY_PROGRAM_ACCOUNT_ID,
         )),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&authority::Authorized {
             role: compute_curve_creator_role_pda(id(40), id(7), [3; 32]),
@@ -116,7 +116,7 @@ pub(super) fn resolved(
     ReceiveInput {
         receiver: input.receiver,
         from: Some(call.to),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&authority::CurrentAuthority {
             role,
@@ -170,8 +170,8 @@ pub(super) fn mint_from(input: &ReceiveInput) -> (ReceiveInput, Response, Creati
     let input = setup.namespace_reply(&response, config());
     let response = handle(&input).unwrap();
     let input = reply(&input, &response, definition());
-    let response = handle(&input).unwrap();
-    (input, response, setup)
+    let ready = handle(&input).unwrap();
+    (input, setup.finish_mint(&ready), setup)
 }
 
 pub(super) fn holding(owner: AccountId, definition: AccountId, balance: u128) -> Vec<u8> {
@@ -379,7 +379,7 @@ pub(super) fn adapter_state(factory: Actor, factory_state: &[u8]) -> Vec<u8> {
     let input = ReceiveInput {
         receiver: Actor::new(compute_graduation_pda(id(9), factory.account_id), id(9)),
         from: None,
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&AdapterMessage::Initialize {
             factory_program_id: id(7),

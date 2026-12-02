@@ -1,6 +1,6 @@
 use super::fixture::{
-    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, namespace,
-    pool_id, pool_state, start,
+    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, create_request,
+    namespace, pool_id, pool_state, start,
 };
 use crate::{
     Message, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID, compute_config_pda, compute_pool_pda, handle,
@@ -23,17 +23,30 @@ fn direct_creation_requires_the_creation_identity_signer() {
 
 #[test]
 fn direct_creator_bootstraps_a_transfer_only_role_and_funds_reserves() {
-    let pending = handle(&call(
+    let authority = Actor::new(OWNER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID);
+    let token_owner = Actor::new(OWNER, TOKEN_PROGRAM_ACCOUNT_ID);
+    let mut request = call(
         pool_id(),
         ActorState::empty(),
         Some(Actor::new(OWNER, PROGRAM)),
         create_message(false),
-    ))
-    .unwrap();
+    );
+    let unrelated = Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID);
+    request.grants = [authority, token_owner, unrelated].into();
+    let pending = handle(&request).unwrap();
     assert_eq!(
         pending.sync_messages[0].to,
         Actor::new(compute_config_pda(NS, PROGRAM), PROGRAM)
     );
+    assert!(pending.sync_messages[0].grants.is_empty());
+    let commit = &pending.sync_messages[1];
+    assert_eq!(commit.to, request.receiver);
+    assert_eq!(commit.grants, [authority, token_owner].into());
+    for missing in [authority, token_owner] {
+        let mut request = request.clone();
+        request.grants.remove(&missing);
+        assert!(matches!(handle(&request), Err(crate::Error::Unauthorized)));
+    }
     let response = answer_reads(pending, &pool_state(), namespace(), [0, 0]).unwrap();
     let state = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(state.owner, OWNER);
@@ -52,6 +65,7 @@ fn direct_creator_bootstraps_a_transfer_only_role_and_funds_reserves() {
         lez_compat_core::authority::Message::BootstrapTransferOnly { authority: OWNER }
     );
     assert_eq!(bootstrap.pda_seeds.len(), 1);
+    assert_eq!(bootstrap.grants, [authority].into());
     assert_eq!(
         AccountId::for_public_pda(&PROGRAM, bootstrap.pda_seeds.first().unwrap()),
         bootstrap.to.account_id
@@ -59,47 +73,61 @@ fn direct_creator_bootstraps_a_transfer_only_role_and_funds_reserves() {
     let transfers: Vec<_> = response
         .sync_messages
         .iter()
-        .filter(|m| m.to == Actor::new(OWNER, TOKEN_PROGRAM_ACCOUNT_ID))
+        .filter(|m| m.to == token_owner)
         .collect();
     assert_eq!(transfers.len(), 2);
+    assert!(
+        transfers
+            .iter()
+            .all(|call| call.grants == [token_owner].into())
+    );
+    assert!(
+        response
+            .sync_messages
+            .iter()
+            .filter(|call| [TOKEN0, TOKEN1].contains(&call.to.account_id))
+            .all(|call| call.grants.is_empty())
+    );
 }
 
 #[test]
 fn zero_reserves_initialize_both_holdings_without_zero_transfers() {
-    let mut message = create_message(false);
-    if let Message::CreatePool { token1_amount, .. } = &mut message {
-        *token1_amount = 0;
-    }
-    let response = handle(&call(
-        pool_id(),
-        ActorState::empty(),
-        Some(Actor::new(OWNER, PROGRAM)),
-        message,
-    ))
-    .unwrap();
-    let response = answer_reads(response, &pool_state(), namespace(), [0, 0]).unwrap();
-    let calls: Vec<_> = response
-        .sync_messages
-        .iter()
-        .filter_map(|c| borsh::from_slice::<lez_compat_core::token::Message>(&c.message).ok())
-        .collect();
-    assert_eq!(
-        calls,
-        vec![
-            lez_compat_core::token::Message::Initialize { owner: pool_id() },
-            lez_compat_core::token::Message::Transfer {
+    for amount in [0, 800] {
+        let mut message = create_message(false);
+        if let Message::CreatePool {
+            token0_amount,
+            token1_amount,
+            ..
+        } = &mut message
+        {
+            *token0_amount = amount;
+            *token1_amount = 0;
+        }
+        let response = handle(&create_request(message)).unwrap();
+        let response = answer_reads(response, &pool_state(), namespace(), [0, 0]).unwrap();
+        let calls: Vec<_> = response
+            .sync_messages
+            .iter()
+            .filter(|m| m.to.program_account_id == TOKEN_PROGRAM_ACCOUNT_ID)
+            .map(|m| borsh::from_slice::<lez_compat_core::token::Message>(&m.message).unwrap())
+            .collect();
+        let initialize = lez_compat_core::token::Message::Initialize { owner: pool_id() };
+        let mut expected = vec![initialize.clone()];
+        if amount != 0 {
+            expected.push(lez_compat_core::token::Message::Transfer {
                 definition: TOKEN0,
                 recipient: pool_id(),
-                amount: 800
-            },
-            lez_compat_core::token::Message::Initialize { owner: pool_id() }
-        ]
-    );
-    assert!(
-        PoolAccount::decode(&response.post_state.unwrap())
-            .unwrap()
-            .funded
-    );
+                amount,
+            });
+        }
+        expected.push(initialize);
+        assert_eq!(calls, expected);
+        assert!(
+            PoolAccount::decode(&response.post_state.unwrap())
+                .unwrap()
+                .funded
+        );
+    }
 }
 
 #[test]
@@ -167,13 +195,7 @@ fn creation_rejects_invalid_bounds_sides_program_fields_and_existing_state() {
 #[test]
 fn prepared_pool_cannot_trade_or_settle_until_funding_and_activates_only_once() {
     let message = create_message(true);
-    let created = handle(&call(
-        pool_id(),
-        ActorState::empty(),
-        Some(Actor::new(OWNER, PROGRAM)),
-        message,
-    ))
-    .unwrap();
+    let created = handle(&create_request(message)).unwrap();
     let response = answer_reads(created, &pool_state(), namespace(), [0, 0]).unwrap();
     let state = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
     assert!(!state.funded);
@@ -254,7 +276,7 @@ fn factory_creation_relay_rejects_policy_for_another_namespace() {
         Some(Actor::new(owner, factory)),
         message,
     );
-    request.is_authorized = true;
+    request.grants.insert(request.receiver);
     assert!(matches!(handle(&request), Err(crate::Error::InvalidPool)));
 }
 
@@ -282,7 +304,7 @@ fn factory_creation_relay_requires_its_owner_program_and_grants_only_the_pool_se
         Some(Actor::new(owner, factory)),
         message.clone(),
     );
-    request.is_authorized = true;
+    request.grants.insert(request.receiver);
     let forwarded = handle(&request).unwrap();
     assert!(forwarded.post_state.is_none());
     assert_eq!(forwarded.sync_messages.len(), 1);
@@ -300,7 +322,7 @@ fn factory_creation_relay_requires_its_owner_program_and_grants_only_the_pool_se
         receiver: forwarded.to,
         pre_state: ActorState::empty(),
         from: Some(request.receiver),
-        is_authorized: true,
+        grants: [forwarded.to].into(),
         message: forwarded.message.clone(),
     })
     .unwrap();
@@ -317,9 +339,9 @@ fn factory_creation_relay_requires_its_owner_program_and_grants_only_the_pool_se
         forged.from = Some(sender);
         assert!(matches!(handle(&forged), Err(crate::Error::Unauthorized)));
     }
-    request.is_authorized = false;
+    request.grants.remove(&request.receiver);
     assert!(matches!(handle(&request), Err(crate::Error::Unauthorized)));
-    request.is_authorized = true;
+    request.grants.insert(request.receiver);
     if let Message::CreatePool {
         owner_program_seed, ..
     } = &mut message
@@ -342,13 +364,7 @@ fn pool_creation_limits_inclusion_before_expiry_only_when_funded() {
         if let Message::CreatePool { now: supplied, .. } = &mut message {
             *supplied = now;
         }
-        let pending = handle(&call(
-            pool_id(),
-            ActorState::empty(),
-            Some(Actor::new(OWNER, PROGRAM)),
-            message,
-        ))
-        .unwrap();
+        let pending = handle(&create_request(message)).unwrap();
         let response = answer_reads(pending, &pool_state(), namespace(), [0, 0]).unwrap();
         assert_eq!(response.validity.timestamps.start(), None);
         assert_eq!(response.validity.timestamps.end(), before);
@@ -444,13 +460,21 @@ fn activation_binds_open_and_expired_branches_to_inclusion_time() {
 fn prepared_pool_funding_after_expiry_closes_the_original_deadline() {
     let mut state = pool_state();
     state.funded = false;
-    let response = answer_reads(
-        start(&state, Message::ActivatePool { now: 42 }).unwrap(),
-        &state,
-        namespace(),
-        [0, 0],
-    )
-    .unwrap();
+    let token_owner = Actor::new(HOLDER, TOKEN_PROGRAM_ACCOUNT_ID);
+    let role_holder = Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID);
+    let mut request = call(
+        pool_id(),
+        borsh::to_vec(&state).unwrap().into(),
+        Some(Actor::new(HOLDER, PROGRAM)),
+        Message::ActivatePool { now: 42 },
+    );
+    request.grants = [role_holder].into();
+    assert!(matches!(handle(&request), Err(crate::Error::Unauthorized)));
+    request.grants.insert(token_owner);
+    let activation = handle(&request).unwrap();
+    assert_eq!(activation.sync_messages[0].grants, [role_holder].into());
+    assert_eq!(activation.sync_messages[1].grants, [token_owner].into());
+    let response = answer_reads(activation, &state, namespace(), [0, 0]).unwrap();
     let funded = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
     assert!(funded.funded);
     assert_eq!(funded.pool.lifecycle, pool::PoolLifecycle::Closed);
@@ -474,13 +498,7 @@ fn pause_policy_survives_deferred_creation_and_activation() {
         if let Message::CreatePool { pause_policy, .. } = &mut message {
             *pause_policy = policy;
         }
-        let created = handle(&call(
-            pool_id(),
-            ActorState::empty(),
-            Some(Actor::new(OWNER, PROGRAM)),
-            message,
-        ))
-        .unwrap();
+        let created = handle(&create_request(message)).unwrap();
         let created = answer_reads(created, &pool_state(), namespace(), [0, 0]).unwrap();
         let state = PoolAccount::decode(&created.post_state.unwrap()).unwrap();
         assert_eq!(state.trade_control, crate::TradeControl::new(policy));
@@ -529,12 +547,7 @@ fn direct_creation_checks_ending_combinations_before_reads() {
                     *close_timestamp = end;
                     *close_on_depletion = side;
                 }
-                let result = handle(&call(
-                    pool_id(),
-                    ActorState::empty(),
-                    Some(Actor::new(OWNER, PROGRAM)),
-                    message,
-                ));
+                let result = handle(&create_request(message));
                 if valid {
                     let created =
                         answer_reads(result.unwrap(), &pool_state(), namespace(), [0, 0]).unwrap();
@@ -615,13 +628,7 @@ fn retained_fee_is_immutable_through_direct_creation_and_activation() {
         if let Message::CreatePool { sell_fee_bps, .. } = &mut message {
             *sell_fee_bps = rate;
         }
-        let created = handle(&call(
-            pool_id(),
-            ActorState::empty(),
-            Some(Actor::new(OWNER, PROGRAM)),
-            message.clone(),
-        ))
-        .unwrap();
+        let created = handle(&create_request(message.clone())).unwrap();
         let created = answer_reads(created, &pool_state(), namespace(), [0, 0]).unwrap();
         let state = PoolAccount::decode(created.post_state.as_ref().unwrap()).unwrap();
         assert_eq!(state.pool.sell_fee_bps, rate);

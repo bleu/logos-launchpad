@@ -201,9 +201,7 @@ fn lbp_nested_adapter_calls_cannot_reenter_pending_factory_or_pool_and_retry_pay
         let factory = factory_core::compute_factory_pda(NAMESPACE, LBP_FACTORY_PROGRAM, salt);
         let launch = factory_core::compute_definition_pda(NAMESPACE, LBP_FACTORY_PROGRAM, salt);
         let pool = lbp_core::compute_pool_pda(NAMESPACE, LBP, launch, COLLATERAL, factory);
-        let creator = AccountId::from(&PublicKey::new_from_private_key(
-            &PrivateKey::try_new([23; 32]).unwrap(),
-        ));
+        let creator = public_account_id(&PublicAccountSecret::new([23; 32]));
         let mut attempts = vec![];
         for instruction in [
             lbp_hook_message(creator),
@@ -352,8 +350,8 @@ fn signed_curve_failed_callback_restores_both_payouts_and_retry_uses_the_current
         300_000,
         "InvalidTerms",
     );
-    let next_key = PrivateKey::try_new([95; 32]).unwrap();
-    let next_creator = AccountId::from(&PublicKey::new_from_private_key(&next_key));
+    let next_key = PublicAccountSecret::new([95; 32]);
+    let next_creator = public_account_id(&next_key);
     let role = saved_curve_factory(&env).creator_role_id;
     env.actors.extend([
         Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
@@ -361,7 +359,7 @@ fn signed_curve_failed_callback_restores_both_payouts_and_retry_uses_the_current
         holding(next_creator, env.launch),
         holding(next_creator, COLLATERAL),
     ]);
-    let old_key = PrivateKey::try_new([23; 32]).unwrap();
+    let old_key = PublicAccountSecret::new([23; 32]);
     lbp_signed_call(
         &mut env,
         Actor::new(old_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),

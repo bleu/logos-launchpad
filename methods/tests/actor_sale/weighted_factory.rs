@@ -7,7 +7,7 @@ pub(super) fn weighted_factory_env() -> (
     AccountId, // pool
     AccountId, // launch (token definition)
     AccountId, // escrow
-    PrivateKey,
+    PublicAccountSecret,
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
@@ -22,7 +22,7 @@ pub(super) fn weighted_factory_env_with_buy(
     AccountId, // pool
     AccountId, // launch (token definition)
     AccountId, // escrow
-    PrivateKey,
+    PublicAccountSecret,
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
@@ -38,7 +38,7 @@ fn weighted_factory_env_with_hook(
     AccountId, // pool
     AccountId, // launch (token definition)
     AccountId, // escrow
-    PrivateKey,
+    PublicAccountSecret,
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
@@ -55,7 +55,7 @@ pub(super) fn weighted_factory_env_with_trade_mode(
     AccountId, // pool
     AccountId, // launch (token definition)
     AccountId, // escrow
-    PrivateKey,
+    PublicAccountSecret,
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
@@ -73,7 +73,7 @@ pub(super) fn weighted_factory_env_with_sell_fee(
     AccountId, // pool
     AccountId, // launch (token definition)
     AccountId, // escrow
-    PrivateKey,
+    PublicAccountSecret,
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
@@ -99,7 +99,7 @@ fn weighted_factory_env_with_sell_fee_and_policy(
     AccountId, // pool
     AccountId, // launch (token definition)
     AccountId, // escrow
-    PrivateKey,
+    PublicAccountSecret,
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
@@ -126,7 +126,7 @@ pub(super) fn weighted_factory_env_with_reserve(
     AccountId, // pool
     AccountId, // launch (token definition)
     AccountId, // escrow
-    PrivateKey,
+    PublicAccountSecret,
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
@@ -155,14 +155,14 @@ pub(super) fn weighted_factory_env_with_salt(
     AccountId,
     AccountId,
     AccountId,
-    PrivateKey,
+    PublicAccountSecret,
     Vec<Actor>,
     [u8; 32],
 ) {
     use factory_core::{CreatorAllocationRelease, WeightedInputs};
     const FACTORY: AccountId = AccountId::new([17; 32]);
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let creator = public_account_id(&key);
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
     let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
@@ -171,6 +171,7 @@ pub(super) fn weighted_factory_env_with_salt(
     let pool = lbp_core::compute_pool_pda(NAMESPACE, LBP, launch, COLLATERAL, factory);
     let authority = factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
     let mut state = V03State::new()
+        .with_zone(TEST_ZONE)
         .with_programs_at(
             [
                 (
@@ -248,10 +249,7 @@ pub(super) fn weighted_factory_env_with_salt(
         Actor::new(launch, TOKEN_PROGRAM_ACCOUNT_ID),
         Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        Actor::new(
-            clock_core::CLOCK_PROGRAM_ACCOUNT_ID,
-            clock_core::clock_account_id(),
-        ),
+        clock_core::clock_actor(),
         holding(TREASURY, launch),
         holding(NEXT_TREASURY, launch),
         holding(TREASURY, COLLATERAL),

@@ -4,7 +4,7 @@ use super::*;
 fn signed_curve_trade_events_match_both_buy_forms_and_sells_with_actual_token_effects() {
     for (sell, exact_output) in [(false, false), (false, true), (true, false)] {
         let (mut state, pool, key) = curve_event_env(None);
-        let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let trader = public_account_id(&key);
         if sell {
             curve_execute_events_at(
                 &mut state,
@@ -120,8 +120,8 @@ fn signed_curve_trade_events_match_both_buy_forms_and_sells_with_actual_token_ef
 fn signed_lbp_trade_events_match_both_forms_engine_and_accounting_deltas() {
     for weighted in [false, true] {
         for exact_output in [false, true] {
-            let key = PrivateKey::try_new([21; 32]).unwrap();
-            let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
+            let key = PublicAccountSecret::new([21; 32]);
+            let trader = public_account_id(&key);
             let (mut state, pool) = if weighted {
                 weighted_state(trader)
             } else {
@@ -312,8 +312,8 @@ fn signed_pause_events_report_changed_controls_and_omit_authenticated_noops() {
 #[test]
 fn signed_fee_events_report_nonzero_discharge_and_actual_transfers_then_silence_on_retry() {
     for weighted in [false, true] {
-        let key = PrivateKey::try_new([21; 32]).unwrap();
-        let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let key = PublicAccountSecret::new([21; 32]);
+        let trader = public_account_id(&key);
         let (mut state, pool) = if weighted {
             weighted_state(trader)
         } else {
@@ -689,7 +689,7 @@ fn signed_curve_expiry_closure_uses_the_end_bound_and_manual_close_is_reported_o
             );
         } else {
             let before = state.clone();
-            let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+            let creator = public_account_id(&key);
             let nonce = state.get_account_by_id(creator).nonce;
             let rejected = curve_execute_events_at(
                 &mut state,
@@ -713,7 +713,7 @@ fn signed_curve_expiry_closure_uses_the_end_bound_and_manual_close_is_reported_o
             200_000,
         )
         .unwrap();
-        let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let creator = public_account_id(&key);
         let mut expected = vec![];
         if !manual {
             expected.push(SaleEventKindV1::Closed {

@@ -11,8 +11,8 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
         lbp_core::TradeMode::BuyAndSell,
     );
     let creator = env.creator();
-    let seller_key = PrivateKey::try_new([22; 32]).unwrap();
-    let seller = AccountId::from(&PublicKey::new_from_private_key(&seller_key));
+    let seller_key = PublicAccountSecret::new([22; 32]);
+    let seller = public_account_id(&seller_key);
     fixed_execute(
         &mut env.state,
         env.pool,
@@ -139,7 +139,7 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
 fn signed_common_sells_weighted_seed_fee_surplus_isolation() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) =
         weighted_factory_env_with_trade_mode(true, None, lbp_core::TradeMode::BuyAndSell);
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
     let before = fixed_pool(&state, pool);
     state = state.with_public_accounts([token_holding(
         pool,
@@ -316,8 +316,8 @@ fn signed_common_sells_selected_depletion_and_scheduled_refill() {
 
 #[test]
 fn signed_common_sells_buy_only_wrapper_and_bare_pool_rejection() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let trader = public_account_id(&key);
     for weighted in [false, true] {
         let (mut state, pool) = if weighted {
             weighted_state(trader)
@@ -347,7 +347,7 @@ fn signed_common_sells_buy_only_wrapper_and_bare_pool_rejection() {
         let mut direct = transaction.message.clone();
         direct.execution.root.to = Actor::new(pool, LBP);
         direct.execution.root.message = borsh::to_vec(&sell).unwrap();
-        let witnesses = WitnessSet::for_message(&direct, &[&key]);
+        let witnesses = test_witnesses(&direct, &[&key]);
         let saved = state.clone();
         assert!(
             matches!(state.transition_from_public_transaction(&PublicTransaction::new(direct, witnesses), 1, 100_000),
@@ -359,8 +359,8 @@ fn signed_common_sells_buy_only_wrapper_and_bare_pool_rejection() {
 
 #[test]
 fn signed_common_sells_controls_and_late_credit_rollback() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let trader = public_account_id(&key);
     for weighted in [false, true] {
         let (state, pool) = if weighted {
             weighted_state(trader)
@@ -472,7 +472,7 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
                     333,
                 )
             };
-        let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let creator = public_account_id(&key);
         let initial = fixed_pool(&state, pool);
         assert_eq!(initial.sell_fee_bps, retained_bps);
         let quote = lbp_core::quote_trade(
@@ -694,7 +694,7 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
 #[test]
 fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
     let (mut state, pool, key) = curve_event_env_with_sell_fee(Some(200), 777);
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let trader = public_account_id(&key);
     let read = |state: &V03State| {
         PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE)).unwrap()
     };

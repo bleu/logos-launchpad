@@ -426,7 +426,7 @@ fn one_step_adapter_initialization_selects_curve_and_rejects_reinitialization() 
     let input = ReceiveInput {
         receiver: Actor::new(compute_graduation_pda(id(9), factory.account_id), id(9)),
         from: None,
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: state.into(),
         message: borsh::to_vec(&AdapterMessage::Initialize {
             factory_program_id: id(7),

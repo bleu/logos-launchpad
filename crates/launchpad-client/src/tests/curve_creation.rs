@@ -181,7 +181,13 @@ fn factory_launch_builds_derived_accounts_and_creator_authorization() {
         call.destination,
         Actor::new(factory_pool_addresses(sale()).factory, FACTORY_PROGRAM_ID)
     );
-    assert_eq!(call.signer_accounts, [creator]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(creator, FACTORY_PROGRAM_ID),
+            Actor::new(creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     let role = factory_core::compute_curve_creator_role_pda(
         sale().namespace,
         FACTORY_PROGRAM_ID,
@@ -316,7 +322,13 @@ fn creation_and_trade_builders_use_one_factory_sale_context() {
     );
     assert_eq!(exact_output.destination, exact_input.destination);
     assert_eq!(sell.destination, exact_input.destination);
-    assert_eq!(exact_output.signer_accounts, [participant]);
+    assert_eq!(
+        exact_output.signer_grants(),
+        [
+            Actor::new(participant, CURVE_PROGRAM_ID),
+            Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+        ]
+    );
 }
 
 #[test]

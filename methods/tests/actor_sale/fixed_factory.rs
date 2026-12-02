@@ -6,7 +6,7 @@ pub(super) struct FixedFactoryEnv {
     pub(super) pool: AccountId,
     pub(super) launch: AccountId,
     pub(super) escrow: AccountId,
-    pub(super) key: PrivateKey,
+    pub(super) key: PublicAccountSecret,
     pub(super) actors: Vec<Actor>,
     pub(super) salt: [u8; 32],
     pub(super) path: curve_core::MembershipPath,
@@ -14,7 +14,7 @@ pub(super) struct FixedFactoryEnv {
 
 impl FixedFactoryEnv {
     pub(super) fn creator(&self) -> AccountId {
-        AccountId::from(&PublicKey::new_from_private_key(&self.key))
+        public_account_id(&self.key)
     }
 
     pub(super) fn execute(
@@ -208,8 +208,8 @@ pub(super) fn fixed_factory_env_with_reserve(
     graduation_reserve: u128,
 ) -> FixedFactoryEnv {
     const FACTORY: AccountId = AccountId::new([17; 32]);
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let creator = public_account_id(&key);
     let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
     let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
@@ -221,6 +221,7 @@ pub(super) fn fixed_factory_env_with_reserve(
     let mut state = fixed_config(
         clock_state(
             V03State::new()
+                .with_zone(TEST_ZONE)
                 .with_programs_at(
                     [
                         (
@@ -285,10 +286,7 @@ pub(super) fn fixed_factory_env_with_reserve(
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
         Actor::new(launch, TOKEN_PROGRAM_ACCOUNT_ID),
         Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
-        Actor::new(
-            clock_core::CLOCK_PROGRAM_ACCOUNT_ID,
-            clock_core::clock_account_id(),
-        ),
+        clock_core::clock_actor(),
     ];
     for owner in [factory, mint, escrow, pool, creator, role, launch] {
         actors.extend([
@@ -414,7 +412,10 @@ pub(super) fn fixed_settlement_env(end: Option<u64>) -> FixedFactoryEnv {
     for (definition, amount) in [(COLLATERAL, 41), (env.launch, 7)] {
         let message = Message::try_new(
             Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-            env.actors.clone(),
+            declarations(
+                env.actors.iter().copied(),
+                &[Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID)],
+            ),
             BTreeMap::from([(creator, env.state.get_account_by_id(creator).nonce)]),
             token::Message::Transfer {
                 definition,
@@ -423,7 +424,7 @@ pub(super) fn fixed_settlement_env(end: Option<u64>) -> FixedFactoryEnv {
             },
         )
         .unwrap();
-        let witnesses = WitnessSet::for_message(&message, &[&env.key]);
+        let witnesses = test_witnesses(&message, &[&env.key]);
         env.state
             .transition_from_public_transaction(
                 &PublicTransaction::new(message, witnesses),

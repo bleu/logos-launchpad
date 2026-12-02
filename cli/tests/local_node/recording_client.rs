@@ -84,6 +84,10 @@ impl<C: WalletSequencerClient> WalletSequencerClient for RecordingClient<C> {
         self.inner.send_transaction(tx).await.map_err(Into::into)
     }
 
+    async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
+        self.inner.get_zone_id().await.map_err(Into::into)
+    }
+
     async fn get_block(&self, block_id: BlockId) -> Result<Option<Block>, Self::Error> {
         self.inner.get_block(block_id).await.map_err(Into::into)
     }

@@ -185,6 +185,22 @@ fn emergency_transfer_has_a_separate_successor_on_wire() {
 }
 
 #[test]
+fn role_forward_keeps_the_target_program_and_message_on_wire() {
+    assert_wire(
+        lez_compat_core::authority::Message::Forward {
+            program: AccountId::new([1; 32]),
+            message: vec![2, 3],
+        },
+        concat!(
+            "0e",
+            "0101010101010101010101010101010101010101010101010101010101010101",
+            "02000000",
+            "0203"
+        ),
+    );
+}
+
+#[test]
 fn role_transfer_to_a_pda_keeps_owner_program_and_seed_on_wire() {
     assert_wire(
         lez_compat_core::authority::Message::TransferPda {

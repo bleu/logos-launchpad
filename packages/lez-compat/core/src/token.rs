@@ -173,7 +173,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             definition,
             callback,
         } => {
-            if !input.is_authorized {
+            if !input.is_authorized() {
                 return Err(Error::Unauthorized);
             }
             let owner = input.receiver.account_id;
@@ -228,7 +228,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             ))
         }
         Message::Burn { definition, amount } => {
-            if !input.is_authorized {
+            if !input.is_authorized() {
                 return Err(Error::Unauthorized);
             }
             let owner = input.receiver.account_id;
@@ -314,7 +314,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             ))
         }
         Message::Mint { recipient, amount } => {
-            if !input.is_authorized {
+            if !input.is_authorized() {
                 return Err(Error::Unauthorized);
             }
             let TokenState::Definition {
@@ -357,7 +357,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             recipient,
             metadata,
         } => {
-            if !input.is_authorized {
+            if !input.is_authorized() {
                 return Err(Error::Unauthorized);
             }
             if !input.pre_state.is_empty() {
@@ -433,7 +433,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             recipient,
             amount,
         } => {
-            if !input.is_authorized {
+            if !input.is_authorized() {
                 return Err(Error::Unauthorized);
             }
             let owner = input.receiver.account_id;

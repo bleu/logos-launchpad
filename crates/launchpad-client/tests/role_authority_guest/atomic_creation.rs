@@ -1,6 +1,6 @@
 use crate::fixture::{
-    COLLATERAL, CURVE, FACTORY, FactoryFixture, SALT, account, balance, factory_fixture, guest,
-    holding, id, key,
+    COLLATERAL, CURVE, FACTORY, FactoryFixture, SALT, account, balance, declare_mentions,
+    factory_fixture, guest, holding, id, key,
 };
 use factory_core::{
     CreationStage, GraduationPolicy, LbpCreationStage, LbpLaunchState, Message as FactoryMessage,
@@ -10,9 +10,11 @@ use launchpad_client::{
     build_create_sale_invocation, build_create_weighted_invocation,
 };
 use lee::{
-    AccountId, PrivateKey, PublicTransaction, V03State,
-    public_transaction::{Message, WitnessSet},
+    AccountId, PublicTransaction, V03State,
+    public_transaction::Message,
+    test_utils::{TestSigner, witness_for_zone},
 };
+use lee_core::signing_key::signature_program_id;
 use lez_compat_core::token::{TokenKind, TokenState};
 use std::collections::BTreeMap;
 
@@ -21,11 +23,11 @@ const CYCLE_BUDGET: u64 = 10_000_000;
 
 fn signed_create<I: borsh::BorshSerialize>(
     state: &V03State,
-    signer: &PrivateKey,
+    signer: &TestSigner,
     call: &PublicInvocation<I>,
 ) -> PublicTransaction {
     let creator = id(signer);
-    assert_eq!(call.signer_accounts, [creator]);
+    assert_eq!(call.required_signers().collect::<Vec<_>>(), [creator]);
     let mentions = call.account_mentions();
     let evidence = mentions
         .iter()
@@ -45,7 +47,7 @@ fn signed_create<I: borsh::BorshSerialize>(
     let message = Message::new(
         call.destination,
         call.message_bytes().unwrap(),
-        mentions.iter().map(|mention| mention.actor()),
+        declare_mentions(&mentions),
         BTreeMap::from([(creator, nonce)]),
         Some(lee::FeeDeclaration::new(
             creator,
@@ -55,7 +57,7 @@ fn signed_create<I: borsh::BorshSerialize>(
         )),
         evidence,
     );
-    let witnesses = WitnessSet::for_message(&message, &[signer]);
+    let witnesses = witness_for_zone(&message, &state.zone(), &[signer]);
     PublicTransaction::new(message, witnesses)
 }
 
@@ -79,7 +81,7 @@ fn meter_create(
 
 fn execute_create<I: borsh::BorshSerialize>(
     state: &mut V03State,
-    signer: &PrivateKey,
+    signer: &TestSigner,
     call: &PublicInvocation<I>,
     timestamp_ms: u64,
 ) -> u64 {
@@ -99,7 +101,7 @@ fn execute_create<I: borsh::BorshSerialize>(
 
 fn assert_create_reverts(
     state: &mut V03State,
-    signer: &PrivateKey,
+    signer: &TestSigner,
     call: &PublicInvocation<FactoryMessage>,
     timestamp_ms: u64,
     reason: &str,
@@ -114,13 +116,15 @@ fn assert_create_reverts(
     let creator = id(signer);
     let mut signer_account = state.get_account_by_id(creator);
     signer_account.nonce.0 += 1;
+    let next_key = signer.key_state(signer_account.nonce);
+    let signer_account = signer_account.with_actor_state(signature_program_id(), next_key.encode());
     let expected = state
         .clone()
         .with_public_accounts([(creator, signer_account)]);
     assert!(state.apply_state_diff(diff).unwrap().is_empty());
     assert!(
         *state == expected,
-        "reverted creation changed more than the signer nonce"
+        "reverted creation changed more than the signer's nonce and key"
     );
 }
 

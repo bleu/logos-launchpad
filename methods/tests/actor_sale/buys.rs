@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn weighted_accuracy_and_vault_overflow_rejections_preserve_state_and_nonce() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (state, pool) = weighted_state(buyer);
     let mut sale = fixed_pool(&state, pool);
     if let lbp_core::PoolMode::Weighted {
@@ -56,8 +56,8 @@ fn weighted_accuracy_and_vault_overflow_rejections_preserve_state_and_nonce() {
 
 #[test]
 fn weighted_output_credit_failure_rolls_back_input_records_and_nonce() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (state, pool) = weighted_state(buyer);
     let mut state = state.with_public_accounts([account(
         holding(buyer, LAUNCH),
@@ -91,8 +91,8 @@ fn weighted_output_credit_failure_rolls_back_input_records_and_nonce() {
 #[test]
 fn fixed_price_buys_deduct_live_fees_before_pricing_and_collect_to_current_treasury() {
     use lbp_core::Message::{BuyExactInput, BuyExactOutput, CollectFees};
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = fixed_state(buyer, Some(200));
     fixed_execute(
         &mut state,
@@ -165,8 +165,8 @@ fn fixed_price_buys_deduct_live_fees_before_pricing_and_collect_to_current_treas
 #[test]
 fn fixed_price_without_end_checks_inclusion_start_and_stops_at_sellout() {
     use lbp_core::Message::{BuyExactInput, BuyExactOutput, CollectFees};
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = fixed_state(buyer, None);
     let transaction = fixed_transaction(
         &state,
@@ -234,8 +234,8 @@ fn fixed_price_without_end_checks_inclusion_start_and_stops_at_sellout() {
 #[test]
 fn fixed_price_fee_only_slippage_and_fee_consuming_dust_preserve_state_and_nonce() {
     use lbp_core::Message::{BuyExactInput, BuyExactOutput};
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = fixed_state(buyer, None);
     fixed_rejected(
         &mut state,
@@ -280,8 +280,8 @@ fn fixed_price_fee_only_slippage_and_fee_consuming_dust_preserve_state_and_nonce
 #[test]
 fn fixed_price_deadline_slippage_and_frozen_buys_roll_back() {
     use lbp_core::Message::{BuyExactInput, BuyExactOutput};
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = fixed_state(buyer, Some(200));
     fixed_rejected(
         &mut state,
@@ -353,8 +353,8 @@ fn fixed_price_deadline_slippage_and_frozen_buys_roll_back() {
 
 #[test]
 fn fixed_price_output_transfer_failure_rolls_back_input_and_nonce() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (state, pool) = fixed_state(buyer, None);
     let mut state = state.with_public_accounts([account(
         holding(buyer, LAUNCH),
@@ -395,10 +395,10 @@ fn fixed_price_output_transfer_failure_rolls_back_input_and_nonce() {
 fn timed_buy_uses_native_milliseconds_and_execution_deadline() {
     const BUILT_AT: u64 = 1_792_665_600;
     const DEADLINE: u64 = BUILT_AT + 60;
-    let alice_key = PrivateKey::try_new([21; 32]).unwrap();
-    let bob_key = PrivateKey::try_new([22; 32]).unwrap();
-    let alice = AccountId::from(&PublicKey::new_from_private_key(&alice_key));
-    let bob = AccountId::from(&PublicKey::new_from_private_key(&bob_key));
+    let alice_key = PublicAccountSecret::new([21; 32]);
+    let bob_key = PublicAccountSecret::new([22; 32]);
+    let alice = public_account_id(&alice_key);
+    let bob = public_account_id(&bob_key);
     let (state, pool) = seeded_state(alice, bob, Some(DEADLINE));
     let state = clock_state(state, BUILT_AT * 1_000);
     let transaction = buy_transaction(&state, pool, &alice_key, 200, BUILT_AT);
@@ -433,10 +433,10 @@ fn timed_buy_uses_native_milliseconds_and_execution_deadline() {
 
 #[test]
 fn trader_execute_requires_native_authority_and_a_fresh_signed_purchase() {
-    let key = PrivateKey::try_new([21; 32]).unwrap();
-    let other_key = PrivateKey::try_new([22; 32]).unwrap();
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
-    let other = AccountId::from(&PublicKey::new_from_private_key(&other_key));
+    let key = PublicAccountSecret::new([21; 32]);
+    let other_key = PublicAccountSecret::new([22; 32]);
+    let trader = public_account_id(&key);
+    let other = public_account_id(&other_key);
     let (state, pool) = seeded_state(trader, other, None);
     let valid = buy_transaction(&state, pool, &key, 200, 1);
     let reject = |transaction: PublicTransaction| {
@@ -450,15 +450,15 @@ fn trader_execute_requires_native_authority_and_a_fresh_signed_purchase() {
     };
     reject(PublicTransaction::new(
         valid.message.clone(),
-        WitnessSet::for_message(&valid.message, &[&other_key]),
+        test_witnesses(&valid.message, &[&other_key]),
     ));
     reject(PublicTransaction::new(
         valid.message.clone(),
-        WitnessSet::for_message(&valid.message, &[]),
+        test_witnesses(&valid.message, &[]),
     ));
     let unsigned = Message::try_new(
         Actor::new(trader, CURVE),
-        valid.message.public_context.actors.clone(),
+        declarations(valid.message.public_context.actors.keys().copied(), &[]),
         BTreeMap::new(),
         CurveMessage::Execute {
             pool,
@@ -475,12 +475,10 @@ fn trader_execute_requires_native_authority_and_a_fresh_signed_purchase() {
     let mut admitted = unsigned.clone();
     admitted
         .admission_evidence
-        .push(lee::PublicAccountEvidence::Key(
-            PublicKey::new_from_private_key(&key),
-        ));
+        .push(lee::PublicAccountEvidence::Key(initial_key(&key)));
     reject(PublicTransaction::new(
         admitted.clone(),
-        WitnessSet::for_message(&admitted, &[]),
+        test_witnesses(&admitted, &[]),
     ));
     let seed = lee_core::program::PdaSeed::new([31; 32]);
     let pda = AccountId::for_public_pda(&CURVE, &seed);
@@ -489,7 +487,7 @@ fn trader_execute_requires_native_authority_and_a_fresh_signed_purchase() {
     delegated
         .public_context
         .actors
-        .insert(Actor::new(pda, CURVE));
+        .insert(Actor::new(pda, CURVE), Authority::None);
     delegated
         .admission_evidence
         .push(lee::PublicAccountEvidence::Pda {
@@ -498,7 +496,7 @@ fn trader_execute_requires_native_authority_and_a_fresh_signed_purchase() {
         });
     reject(PublicTransaction::new(
         delegated.clone(),
-        WitnessSet::for_message(&delegated, &[]),
+        test_witnesses(&delegated, &[]),
     ));
     let mut changed = valid.clone();
     changed.message.execution.root.message = borsh::to_vec(&CurveMessage::Execute {
@@ -523,7 +521,7 @@ fn trader_execute_requires_native_authority_and_a_fresh_signed_purchase() {
         now: 1,
     })
     .unwrap();
-    let witnesses = WitnessSet::for_message(&direct, &[&key]);
+    let witnesses = test_witnesses(&direct, &[&key]);
     reject(PublicTransaction::new(direct, witnesses));
     let mut successful = state;
     successful
@@ -546,11 +544,28 @@ fn trader_execute_requires_native_authority_and_a_fresh_signed_purchase() {
 
 #[test]
 fn exact_output_buy_executes_real_curve_and_token_guests() {
-    let alice_key = PrivateKey::try_new([21; 32]).unwrap();
-    let bob_key = PrivateKey::try_new([22; 32]).unwrap();
-    let alice = AccountId::from(&PublicKey::new_from_private_key(&alice_key));
-    let bob = AccountId::from(&PublicKey::new_from_private_key(&bob_key));
+    let alice_key = PublicAccountSecret::new([21; 32]);
+    let bob_key = PublicAccountSecret::new([22; 32]);
+    let alice = public_account_id(&alice_key);
+    let bob = public_account_id(&bob_key);
     let (mut state, pool) = seeded_state(alice, bob, None);
+    let before = state.clone();
+    let mut message = buy_transaction(&state, pool, &alice_key, 200, 1).message;
+    message
+        .public_context
+        .actors
+        .insert(Actor::new(alice, TOKEN_PROGRAM_ACCOUNT_ID), Authority::None);
+    let witnesses = test_witnesses(&message, &[&alice_key]);
+    let transaction = PublicTransaction::new(message, witnesses);
+    let rejected = state.transition_from_public_transaction(&transaction, 1, 1_000);
+    assert!(
+        matches!(rejected, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Unauthorized"))
+    );
+    assert!(
+        state == before,
+        "buy without the token grant changed runtime state"
+    );
+
     buy(&mut state, pool, &alice_key, 200).unwrap();
     assert_eq!(balance(&state, alice, LAUNCH), 1_000);
     assert_eq!(balance(&state, alice, COLLATERAL), 88);
@@ -582,8 +597,8 @@ fn exact_output_buy_executes_real_curve_and_token_guests() {
 
 #[test]
 fn weighted_buy_limits_accept_equality_and_reject_one_beyond() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (state, pool) = weighted_state(buyer);
     for (equal, beyond, output, input) in [
         (
@@ -637,8 +652,8 @@ fn weighted_buy_limits_accept_equality_and_reject_one_beyond() {
 #[test]
 fn lbp_buys_reject_invalid_saved_ending_matrix_without_factory_checks() {
     use curve_core::EndingPolicy;
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     for weighted in [false, true] {
         let (state, pool) = if weighted {
             weighted_state(buyer)
@@ -720,8 +735,8 @@ fn lbp_buys_reject_invalid_saved_ending_matrix_without_factory_checks() {
 
 #[test]
 fn weighted_buys_reject_unbacked_claims_and_mismatched_pricing_records() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (state, pool) = weighted_state(buyer);
     for mismatch in [false, true] {
         let mut sale = fixed_pool(&state, pool);
@@ -765,8 +780,8 @@ fn weighted_buys_reject_unbacked_claims_and_mismatched_pricing_records() {
 #[test]
 fn block_ceiling_signed_buys_share_allowance_and_failed_transfers_roll_back() {
     for weighted in [false, true] {
-        let key = PrivateKey::try_new([23; 32]).unwrap();
-        let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let key = PublicAccountSecret::new([23; 32]);
+        let buyer = public_account_id(&key);
         let (mut state, pool) = if weighted {
             weighted_state(buyer)
         } else {

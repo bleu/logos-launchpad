@@ -22,7 +22,7 @@ fn poke_at(
     let input = ReceiveInput {
         receiver: input.receiver,
         from: Some(source),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.unwrap(),
         message: borsh::to_vec(&clock_core::Reply::Timestamp(timestamp_ms)).unwrap(),
     };
@@ -157,7 +157,7 @@ fn poke_rejects_unfunded_pool() {
             id(8),
         ),
         from: Some(Actor::new(id(99), id(8))),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: borsh::to_vec(&state).unwrap().into(),
         message: borsh::to_vec(&Message::PokeWeighted).unwrap(),
     };
@@ -374,7 +374,7 @@ fn pending_poke_rechecks_saved_policy_and_schedule_before_clock_reply() {
         let callback = ReceiveInput {
             receiver: input.receiver,
             from: Some(lbp_core::pricing_clock::actor()),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: borsh::to_vec(&(*b"LZLBPOKE", state)).unwrap().into(),
             message: borsh::to_vec(&clock_core::Reply::Timestamp(1_500_000)).unwrap(),
         };

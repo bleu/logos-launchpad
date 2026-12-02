@@ -1,6 +1,9 @@
 use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
 use lbp_core::Message;
-use lee::AccountId;
+use lee::{
+    AccountId, SignedTransaction as _, V03State, authenticate_transaction_at_head,
+    signature::{PublicAccountSecret, public_account_id},
+};
 use lee_core::account::Actor;
 use lez_compat_core::token::{self, TokenKind, TokenState};
 use wallet::WalletSequencerClient;
@@ -14,7 +17,7 @@ use crate::{
 
 use super::{
     fixtures::{lbp_sale, pool_snapshot, valid_lbp_factory_state},
-    launchpad_transport::{FixtureTransport, write_wallet},
+    launchpad_transport::{FixtureTransport, TEST_ZONE, write_wallet},
     lbp_fixture::funded_pool,
 };
 
@@ -46,8 +49,7 @@ async fn submit_lbp_buy(weighted: bool, trade: Trade, limit: u128) -> (Message, 
     } else {
         SaleSelection::FixedPrice(sale)
     };
-    let key = lee::PrivateKey::try_new([1; 32]).unwrap();
-    let approved = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let approved = public_account_id(&PublicAccountSecret::new([1; 32]));
     let bundle = AllowlistBundle::build(selection, &[approved.to_string()]).unwrap();
     let mut launch = valid_lbp_factory_state(weighted);
     launch.buy_policy = BuyPolicy::Allowlist(bundle.policy);
@@ -152,6 +154,8 @@ async fn submit_lbp_buy(weighted: bool, trade: Trade, limit: u128) -> (Message, 
         panic!("expected a signed public transaction");
     };
     assert_eq!(tx.check_stateless().unwrap(), [approved]);
+    let head = V03State::new().with_zone(TEST_ZONE);
+    authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
     let Message::Execute { pool, instruction } =
         borsh::from_slice(tx.message.execution.root.message.as_ref()).unwrap()
     else {

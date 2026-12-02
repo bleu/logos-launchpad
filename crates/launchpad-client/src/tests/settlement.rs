@@ -56,7 +56,13 @@ fn creator_claim_uses_factory_escrow_and_derived_recipient_ata() {
     let a = factory_pool_addresses(sale());
     let call = build_claim_creator_allocation_invocation(sale(), creator, 0);
     assert_eq!(call.destination, Actor::new(a.factory, FACTORY_PROGRAM_ID));
-    assert_eq!(call.signer_accounts, [creator]);
+    assert_eq!(
+        call.signer_grants(),
+        [Actor::new(
+            creator,
+            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+        )]
+    );
     assert!(call.actors.contains(&token_actor(associated_token_account(
         a.creator_escrow,
         a.token_definition
@@ -106,8 +112,20 @@ fn settlement_builders_use_factory_actor_and_creator_signature() {
     let withdrawal =
         build_withdraw_factory_proceeds_invocation(sale(), creator, AccountId::new([4; 32]), 0);
     assert_eq!(claim.destination, withdrawal.destination);
-    assert_eq!(claim.signer_accounts, [creator]);
-    assert_eq!(withdrawal.signer_accounts, [creator]);
+    assert_eq!(
+        claim.signer_grants(),
+        [Actor::new(
+            creator,
+            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+        )]
+    );
+    assert_eq!(
+        withdrawal.signer_grants(),
+        [Actor::new(
+            creator,
+            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+        )]
+    );
 }
 
 #[test]
@@ -121,7 +139,7 @@ fn collection_is_unsigned_and_factory_withdrawal_removes_duplicate_treasury_ata(
         sale().collateral_definition,
         creator,
     );
-    assert!(collection.signer_accounts.is_empty());
+    assert!(collection.signer_grants().is_empty());
     assert_eq!(collection.destination, Actor::new(pool, CURVE_PROGRAM_ID));
     assert!(
         collection
@@ -159,7 +177,7 @@ fn collection_builder_omits_the_treasury_when_it_is_the_pool_vault() {
             .collect::<std::collections::HashSet<_>>()
             .len()
     );
-    assert!(call.signer_accounts.is_empty());
+    assert!(call.signer_grants().is_empty());
     assert_eq!(call.instruction, curve_core::Message::CollectFees);
 }
 
@@ -170,7 +188,13 @@ fn factory_withdrawal_routes_reserves_through_factory_policy() {
     let call =
         build_withdraw_factory_proceeds_invocation(sale(), creator, AccountId::new([4; 32]), 0);
     assert_eq!(call.destination, Actor::new(a.factory, FACTORY_PROGRAM_ID));
-    assert_eq!(call.signer_accounts, [creator]);
+    assert_eq!(
+        call.signer_grants(),
+        [Actor::new(
+            creator,
+            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+        )]
+    );
     assert_eq!(
         call.instruction,
         factory_core::Message::WithdrawFactoryProceeds { creator, now: 0 }

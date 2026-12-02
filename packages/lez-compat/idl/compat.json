@@ -210,6 +210,20 @@
             "fields": [],
             "name": "Resolve",
             "tag": 13
+          },
+          {
+            "fields": [
+              {
+                "name": "program",
+                "type": "AccountId"
+              },
+              {
+                "name": "message",
+                "type": "Vec<u8>"
+              }
+            ],
+            "name": "Forward",
+            "tag": 14
           }
         ]
       },

@@ -1,9 +1,10 @@
 use lee::{
-    AccountId, Actor, PrivateKey, PublicKey, PublicTransaction, V03State,
+    AccountId, Actor, PublicTransaction, V03State,
     program::Program,
-    public_transaction::{Message, WitnessSet},
+    public_transaction::Message,
+    test_utils::{TestSigner, witness_for_zone},
 };
-use lee_core::account::Account;
+use lee_core::{account::Account, execution_state::Authority};
 use lez_compat_core::token::{self, TokenKind, TokenState};
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -15,6 +16,7 @@ pub(super) const SALT: [u8; 32] = [51; 32];
 pub(super) const LAUNCH: AccountId = AccountId::new([10; 32]);
 pub(super) const COLLATERAL: AccountId = AccountId::new([11; 32]);
 pub(super) const TREASURY: AccountId = AccountId::new([15; 32]);
+pub(super) const ZONE: [u8; 32] = [1; 32];
 
 pub(super) fn holding(owner: AccountId, definition: AccountId) -> Actor {
     Actor::new(token::holding_address(TOKEN, owner, definition), TOKEN)
@@ -41,7 +43,7 @@ pub(super) fn balance(state: &V03State, owner: AccountId, definition: AccountId)
     }
 }
 
-pub(super) fn base_state(namespace: &PrivateKey, holders: &[AccountId]) -> (V03State, Vec<Actor>) {
+pub(super) fn base_state(namespace: &TestSigner, holders: &[AccountId]) -> (V03State, Vec<Actor>) {
     let namespace_id = id(namespace);
     let mut actors = vec![
         Actor::new(namespace_id, CURVE),
@@ -51,10 +53,7 @@ pub(super) fn base_state(namespace: &PrivateKey, holders: &[AccountId]) -> (V03S
             curve_core::compute_admin_role(namespace_id, CURVE),
             AUTHORITY,
         ),
-        Actor::new(
-            clock_core::CLOCK_PROGRAM_ACCOUNT_ID,
-            clock_core::clock_account_id(),
-        ),
+        clock_core::clock_actor(),
     ];
     let mut accounts = vec![account(
         actors[4],
@@ -98,6 +97,7 @@ pub(super) fn base_state(namespace: &PrivateKey, holders: &[AccountId]) -> (V03S
     actors.sort();
     actors.dedup();
     let mut state = V03State::new()
+        .with_zone(ZONE)
         .with_programs_at(
             [
                 (CURVE, guest("LAUNCHPAD_CURVE_ELF")),
@@ -111,7 +111,13 @@ pub(super) fn base_state(namespace: &PrivateKey, holders: &[AccountId]) -> (V03S
     execute(
         &mut state,
         Actor::new(namespace_id, CURVE),
-        actors.clone(),
+        declare(
+            &actors,
+            &[
+                Actor::new(namespace_id, CURVE),
+                Actor::new(namespace_id, AUTHORITY),
+            ],
+        ),
         curve_core::Message::InitializeNamespace {
             namespace: namespace_id,
             protocol_fee_bps: 0,
@@ -127,7 +133,7 @@ pub(super) fn curve_call(
     state: &mut V03State,
     actors: &[Actor],
     pool: AccountId,
-    signer: &PrivateKey,
+    signer: &TestSigner,
     instruction: curve_core::Message,
 ) -> Result<(), lee::error::LeeError> {
     curve_call_at(state, actors, pool, signer, instruction, 1_000)
@@ -137,14 +143,39 @@ pub(super) fn curve_call_at(
     state: &mut V03State,
     actors: &[Actor],
     pool: AccountId,
-    signer: &PrivateKey,
+    signer: &TestSigner,
     instruction: curve_core::Message,
     inclusion_timestamp_ms: u64,
 ) -> Result<(), lee::error::LeeError> {
+    let signer_id = id(signer);
+    let receiver = Actor::new(signer_id, CURVE);
+    let mut grants = vec![receiver];
+    match &instruction {
+        curve_core::Message::CreatePool { defer_funding, .. } => {
+            grants.push(Actor::new(signer_id, AUTHORITY));
+            if !defer_funding {
+                grants.push(Actor::new(signer_id, TOKEN));
+            }
+        }
+        curve_core::Message::ActivatePool { .. } => grants.extend([
+            Actor::new(signer_id, AUTHORITY),
+            Actor::new(signer_id, TOKEN),
+        ]),
+        curve_core::Message::ClosePool { .. }
+        | curve_core::Message::SetPaused { .. }
+        | curve_core::Message::WithdrawReserves { .. } => {
+            grants.push(Actor::new(signer_id, AUTHORITY));
+        }
+        curve_core::Message::SwapExactInput { .. }
+        | curve_core::Message::SwapExactOutput { .. } => {
+            grants.push(Actor::new(signer_id, TOKEN));
+        }
+        _ => {}
+    }
     execute_at(
         state,
-        Actor::new(id(signer), CURVE),
-        actors.to_vec(),
+        receiver,
+        declare(actors, &grants),
         curve_core::Message::Execute {
             pool,
             instruction: Box::new(instruction),
@@ -171,12 +202,41 @@ pub(super) fn rejected_without_changes(
     );
 }
 
-pub(super) fn key(byte: u8) -> PrivateKey {
-    PrivateKey::try_new([byte; 32]).unwrap()
+pub(super) fn key(byte: u8) -> TestSigner {
+    TestSigner::new(byte)
 }
 
-pub(super) fn id(key: &PrivateKey) -> AccountId {
-    AccountId::from(&PublicKey::new_from_private_key(key))
+pub(super) fn id(key: &TestSigner) -> AccountId {
+    key.account_id()
+}
+
+pub(super) fn declare(actors: &[Actor], grants: &[Actor]) -> Vec<(Actor, Authority)> {
+    actors
+        .iter()
+        .copied()
+        .filter(|actor| !grants.contains(actor))
+        .map(|actor| (actor, Authority::None))
+        .chain(
+            grants
+                .iter()
+                .copied()
+                .map(|actor| (actor, Authority::Signer)),
+        )
+        .collect()
+}
+
+pub(super) fn declare_mentions(mentions: &[wallet::AccountMention]) -> Vec<(Actor, Authority)> {
+    mentions
+        .iter()
+        .map(|mention| {
+            let authority = if mention.authorizes {
+                Authority::Signer
+            } else {
+                Authority::None
+            };
+            (mention.actor(), authority)
+        })
+        .collect()
 }
 
 pub(super) fn guest(variable: &str) -> Program {
@@ -191,9 +251,9 @@ pub(super) fn guest(variable: &str) -> Program {
 pub(super) fn execute(
     state: &mut V03State,
     receiver: Actor,
-    actors: Vec<Actor>,
+    actors: Vec<(Actor, Authority)>,
     instruction: impl borsh::BorshSerialize,
-    keys: &[&PrivateKey],
+    keys: &[&TestSigner],
 ) -> Result<(), lee::error::LeeError> {
     execute_at(state, receiver, actors, instruction, keys, 1_000)
 }
@@ -201,9 +261,9 @@ pub(super) fn execute(
 pub(super) fn execute_at(
     state: &mut V03State,
     receiver: Actor,
-    actors: Vec<Actor>,
+    actors: Vec<(Actor, Authority)>,
     instruction: impl borsh::BorshSerialize,
-    keys: &[&PrivateKey],
+    keys: &[&TestSigner],
     inclusion_timestamp_ms: u64,
 ) -> Result<(), lee::error::LeeError> {
     execute_with_evidence(
@@ -220,9 +280,9 @@ pub(super) fn execute_at(
 pub(super) fn execute_with_evidence(
     state: &mut V03State,
     receiver: Actor,
-    actors: Vec<Actor>,
+    actors: Vec<(Actor, Authority)>,
     instruction: impl borsh::BorshSerialize,
-    keys: &[&PrivateKey],
+    keys: &[&TestSigner],
     evidence: Vec<lee::PublicAccountEvidence>,
     inclusion_timestamp_ms: u64,
 ) -> Result<(), lee::error::LeeError> {
@@ -241,9 +301,9 @@ pub(super) fn execute_with_evidence(
 fn execute_with_evidence_events(
     state: &mut V03State,
     receiver: Actor,
-    actors: Vec<Actor>,
+    actors: Vec<(Actor, Authority)>,
     instruction: impl borsh::BorshSerialize,
-    keys: &[&PrivateKey],
+    keys: &[&TestSigner],
     evidence: Vec<lee::PublicAccountEvidence>,
     inclusion_timestamp_ms: u64,
 ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
@@ -253,7 +313,7 @@ fn execute_with_evidence_events(
         .collect::<BTreeMap<_, _>>();
     let mut message = Message::try_new(receiver, actors, nonces, instruction).unwrap();
     message.admission_evidence.extend(evidence);
-    let witnesses = WitnessSet::for_message(&message, keys);
+    let witnesses = witness_for_zone(&message, &state.zone(), keys);
     state.transition_from_public_transaction(
         &PublicTransaction::new(message, witnesses),
         1,
@@ -274,7 +334,7 @@ pub(super) struct FactoryFixture {
 impl FactoryFixture {
     pub(super) fn call(
         &mut self,
-        signer: &PrivateKey,
+        signer: &TestSigner,
         command: factory_core::Message,
     ) -> Result<(), lee::error::LeeError> {
         self.call_with_events(signer, command).map(|_| ())
@@ -282,13 +342,23 @@ impl FactoryFixture {
 
     pub(super) fn call_with_events(
         &mut self,
-        signer: &PrivateKey,
+        signer: &TestSigner,
         command: factory_core::Message,
     ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
+        let grants = match &command {
+            factory_core::Message::CreateFactoryPool { .. }
+            | factory_core::Message::ContinueCreation { .. }
+            | factory_core::Message::ClaimCreatorAllocation { .. }
+            | factory_core::Message::WithdrawFactoryProceeds { .. }
+            | factory_core::Message::SetPaused { .. } => {
+                vec![Actor::new(id(signer), AUTHORITY)]
+            }
+            _ => vec![],
+        };
         execute_with_evidence_events(
             &mut self.state,
             Actor::new(self.factory, FACTORY),
-            self.actors.clone(),
+            declare(&self.actors, &grants),
             command,
             &[signer],
             vec![lee::PublicAccountEvidence::Pda {

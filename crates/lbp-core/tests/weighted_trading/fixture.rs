@@ -41,7 +41,7 @@ pub(super) fn namespace_state() -> Vec<u8> {
     let input = ReceiveInput {
         receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
         from: Some(Actor::new(id(40), id(6))),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
             namespace: id(40),
@@ -74,7 +74,7 @@ pub(super) fn reply(
     ReceiveInput {
         receiver: input.receiver,
         from: Some(from),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.clone().unwrap(),
         message: borsh::to_vec(&lee_core::program::StateReply {
             state: bytes.into(),
@@ -112,7 +112,7 @@ pub(super) fn prepared() -> (ReceiveInput, lee_core::program::Response) {
             id(8),
         ),
         from: Some(Actor::new(factory, id(7))),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::PrepareWeighted {
             inputs: inputs.clone(),
@@ -135,7 +135,7 @@ pub(super) fn prepared() -> (ReceiveInput, lee_core::program::Response) {
     input = ReceiveInput {
         receiver: input.receiver,
         from: Some(clock_core::clock_actor()),
-        is_authorized: false,
+        grants: Default::default(),
         pre_state: response.post_state.unwrap(),
         message: borsh::to_vec(&clock_core::Reply::Timestamp(1_000_000)).unwrap(),
     };
@@ -172,7 +172,7 @@ pub(super) fn funded() -> (ReceiveInput, lbp_core::PoolAccount) {
         input = ReceiveInput {
             receiver: input.receiver,
             from: Some(clock_core::clock_actor()),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.unwrap(),
             message: borsh::to_vec(&clock_core::Reply::Timestamp(1_000_000)).unwrap(),
         };
@@ -195,9 +195,13 @@ pub(super) fn operation_at(
 ) -> Result<lee_core::program::Response, lbp_core::Error> {
     let collect = matches!(message, Message::CollectFees);
     let mut input = input.clone();
+    if !collect {
+        input.grants = [Actor::new(id(50), curve_core::TOKEN_PROGRAM_ACCOUNT_ID)].into();
+    }
     input.pre_state = borsh::to_vec(state).unwrap().into();
     input.message = borsh::to_vec(&message).unwrap();
     let mut response = handle(&input)?;
+    let commit = response.sync_messages.get(1).cloned();
     let values = [
         config,
         holding(input.receiver.account_id, id(42), balances[0]),
@@ -218,8 +222,9 @@ pub(super) fn operation_at(
         ),
     ];
     for bytes in values.into_iter().take(if collect { 2 } else { 4 }) {
-        let source = response.sync_messages.last().unwrap().to;
-        input = reply(&input, &response, source, bytes);
+        let call = &response.sync_messages[0];
+        assert!(call.grants.is_empty());
+        input = reply(&input, &response, call.to, bytes);
         response = handle(&input)?;
     }
     if !collect {
@@ -228,7 +233,7 @@ pub(super) fn operation_at(
         input = ReceiveInput {
             receiver: input.receiver,
             from: Some(source),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.unwrap(),
             message: borsh::to_vec(&clock_core::Reply::Timestamp(timestamp_ms)).unwrap(),
         };
@@ -249,11 +254,21 @@ pub(super) fn operation_at(
         input = ReceiveInput {
             receiver: input.receiver,
             from: Some(clock_core::clock_actor()),
-            is_authorized: false,
+            grants: Default::default(),
             pre_state: response.post_state.unwrap(),
             message: borsh::to_vec(&clock_core::Reply::BlockId(42)).unwrap(),
         };
         response = handle(&input)?;
+    }
+    if let Some(commit) = commit {
+        assert_eq!(commit.to, input.receiver);
+        return handle(&ReceiveInput {
+            receiver: commit.to,
+            from: Some(input.receiver),
+            grants: commit.grants,
+            pre_state: response.post_state.unwrap(),
+            message: commit.message,
+        });
     }
     Ok(response)
 }

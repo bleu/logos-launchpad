@@ -2,8 +2,8 @@ use super::*;
 
 #[test]
 fn weighted_clock_prices_at_saved_time_and_rejects_outside_sale() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (state, pool) = weighted_state(buyer);
     let mut sale = fixed_pool(&state, pool);
     if let lbp_core::PoolMode::Weighted {
@@ -41,8 +41,8 @@ fn weighted_clock_prices_at_saved_time_and_rejects_outside_sale() {
 
 #[test]
 fn weighted_inclusion_window_rejects_stale_clock_buys_and_preserves_state() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (state, pool) = weighted_state(buyer);
     for buy in [
         lbp_core::Message::BuyWeightedExactInput {
@@ -82,8 +82,8 @@ fn weighted_inclusion_window_rejects_stale_clock_buys_and_preserves_state() {
 #[test]
 fn weighted_collection_keeps_pricing_and_same_second_buys_use_current_reserves() {
     use lbp_core::Message::{BuyWeightedExactInput, BuyWeightedExactOutput, CollectFees};
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = weighted_state(buyer);
     fixed_execute(
         &mut state,
@@ -128,8 +128,8 @@ fn weighted_collection_keeps_pricing_and_same_second_buys_use_current_reserves()
 
 #[test]
 fn weighted_clock_failure_and_freeze_preserve_state() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (state, pool) = weighted_state(buyer);
     let buy = lbp_core::Message::BuyWeightedExactInput {
         membership: None,
@@ -157,7 +157,7 @@ fn weighted_clock_failure_and_freeze_preserve_state() {
 #[test]
 fn weighted_stale_clock_at_inclusion_boundary_preserves_state() {
     let (state, _factory, pool, _launch, _escrow, key, _actors, _salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
 
     // Build a transaction with pricing time inside window but test inclusion time outside
     let buy = lbp_core::Message::BuyWeightedExactInput {
@@ -201,8 +201,8 @@ fn weighted_stale_clock_at_inclusion_boundary_preserves_state() {
 
 #[test]
 fn upstream_clock_tick_changes_weighted_price_and_preserves_inclusion_deadline() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = weighted_state(buyer);
     let mut sale = fixed_pool(&state, pool);
     if let lbp_core::PoolMode::Weighted {
@@ -258,12 +258,12 @@ fn poke_transaction(state: &V03State, pool: AccountId) -> PublicTransaction {
     ];
     let message = Message::try_new(
         Actor::new(pool, LBP),
-        actors,
+        declarations(actors, &[]),
         BTreeMap::new(),
         lbp_core::Message::PokeWeighted,
     )
     .unwrap();
-    let witnesses = WitnessSet::for_message(&message, &[]);
+    let witnesses = test_witnesses(&message, &[]);
     PublicTransaction::new(message, witnesses)
 }
 
@@ -294,8 +294,8 @@ fn checkpoint_of(state: &V03State, pool: AccountId) -> (u64, u128) {
 
 #[test]
 fn guest_poke_records_checkpoint_permissionlessly() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = weighted_state(buyer);
     assert_eq!(checkpoint_of(&state, pool), (0, 0));
     // Clock is at 100_000ms = 100s (set in fixed_state). Inclusion time within sale window.
@@ -307,8 +307,8 @@ fn guest_poke_records_checkpoint_permissionlessly() {
 
 #[test]
 fn upstream_clock_ticks_advance_poke_checkpoints_once_per_second() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = weighted_state(buyer);
     for (timestamp, block, expected_events) in [
         (100_000, 1, 1),
@@ -334,8 +334,8 @@ fn upstream_clock_ticks_advance_poke_checkpoints_once_per_second() {
 
 #[test]
 fn guest_buy_updates_checkpoint_and_poke_is_idempotent() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let buyer = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let buyer = public_account_id(&key);
     let (mut state, pool) = weighted_state(buyer);
     let transaction = fixed_transaction(
         &state,
@@ -393,7 +393,7 @@ fn guest_buy_updates_checkpoint_and_poke_is_idempotent() {
 #[test]
 fn guest_poke_in_settlement_flow() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
     poke_execute_at(&mut state, pool, 150_000).unwrap();
     let (time, _) = checkpoint_of(&state, pool);
     assert_eq!(time, 150);

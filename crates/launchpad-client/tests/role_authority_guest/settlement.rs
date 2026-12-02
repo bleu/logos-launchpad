@@ -1,17 +1,13 @@
 use crate::fixture::{
     AUTHORITY, COLLATERAL, CURVE, FACTORY, FactoryFixture, SALT, TOKEN, TREASURY, balance,
-    curve_call, execute, factory_fixture, guest, holding, id, key,
+    curve_call, declare, execute, execute_with_evidence, factory_fixture, guest, holding, id, key,
 };
-use lee::{
-    AccountId, Actor, PublicTransaction,
-    public_transaction::{Message, WitnessSet},
-};
+use lee::{AccountId, Actor};
 use lee_core::program::TransactionEvent;
 use lez_compat_core::{
     authority,
     token::{self, TokenState},
 };
-use std::collections::BTreeMap;
 
 #[path = "settlement/faults.rs"]
 mod faults;
@@ -53,8 +49,14 @@ fn closed_sale(
         .extend([holding(TREASURY, COLLATERAL), Actor::new(TREASURY, TOKEN)]);
     execute(
         &mut fixture.state,
-        Actor::new(id(&key(47)), CURVE),
-        fixture.actors.clone(),
+        Actor::new(fixture.namespace, CURVE),
+        declare(
+            &fixture.actors,
+            &[
+                Actor::new(fixture.namespace, CURVE),
+                Actor::new(fixture.namespace, AUTHORITY),
+            ],
+        ),
         curve_core::Message::UpdateFee {
             namespace: fixture.namespace,
             protocol_fee_bps: 1_000,
@@ -101,7 +103,7 @@ fn closed_sale(
         execute(
             &mut fixture.state,
             Actor::new(fixture.definition, TOKEN),
-            fixture.actors.clone(),
+            declare(&fixture.actors, &[]),
             token::Message::Initialize { owner },
             &[],
         )
@@ -110,7 +112,7 @@ fn closed_sale(
     execute(
         &mut fixture.state,
         Actor::new(COLLATERAL, TOKEN),
-        fixture.actors.clone(),
+        declare(&fixture.actors, &[]),
         token::Message::Initialize { owner: TREASURY },
         &[],
     )
@@ -182,36 +184,23 @@ fn initialize_adapter(
         holding(adapter, COLLATERAL),
     ]);
     let signer = key(49);
-    let mut message = Message::try_new(
+    execute_with_evidence(
+        &mut fixture.state,
         Actor::new(adapter, ADAPTER),
-        fixture.actors.clone(),
-        BTreeMap::from([(
-            id(&signer),
-            fixture.state.get_account_by_id(id(&signer)).nonce,
-        )]),
+        declare(&fixture.actors, &[]),
         factory_core::AdapterMessage::Initialize {
             factory_program_id: FACTORY,
             namespace: fixture.namespace,
             launch_salt: SALT,
             accepted_intent: kind,
         },
-    )
-    .unwrap();
-    message
-        .admission_evidence
-        .push(lee::PublicAccountEvidence::Pda {
+        &[&signer],
+        vec![lee::PublicAccountEvidence::Pda {
             program: ADAPTER,
             seed: factory_core::compute_graduation_seed(fixture.factory),
-        });
-    let witnesses = WitnessSet::for_message(&message, &[&signer]);
-    fixture
-        .state
-        .transition_from_public_transaction(
-            &PublicTransaction::new(message, witnesses),
-            1,
-            fixture.inclusion_timestamp_ms,
-        )
-        .map(|_| ())
+        }],
+        fixture.inclusion_timestamp_ms,
+    )
 }
 
 fn manual(fixture: &mut FactoryFixture) -> Result<(), lee::error::LeeError> {
@@ -450,7 +439,7 @@ fn settlement_adapter_initializes_once_with_required_kind() {
         let result = execute(
             &mut fixture.state,
             Actor::new(adapter, ADAPTER),
-            fixture.actors.clone(),
+            declare(&fixture.actors, &[]),
             initialize.clone(),
             &[&key(49)],
         );
@@ -500,7 +489,13 @@ fn settlement_graduation_resolves_transferred_creator_and_rejects_old_hint() {
     execute(
         &mut fixture.state,
         Actor::new(id(&former), AUTHORITY),
-        fixture.actors.clone(),
+        declare(
+            &fixture.actors,
+            &[
+                Actor::new(id(&former), AUTHORITY),
+                Actor::new(id(&successor), AUTHORITY),
+            ],
+        ),
         authority::Message::Transfer {
             role: factory_core::compute_curve_creator_role_pda(fixture.namespace, FACTORY, SALT),
             successor: id(&successor),
@@ -545,7 +540,7 @@ fn settlement_while_frozen_keeps_creator_checks_and_completes_fees_and_payouts()
     execute(
         &mut fixture.state,
         Actor::new(id(&emergency), CURVE),
-        fixture.actors.clone(),
+        declare(&fixture.actors, &[Actor::new(id(&emergency), CURVE)]),
         curve_core::Message::SetFrozen {
             namespace: fixture.namespace,
             frozen: true,

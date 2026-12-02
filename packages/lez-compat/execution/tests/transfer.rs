@@ -1,33 +1,54 @@
 use lee::{
-    AccountId, Actor, PrivateKey, PublicKey, PublicTransaction, V03State,
+    AccountId, Actor, Authority, PublicTransaction, V03State,
     program::Program,
     public_transaction::{Message, WitnessSet},
+    signature::{PublicAccountSecret, Signer, public_account_id},
 };
-use lee_core::account::Nonce;
-use lez_compat_core::token::{self, Message as TokenMessage, TokenKind, TokenState};
+use lee_core::{account::Nonce, signing_key::KeyType};
+use lez_compat_core::{
+    authority::{self, Message as RoleMessage},
+    token::{self, Message as TokenMessage, TokenKind, TokenState},
+};
 use std::{borrow::Cow, collections::BTreeMap};
+
+fn signed_transaction(
+    state: &V03State,
+    program: AccountId,
+    key: &PublicAccountSecret,
+    actors: Vec<Actor>,
+    evidence: Vec<lee::PublicAccountEvidence>,
+    body: TokenMessage,
+) -> PublicTransaction {
+    let owner = public_account_id(key);
+    let receiver = Actor::new(owner, program);
+    let nonce = state.get_account_by_id(owner).nonce;
+    let declared = actors.into_iter().map(|actor| {
+        let authority = if actor == receiver {
+            Authority::Signer
+        } else {
+            Authority::None
+        };
+        (actor, authority)
+    });
+    let mut message =
+        Message::try_new(receiver, declared, BTreeMap::from([(owner, nonce)]), body).unwrap();
+    message.admission_evidence = evidence;
+    let signer = Signer::new(key, nonce, KeyType::Schnorr, KeyType::Schnorr);
+    let witnesses = WitnessSet::sign(&message, &state.zone(), &[signer]);
+    PublicTransaction::new(message, witnesses)
+}
 
 fn submit(
     state: &mut V03State,
     program: AccountId,
-    key: &PrivateKey,
+    key: &PublicAccountSecret,
     actors: Vec<Actor>,
     evidence: Vec<lee::PublicAccountEvidence>,
     body: TokenMessage,
 ) -> Result<(), lee::error::LeeError> {
-    let owner = AccountId::from(&PublicKey::new_from_private_key(key));
-    let nonce = state.get_account_by_id(owner).nonce;
-    let mut message = Message::try_new(
-        Actor::new(owner, program),
-        actors,
-        BTreeMap::from([(owner, nonce)]),
-        body,
-    )
-    .unwrap();
-    message.admission_evidence = evidence;
-    let witnesses = WitnessSet::for_message(&message, &[key]);
+    let transaction = signed_transaction(state, program, key, actors, evidence, body);
     state
-        .transition_from_public_transaction(&PublicTransaction::new(message, witnesses), 1, 0)
+        .transition_from_public_transaction(&transaction, 1, 0)
         .map(|_| ())
 }
 
@@ -35,13 +56,13 @@ fn submit(
 fn transfer_executes_without_a_node_and_a_rejected_transfer_preserves_balances() {
     let guest = Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_TOKEN_ELF)).unwrap();
     let program = AccountId::from_builtin_program(guest.id());
-    let creator_key = PrivateKey::try_new([1; 32]).unwrap();
-    let alice_key = PrivateKey::try_new([2; 32]).unwrap();
-    let definition = AccountId::from(&PublicKey::new_from_private_key(&creator_key));
-    let alice = AccountId::from(&PublicKey::new_from_private_key(&alice_key));
+    let creator_key = PublicAccountSecret::new([1; 32]);
+    let alice_key = PublicAccountSecret::new([2; 32]);
+    let definition = public_account_id(&creator_key);
+    let alice = public_account_id(&alice_key);
     let bob = AccountId::new([3; 32]);
     let holding = |owner| Actor::new(token::holding_address(program, owner, definition), program);
-    let mut state = V03State::new().with_programs([guest]);
+    let mut state = V03State::new().with_zone([1; 32]).with_programs([guest]);
     let evidence = |owner| lee::PublicAccountEvidence::Pda {
         program,
         seed: token::holding_seed(owner, definition),
@@ -107,6 +128,29 @@ fn transfer_executes_without_a_node_and_a_rejected_transfer_preserves_balances()
     assert_eq!(state.get_account_by_id(alice).nonce, nonce);
     assert_ne!(nonce, Nonce(0));
 
+    let transfer = signed_transaction(
+        &state,
+        program,
+        &alice_key,
+        vec![Actor::new(alice, program), holding(alice), holding(bob)],
+        vec![],
+        TokenMessage::Transfer {
+            definition,
+            recipient: bob,
+            amount: 10,
+        },
+    );
+    let mut other_zone = state.clone().with_zone([2; 32]);
+    let rejected = other_zone.transition_from_public_transaction(&transfer, 1, 0);
+    assert!(
+        matches!(rejected, Err(lee::error::LeeError::InvalidInput(reason)) if reason.contains("authentication"))
+    );
+    assert_eq!(
+        (balance(&other_zone, alice), balance(&other_zone, bob)),
+        (70, 30)
+    );
+    assert_eq!(other_zone.get_account_by_id(alice).nonce, nonce);
+
     let incomplete_context = vec![Actor::new(alice, program), holding(alice)];
     let rejected = submit(
         &mut state,
@@ -127,4 +171,93 @@ fn transfer_executes_without_a_node_and_a_rejected_transfer_preserves_balances()
     );
     assert_eq!((balance(&state, alice), balance(&state, bob)), (70, 30));
     assert_eq!(state.get_account_by_id(alice).nonce, nonce);
+}
+
+#[test]
+fn role_bootstrap_requires_consent_at_the_authority_actor() {
+    let guest = Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_AUTHORITY_ELF)).unwrap();
+    let program = AccountId::from_builtin_program(guest.id());
+    let mut state = V03State::new().with_zone([1; 32]).with_programs([guest]);
+    let role_key = PublicAccountSecret::new([4; 32]);
+    let holder_key = PublicAccountSecret::new([5; 32]);
+    let role = Actor::new(public_account_id(&role_key), program);
+    let holder = Actor::new(public_account_id(&holder_key), program);
+    let other_actor = Actor::native_balance(holder.account_id);
+    let signers = [&role_key, &holder_key];
+
+    let bootstrap = |grant| {
+        role_transaction(
+            &state,
+            role,
+            [
+                (role, Authority::Signer),
+                (holder, grant),
+                (other_actor, Authority::Signer),
+            ],
+            &signers,
+            RoleMessage::Bootstrap {
+                authority: holder.account_id,
+            },
+        )
+    };
+    let missing_grant = bootstrap(Authority::None);
+    let exact_grant = bootstrap(Authority::Signer);
+    let rejected = state.transition_from_public_transaction(&missing_grant, 1, 0);
+    assert!(
+        matches!(rejected, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Unauthorized"))
+    );
+    assert!(
+        state
+            .get_account_by_id(role.account_id)
+            .data
+            .actor_state(program)
+            .is_empty()
+    );
+    assert_eq!(state.get_account_by_id(role.account_id).nonce, Nonce(0));
+    assert_eq!(state.get_account_by_id(holder.account_id).nonce, Nonce(0));
+
+    state
+        .transition_from_public_transaction(&exact_grant, 1, 0)
+        .unwrap();
+    assert_eq!(role_holder(&state, role), holder.account_id);
+}
+
+fn role_holder(state: &V03State, role: Actor) -> AccountId {
+    authority::current_holder(
+        state
+            .get_account_by_id(role.account_id)
+            .data
+            .actor_state(role.program_account_id),
+    )
+    .unwrap()
+}
+
+fn role_transaction(
+    state: &V03State,
+    receiver: Actor,
+    actors: impl IntoIterator<Item = (Actor, Authority)>,
+    keys: &[&PublicAccountSecret],
+    body: RoleMessage,
+) -> PublicTransaction {
+    let nonces: BTreeMap<_, _> = keys
+        .iter()
+        .map(|key| {
+            let account = public_account_id(key);
+            (account, state.get_account_by_id(account).nonce)
+        })
+        .collect();
+    let signers: Vec<_> = keys
+        .iter()
+        .map(|key| {
+            Signer::new(
+                key,
+                nonces[&public_account_id(key)],
+                KeyType::Schnorr,
+                KeyType::Schnorr,
+            )
+        })
+        .collect();
+    let message = Message::try_new(receiver, actors, nonces, body).unwrap();
+    let witnesses = WitnessSet::sign(&message, &state.zone(), &signers);
+    PublicTransaction::new(message, witnesses)
 }

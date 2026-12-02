@@ -2,10 +2,10 @@ use super::*;
 
 #[test]
 fn curve_allowlist_signed_buy_checks_actual_trader_and_reuses_membership() {
-    let key = PrivateKey::try_new([21; 32]).unwrap();
-    let other_key = PrivateKey::try_new([22; 32]).unwrap();
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
-    let other = AccountId::from(&PublicKey::new_from_private_key(&other_key));
+    let key = PublicAccountSecret::new([21; 32]);
+    let other_key = PublicAccountSecret::new([22; 32]);
+    let trader = public_account_id(&key);
+    let other = public_account_id(&other_key);
     let (state, pool) = seeded_state(trader, other, None);
     let mut sale =
         PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE)).unwrap();
@@ -15,7 +15,7 @@ fn curve_allowlist_signed_buy_checks_actual_trader_and_reuses_membership() {
         Actor::new(pool, CURVE),
         borsh::to_vec(&sale).unwrap(),
     )]);
-    let transaction = |state: &V03State, key: &PrivateKey, membership| {
+    let transaction = |state: &V03State, key: &PublicAccountSecret, membership| {
         let mut transaction = buy_transaction(state, pool, key, 200, 1);
         transaction.message.execution.root.message = borsh::to_vec(&CurveMessage::Execute {
             pool,
@@ -28,7 +28,7 @@ fn curve_allowlist_signed_buy_checks_actual_trader_and_reuses_membership() {
             }),
         })
         .unwrap();
-        transaction.witness_set = WitnessSet::for_message(&transaction.message, &[key]);
+        transaction.witness_set = test_witnesses(&transaction.message, &[key]);
         transaction
     };
     for (key, membership) in [(&key, None), (&other_key, Some(path.clone()))] {
@@ -90,7 +90,7 @@ fn curve_allowlist_signed_buy_checks_actual_trader_and_reuses_membership() {
         }),
     })
     .unwrap();
-    fresh.witness_set = WitnessSet::for_message(&fresh.message, &[&key]);
+    fresh.witness_set = test_witnesses(&fresh.message, &[&key]);
     let (diff, charge) = lee::ValidatedStateDiff::from_public_transaction_with_cycle_budget(
         &fresh, &state, 1, 0, 10_000_000,
     )
@@ -119,10 +119,10 @@ fn curve_factory_locks_allowlist_before_setup_and_buys_with_the_same_policy() {
 
 #[test]
 fn fixed_allowlist_signed_buy_requires_trader_control_and_keeps_repeat_permission() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let other_key = PrivateKey::try_new([22; 32]).unwrap();
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
-    let other = AccountId::from(&PublicKey::new_from_private_key(&other_key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let other_key = PublicAccountSecret::new([22; 32]);
+    let trader = public_account_id(&key);
+    let other = public_account_id(&other_key);
     let (state, pool) = fixed_state(trader, Some(200));
     let state = state.with_public_accounts([COLLATERAL, LAUNCH].map(|definition| {
         account(
@@ -173,7 +173,7 @@ fn fixed_allowlist_signed_buy_requires_trader_control_and_keeps_repeat_permissio
     reject(fixed_transaction(&state, pool, &other_key, buy.clone()));
     reject(PublicTransaction::new(
         valid.message.clone(),
-        WitnessSet::for_message(&valid.message, &[&other_key]),
+        test_witnesses(&valid.message, &[&other_key]),
     ));
     let mut changed = valid.clone();
     changed.message.execution.root.message = borsh::to_vec(&lbp_core::Message::Execute {
@@ -190,11 +190,11 @@ fn fixed_allowlist_signed_buy_requires_trader_control_and_keeps_repeat_permissio
     let mut direct = valid.message.clone();
     direct.execution.root.to = Actor::new(pool, LBP);
     direct.execution.root.message = borsh::to_vec(&buy).unwrap();
-    let witnesses = WitnessSet::for_message(&direct, &[&key]);
+    let witnesses = test_witnesses(&direct, &[&key]);
     reject(PublicTransaction::new(direct, witnesses));
     let mut unsigned = Message::try_new(
         Actor::new(trader, LBP),
-        valid.message.public_context.actors.clone(),
+        declarations(valid.message.public_context.actors.keys().copied(), &[]),
         BTreeMap::new(),
         lbp_core::Message::Execute {
             pool,
@@ -204,12 +204,10 @@ fn fixed_allowlist_signed_buy_requires_trader_control_and_keeps_repeat_permissio
     .unwrap();
     unsigned
         .admission_evidence
-        .push(lee::PublicAccountEvidence::Key(
-            PublicKey::new_from_private_key(&key),
-        ));
+        .push(lee::PublicAccountEvidence::Key(initial_key(&key)));
     reject(PublicTransaction::new(
         unsigned.clone(),
-        WitnessSet::for_message(&unsigned, &[]),
+        test_witnesses(&unsigned, &[]),
     ));
     let (diff, charge) = lee::ValidatedStateDiff::from_public_transaction_with_cycle_budget(
         &valid, &state, 1, 100_000, 10_000_000,
@@ -271,7 +269,7 @@ fn fixed_factory_preserves_allowlist_through_setup_and_signed_purchase() {
         Some(200),
         factory_core::CreatorAllocationRelease::AfterSetup,
     );
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
     let (policy, _) = allowlist_for(pool, creator);
     let stored = fixed_pool(&state, pool);
     assert!(stored.funded);
@@ -307,10 +305,10 @@ fn fixed_factory_preserves_allowlist_through_setup_and_signed_purchase() {
 
 #[test]
 fn weighted_allowlist_signed_buy_checks_control_replay_reuse_and_rollback() {
-    let key = PrivateKey::try_new([23; 32]).unwrap();
-    let other_key = PrivateKey::try_new([22; 32]).unwrap();
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
-    let other = AccountId::from(&PublicKey::new_from_private_key(&other_key));
+    let key = PublicAccountSecret::new([23; 32]);
+    let other_key = PublicAccountSecret::new([22; 32]);
+    let trader = public_account_id(&key);
+    let other = public_account_id(&other_key);
     let (state, pool) = weighted_state(trader);
     let (policy, path) = allowlist_for(pool, trader);
     let mut sale = fixed_pool(&state, pool);
@@ -364,7 +362,7 @@ fn weighted_allowlist_signed_buy_checks_control_replay_reuse_and_rollback() {
     };
     reject(PublicTransaction::new(
         valid.message.clone(),
-        WitnessSet::for_message(&valid.message, &[&other_key]),
+        test_witnesses(&valid.message, &[&other_key]),
     ));
     let mut changed = valid.clone();
     changed.message.execution.root.message = borsh::to_vec(&lbp_core::Message::Execute {
@@ -380,11 +378,11 @@ fn weighted_allowlist_signed_buy_checks_control_replay_reuse_and_rollback() {
     let mut direct = valid.message.clone();
     direct.execution.root.to = Actor::new(pool, LBP);
     direct.execution.root.message = borsh::to_vec(&buy).unwrap();
-    let witnesses = WitnessSet::for_message(&direct, &[&key]);
+    let witnesses = test_witnesses(&direct, &[&key]);
     reject(PublicTransaction::new(direct, witnesses));
     let mut unsigned = Message::try_new(
         Actor::new(trader, LBP),
-        valid.message.public_context.actors.clone(),
+        declarations(valid.message.public_context.actors.keys().copied(), &[]),
         BTreeMap::new(),
         lbp_core::Message::Execute {
             pool,
@@ -394,23 +392,24 @@ fn weighted_allowlist_signed_buy_checks_control_replay_reuse_and_rollback() {
     .unwrap();
     unsigned
         .admission_evidence
-        .push(lee::PublicAccountEvidence::Key(
-            PublicKey::new_from_private_key(&key),
-        ));
+        .push(lee::PublicAccountEvidence::Key(initial_key(&key)));
     reject(PublicTransaction::new(
         unsigned.clone(),
-        WitnessSet::for_message(&unsigned, &[]),
+        test_witnesses(&unsigned, &[]),
     ));
     let seed = lee_core::program::PdaSeed::new([31; 32]);
     let pda = AccountId::for_public_pda(&LBP, &seed);
     unsigned.execution.root.to = Actor::new(pda, LBP);
-    unsigned.public_context.actors.insert(Actor::new(pda, LBP));
+    unsigned
+        .public_context
+        .actors
+        .insert(Actor::new(pda, LBP), Authority::None);
     unsigned
         .admission_evidence
         .push(lee::PublicAccountEvidence::Pda { program: LBP, seed });
     reject(PublicTransaction::new(
         unsigned.clone(),
-        WitnessSet::for_message(&unsigned, &[]),
+        test_witnesses(&unsigned, &[]),
     ));
     let (diff, charge) = lee::ValidatedStateDiff::from_public_transaction_with_cycle_budget(
         &valid, &state, 1, 100_000, 10_000_000,

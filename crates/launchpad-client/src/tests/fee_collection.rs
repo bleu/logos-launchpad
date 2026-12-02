@@ -1,7 +1,10 @@
 use std::sync::{Arc, Mutex};
 
 use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
-use lee::{AccountId, PublicAccountEvidence};
+use lee::{
+    AccountId, PublicAccountEvidence, SignedTransaction as _, V03State,
+    authenticate_transaction_at_head,
+};
 use lee_core::account::Actor;
 use lez_compat_core::token;
 use wallet::WalletSequencerClient;
@@ -15,7 +18,7 @@ use super::{
     fixtures::{
         matching_factory_pool, pool_snapshot, sale, valid_factory_state, valid_lbp_factory_state,
     },
-    launchpad_transport::{FixtureTransport, write_wallet},
+    launchpad_transport::{FixtureTransport, TEST_ZONE, write_wallet},
     lbp_fixture::funded_pool,
 };
 
@@ -124,6 +127,8 @@ async fn one_public_transaction_collects_a_mixed_list_including_a_zero_fee_sale(
         panic!("missing public transaction");
     };
     assert_eq!(tx.check_stateless().unwrap(), [payer]);
+    let head = V03State::new().with_zone(TEST_ZONE);
+    authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
     let message = tx.message;
     assert_eq!(message.execution.root.to, actors[0].0);
     assert_eq!(
@@ -136,7 +141,8 @@ async fn one_public_transaction_collects_a_mixed_list_including_a_zero_fee_sale(
         },
     );
     assert_eq!(message.fee.unwrap().payer, payer);
-    assert!(message.public_context.actors.contains(&config_actor()));
+    let declared_actors = &message.public_context.actors;
+    assert!(declared_actors.contains_key(&config_actor()));
     for (launch, pool) in actors {
         for actor in [
             launch,
@@ -144,11 +150,11 @@ async fn one_public_transaction_collects_a_mixed_list_including_a_zero_fee_sale(
             Actor::new(pool.account_id, TOKEN_PROGRAM_ACCOUNT_ID),
             holding(pool.account_id),
         ] {
-            assert!(message.public_context.actors.contains(&actor));
+            assert!(declared_actors.contains_key(&actor));
         }
     }
     let treasury = pool_snapshot().1.treasury;
-    assert!(message.public_context.actors.contains(&holding(treasury)));
+    assert!(declared_actors.contains_key(&holding(treasury)));
     assert!(
         message
             .admission_evidence
@@ -232,8 +238,8 @@ async fn a_single_sale_uses_the_treasury_changed_after_the_wallet_opened() {
         panic!("missing public transaction");
     };
     let actors = tx.message.public_context.actors;
-    assert!(actors.contains(&holding(config.treasury)));
-    assert!(!actors.contains(&holding(previous_treasury)));
+    assert!(actors.contains_key(&holding(config.treasury)));
+    assert!(!actors.contains_key(&holding(previous_treasury)));
 }
 
 #[tokio::test]

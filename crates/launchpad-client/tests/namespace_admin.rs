@@ -4,14 +4,17 @@ use launchpad_client::{
     ClientError, NamespaceAction, ProgramHandle, WriteTransport, load_curve_config,
     submit_namespace_action,
 };
-use lee::AccountId;
+use lee::{
+    AccountId, SignedTransaction as _, V03State, authenticate_transaction_at_head,
+    signature::{PublicAccountSecret, public_account_id},
+};
 use lee_core::account::Actor;
 use wallet::WalletSequencerClient;
 
 #[allow(dead_code)]
 #[path = "../../../verify/fixtures/launchpad_transport.rs"]
 mod launchpad_transport;
-use launchpad_transport::{FixtureTransport, write_wallet};
+use launchpad_transport::{FixtureTransport, TEST_ZONE, write_wallet};
 
 fn deployment(transport: &mut FixtureTransport) -> ProgramHandle {
     let curve = ProgramHandle {
@@ -251,8 +254,8 @@ async fn admin_transfer_requires_both_signers_on_one_transaction() {
     let home = tempfile::tempdir().unwrap();
     let (mut wallet, admin) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
     let namespace = AccountId::new([5; 32]);
-    let key = lee::PrivateKey::try_new([2; 32]).unwrap();
-    let new_admin = AccountId::from(&lee::PublicKey::new_from_private_key(&key));
+    let key = PublicAccountSecret::new([2; 32]);
+    let new_admin = public_account_id(&key);
     let action = NamespaceAction::TransferAdmin { admin, new_admin };
 
     let error = submit_namespace_action(&wallet, &curve, namespace, action)
@@ -280,6 +283,10 @@ async fn admin_transfer_requires_both_signers_on_one_transaction() {
     let mut expected = [admin, new_admin];
     expected.sort_unstable();
     assert_eq!(signers, expected);
+    let head = V03State::new().with_zone(TEST_ZONE);
+    authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
+    let other_head = head.with_zone([8; 32]);
+    assert!(authenticate_transaction_at_head(&tx, &other_head, |_, _| None).is_err());
     assert!(matches!(
         borsh::from_slice::<Message>(&tx.message().execution.root.message).unwrap(),
         Message::TransferAdmin {

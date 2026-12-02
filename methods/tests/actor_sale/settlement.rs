@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn weighted_settlement_before_end_rejected_by_inclusion_window() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
 
     // Settlement at 299_999 ms (before the 300s end = 300_000 ms) must be rejected
     state = clock_state(state, 299_999);
@@ -29,7 +29,7 @@ fn weighted_settlement_before_end_rejected_by_inclusion_window() {
 #[test]
 fn weighted_allocation_before_settlement_then_settlement() {
     let (mut state, factory, pool, launch, escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
 
     state = clock_state(state, 300_000);
 
@@ -80,7 +80,7 @@ fn weighted_allocation_before_settlement_then_settlement() {
 #[test]
 fn weighted_settlement_failures_roll_back_all_effects_and_retry_once() {
     let (state, factory, pool, launch, escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
     let state = clock_state(state, 300_000);
     let sale = fixed_pool(&state, pool);
     assert_eq!(
@@ -216,7 +216,7 @@ fn weighted_settlement_failures_roll_back_all_effects_and_retry_once() {
 #[test]
 fn weighted_allocation_credit_failure_rolls_back_and_retry_pays_once() {
     let (state, factory, pool, launch, escrow, key, actors, salt) = weighted_factory_env();
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
     let state = clock_state(state, 300_000);
     let recipient = holding(creator, launch);
     let original = state
@@ -566,8 +566,8 @@ fn reject_payout_roles(
         ),
         (99, Some(curve_core::compute_admin_role(NAMESPACE, CURVE))),
     ] {
-        let key = PrivateKey::try_new([seed; 32]).unwrap();
-        let caller = AccountId::from(&PublicKey::new_from_private_key(&key));
+        let key = PublicAccountSecret::new([seed; 32]);
+        let caller = public_account_id(&key);
         let mut state = state.clone();
         let mut actors = actors.to_vec();
         if let Some(role) = role {
@@ -731,7 +731,7 @@ fn fixed_zero_collateral_settlement_pays_unsold_once_and_authenticates_retry() {
 fn weighted_seed_only_settlement_completes_manual_route_and_retries_keep_the_end_bound() {
     let (mut state, factory, pool, launch, escrow, key, actors, salt) =
         weighted_factory_env_with_buy(false);
-    let creator = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let creator = public_account_id(&key);
     let initial = fixed_pool(&state, pool);
     assert_eq!(
         initial.settlement_progress,

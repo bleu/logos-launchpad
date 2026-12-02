@@ -42,7 +42,13 @@ fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
     ] {
         let factory = factory_core::compute_factory_pda(namespace, factory_program, salt);
         assert_eq!(call.destination, Actor::new(factory, factory_program));
-        assert_eq!(call.signer_accounts, [creator]);
+        assert_eq!(
+            call.signer_grants(),
+            [Actor::new(
+                creator,
+                curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+            )]
+        );
         assert_eq!(
             call.instruction,
             factory_core::Message::SetPaused {
@@ -76,7 +82,13 @@ fn direct_pause_builder_uses_owner_role_and_signed_curve_envelope() {
     let call =
         build_set_curve_paused_invocation(sale().namespace, CURVE_PROGRAM_ID, pool, owner, false);
     assert_eq!(call.destination, Actor::new(owner, CURVE_PROGRAM_ID));
-    assert_eq!(call.signer_accounts, [owner]);
+    assert_eq!(
+        call.signer_grants(),
+        [
+            Actor::new(owner, CURVE_PROGRAM_ID),
+            Actor::new(owner, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
+        ]
+    );
     assert_eq!(
         call.instruction,
         curve_core::Message::Execute {

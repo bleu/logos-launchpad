@@ -46,7 +46,7 @@ fn signed_exact_output_sell_fixed_price_pays_exact_collateral() {
 #[test]
 fn signed_exact_output_sell_curve_pays_exact_collateral() {
     let (mut state, pool, key) = curve_event_env_with_sell_fee(Some(200), RETAINED_BPS);
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let trader = public_account_id(&key);
     curve_execute_events_at(
         &mut state,
         pool,
@@ -105,7 +105,7 @@ fn signed_exact_output_sell_weighted_keeps_pricing_time_and_inclusion_window_sep
         lbp_core::TradeMode::BuyAndSell,
         RETAINED_BPS,
     );
-    let trader = AccountId::from(&PublicKey::new_from_private_key(&key));
+    let trader = public_account_id(&key);
     let sell = |max_amount_in| lbp_core::Message::SellWeightedExactOutput {
         amount_out: RECEIPT,
         max_amount_in,

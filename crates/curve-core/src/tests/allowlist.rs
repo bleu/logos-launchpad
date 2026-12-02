@@ -1,9 +1,9 @@
 use super::fixture::{
-    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, namespace,
-    pool_id, pool_state, start,
+    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, create_request,
+    namespace, pool_id, pool_state, start,
 };
 use crate::{Message, PoolAccount, handle};
-use lee_core::account::{AccountId, Actor, ActorState};
+use lee_core::account::{AccountId, Actor};
 
 #[test]
 fn allowlist_creation_rejects_a_different_sale_policy_id() {
@@ -17,12 +17,7 @@ fn allowlist_creation_rejects_a_different_sale_policy_id() {
         });
     }
     assert!(matches!(
-        handle(&call(
-            pool_id(),
-            ActorState::empty(),
-            Some(Actor::new(OWNER, PROGRAM)),
-            message
-        )),
+        handle(&create_request(message)),
         Err(crate::Error::InvalidPool)
     ));
 }
@@ -223,13 +218,7 @@ fn allowlist_creation_and_activation_keep_the_same_policy() {
     if let Message::CreatePool { buy_policy, .. } = &mut message {
         *buy_policy = policy.clone();
     }
-    let created = handle(&call(
-        pool_id(),
-        ActorState::empty(),
-        Some(Actor::new(OWNER, PROGRAM)),
-        message,
-    ))
-    .unwrap();
+    let created = handle(&create_request(message)).unwrap();
     let created = answer_reads(created, &pool_state(), namespace(), [0, 0]).unwrap();
     let state = PoolAccount::decode(&created.post_state.unwrap()).unwrap();
     assert_eq!(state.buy_policy, policy);

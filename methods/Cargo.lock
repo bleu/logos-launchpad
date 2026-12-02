@@ -396,20 +396,9 @@ dependencies = [
 [[package]]
 name = "bridge_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
- "lee_core",
- "risc0-zkvm",
-]
-
-[[package]]
-name = "bridge_lock_core"
-version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
-dependencies = [
- "borsh",
- "cross_zone_emission_core",
  "lee_core",
  "risc0-zkvm",
 ]
@@ -426,7 +415,7 @@ dependencies = [
 [[package]]
 name = "build_utils"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "anyhow",
  "risc0-binfmt",
@@ -564,7 +553,7 @@ dependencies = [
 [[package]]
 name = "clock_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",
@@ -649,60 +638,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5ca28b0ae3115b884660db4118d803791fd6756b6e88f39c0f3f7859060d7566"
 dependencies = [
  "libc",
-]
-
-[[package]]
-name = "cross_zone_emission_core"
-version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
-dependencies = [
- "borsh",
- "lee_core",
-]
-
-[[package]]
-name = "cross_zone_inbox_core"
-version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
-dependencies = [
- "borsh",
- "cross_zone_emission_core",
- "cross_zone_marker_core",
- "lee_core",
- "risc0-zkvm",
- "serde",
-]
-
-[[package]]
-name = "cross_zone_marker_core"
-version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
-dependencies = [
- "borsh",
- "cross_zone_emission_core",
- "lee_core",
- "risc0-zkvm",
-]
-
-[[package]]
-name = "cross_zone_outbox_core"
-version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
-dependencies = [
- "borsh",
- "cross_zone_emission_core",
- "lee_core",
- "risc0-zkvm",
-]
-
-[[package]]
-name = "cross_zone_receiver_core"
-version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
-dependencies = [
- "borsh",
- "cross_zone_marker_core",
- "lee_core",
 ]
 
 [[package]]
@@ -1234,7 +1169,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 [[package]]
 name = "fee_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",
@@ -1727,7 +1662,7 @@ dependencies = [
 [[package]]
 name = "lee"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "anyhow",
  "borsh",
@@ -1752,7 +1687,7 @@ dependencies = [
 [[package]]
 name = "lee_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "base58",
  "borsh",
@@ -2015,17 +1950,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
 
 [[package]]
-name = "ping_core"
-version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
-dependencies = [
- "borsh",
- "cross_zone_emission_core",
- "cross_zone_receiver_core",
- "lee_core",
-]
-
-[[package]]
 name = "pkcs1"
 version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2128,7 +2052,7 @@ dependencies = [
 [[package]]
 name = "program_loader_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",
@@ -2140,21 +2064,16 @@ dependencies = [
 [[package]]
 name = "programs"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "bridge_core",
- "bridge_lock_core",
  "build_utils",
  "clock_core",
- "cross_zone_inbox_core",
- "cross_zone_outbox_core",
  "fee_core",
  "lee",
- "ping_core",
  "sequencer_stake_core",
  "system_upgrader_core",
- "wrapped_token_core",
 ]
 
 [[package]]
@@ -2737,7 +2656,7 @@ dependencies = [
 [[package]]
 name = "sequencer_stake_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "ed25519-dalek",
@@ -3012,7 +2931,7 @@ dependencies = [
 [[package]]
 name = "system_upgrader_core"
 version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
+source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=347821138182b9daf09b5a8472ef003d959f51b2#347821138182b9daf09b5a8472ef003d959f51b2"
 dependencies = [
  "borsh",
  "lee_core",
@@ -3414,17 +3333,6 @@ name = "wit-bindgen"
 version = "0.57.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
-
-[[package]]
-name = "wrapped_token_core"
-version = "0.1.0"
-source = "git+https://github.com/logos-blockchain/logos-execution-zone.git?rev=55c0bf37184728556e158a9ffa987e3e9b41732b#55c0bf37184728556e158a9ffa987e3e9b41732b"
-dependencies = [
- "borsh",
- "cross_zone_emission_core",
- "lee_core",
- "risc0-zkvm",
-]
 
 [[package]]
 name = "yaml-rust2"

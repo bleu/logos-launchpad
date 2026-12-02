@@ -16,12 +16,15 @@ pub(crate) fn begin_pause(input: &ReceiveInput, command: Message) -> Result<Resp
         reads: vec![],
         values: vec![],
     });
-    Ok(state.response().send_sync(
-        Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID),
-        &authority::Message::Check {
-            role: state.creator_role_id,
-            callback: input.receiver,
-        },
+    Ok(state.response().send(
+        SyncMessage::new(
+            Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID),
+            &authority::Message::Check {
+                role: state.creator_role_id,
+                callback: input.receiver,
+            },
+        )
+        .with_lent_grant(input),
     ))
 }
 

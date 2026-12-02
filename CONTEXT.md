@@ -55,7 +55,7 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 
 ## Boundaries
 
-Nothing is deployed to testnet or production. There are no users or important stored data to preserve. Breaking changes to code, stored state and client interfaces are allowed. No migration or backward compatibility is required. The project targets one fixed LEZ development revision, not a second legacy platform. See [ADR 0034](docs/adr/0034-lez-v04-migration.md).
+Nothing is deployed to testnet or production. There are no users or important stored data to preserve. Breaking changes to code, stored state and client interfaces are allowed. No migration or backward compatibility is required. The project targets one stable LEZ release. See [ADR 0034](docs/adr/0034-lez-v04-migration.md).
 
 Each pricing engine keeps its own state, custody and lifecycle implementation. Share helpers only where behavior matches. Namespace administration does not grant creator rights. App placement does not change authority. See [shared factory boundaries](docs/adr/0031-shared-launch-factory.md) and [roles](docs/adr/0006-namespaces-and-authority.md).
 

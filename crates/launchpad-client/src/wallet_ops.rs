@@ -68,7 +68,7 @@ pub fn build_create_authority_invocation(
     invocation(
         token_actor(definition),
         vec![token_actor(associated_token_account(owner, definition))],
-        vec![definition],
+        vec![token_actor(definition)],
         token::Message::Create {
             name,
             kind: token::TokenKind::NftMaster,
@@ -95,7 +95,7 @@ pub fn build_transfer_authority_invocation(
             token_actor(associated_token_account(owner, definition)),
             token_actor(associated_token_account(recipient, definition)),
         ],
-        vec![owner],
+        vec![token_actor(owner)],
         token::Message::Transfer {
             definition,
             recipient,

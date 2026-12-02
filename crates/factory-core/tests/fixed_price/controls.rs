@@ -14,7 +14,8 @@ fn fixed_price_pause_policy_survives_every_setup_stage_and_rejects_substitution(
         let setup = Creation::new(&input, &initial);
         let input = setup.namespace_reply(&initial, namespace_state());
         let checked = handle(&input).unwrap();
-        let mint = handle(&reply(&input, &checked, collateral())).unwrap();
+        let ready = handle(&reply(&input, &checked, collateral())).unwrap();
+        let mint = setup.finish_mint(&ready);
         for response in [&initial, &checked, &mint] {
             assert_eq!(
                 factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap())

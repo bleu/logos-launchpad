@@ -6,8 +6,40 @@ use crate::{
 use borsh::{BorshDeserialize, BorshSerialize};
 use lee_core::{
     account::{AccountId, Actor},
-    program::{ReceiveInput, Response},
+    program::{ReceiveInput, Response, SyncMessage},
 };
+use lez_compat_core::authority;
+
+const ADMIN_COMMIT: [u8; 8] = *b"LZNSCMIT";
+
+fn needs_commit(message: &Message) -> bool {
+    matches!(
+        message,
+        Message::RenounceAdmin { .. } | Message::TransferAdmin { .. }
+    )
+}
+
+fn role_grants<'a>(
+    input: &'a ReceiveInput,
+    authority: AccountId,
+    message: &Message,
+) -> impl Iterator<Item = Actor> + use<'a> {
+    let candidate = match message {
+        Message::TransferAdmin {
+            new_admin,
+            candidate: crate::AdminCandidate::Signer,
+            ..
+        } => Some(Actor::new(*new_admin, AUTHORITY_PROGRAM_ACCOUNT_ID)),
+        _ => None,
+    };
+    [
+        Some(Actor::new(authority, AUTHORITY_PROGRAM_ACCOUNT_ID)),
+        candidate,
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|actor| input.grants.contains(actor))
+}
 
 #[derive(BorshSerialize, BorshDeserialize)]
 struct Pending {
@@ -15,6 +47,13 @@ struct Pending {
     config: Config,
     authority: AccountId,
     message: Message,
+    ready: bool,
+}
+
+impl Pending {
+    fn response(&self) -> Response {
+        Response::set_state(borsh::to_vec(self).unwrap())
+    }
 }
 
 pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> {
@@ -28,10 +67,18 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
     let program = input.receiver.program_account_id;
     let target = Actor::new(compute_config_pda(namespace, program), program);
     if input.receiver != target {
-        if !input.is_authorized {
+        let holder = Actor::new(input.receiver.account_id, AUTHORITY_PROGRAM_ACCOUNT_ID);
+        let forwarded = input.from == Some(holder) && input.grants.contains(&holder);
+        if !input.is_authorized() && !forwarded {
             return Err(Error::Unauthorized);
         }
-        return Ok(Response::keep_state().send_sync(target, &message));
+        return Ok(Response::keep_state().send(
+            SyncMessage::new(target, &message).with_grants(role_grants(
+                input,
+                input.receiver.account_id,
+                &message,
+            )),
+        ));
     }
     let config = Config::decode(&input.pre_state)?;
     if config.namespace != namespace {
@@ -47,16 +94,28 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
         config,
         authority,
         message,
+        ready: false,
     };
-    Ok(
-        Response::set_state(borsh::to_vec(&pending).unwrap()).send_sync(
+    let mut response = pending.response().send(
+        SyncMessage::new(
             Actor::new(authority, AUTHORITY_PROGRAM_ACCOUNT_ID),
-            &lez_compat_core::authority::Message::Check {
+            &authority::Message::Check {
                 role: compute_admin_role(namespace, program),
                 callback: input.receiver,
             },
-        ),
-    )
+        )
+        .with_lent_grant(input),
+    );
+    if needs_commit(&pending.message) {
+        response = response.send(
+            SyncMessage::new(input.receiver, &ADMIN_COMMIT).with_grants(role_grants(
+                input,
+                authority,
+                &pending.message,
+            )),
+        );
+    }
+    Ok(response)
 }
 
 pub fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
@@ -70,8 +129,22 @@ pub fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             compute_admin_role(pending.config.namespace, input.receiver.program_account_id),
             AUTHORITY_PROGRAM_ACCOUNT_ID,
         );
-        lez_compat_core::authority::verify(input, role, pending.authority)
-            .map_err(|_| Error::Unauthorized)?;
+        if pending.ready {
+            if input.from != Some(input.receiver) || input.message != ADMIN_COMMIT {
+                return Err(Error::Unauthorized);
+            }
+            if !needs_commit(&pending.message) {
+                return Err(Error::InvalidState);
+            }
+        } else {
+            authority::verify(input, role, pending.authority).map_err(|_| Error::Unauthorized)?;
+            if needs_commit(&pending.message) {
+                pending.ready = true;
+                return Ok(pending.response());
+            }
+        }
+        let holder = Actor::new(pending.authority, AUTHORITY_PROGRAM_ACCOUNT_ID);
+        let grants = role_grants(input, pending.authority, &pending.message);
         let mut response = Response::keep_state();
         match pending.message {
             Message::UpdateFee {
@@ -89,11 +162,14 @@ pub fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 pending.config.treasury = treasury;
             }
             Message::RenounceAdmin { .. } => {
-                response = response.send_sync(
-                    Actor::new(pending.authority, AUTHORITY_PROGRAM_ACCOUNT_ID),
-                    &lez_compat_core::authority::Message::Renounce {
-                        role: role.account_id,
-                    },
+                response = response.send(
+                    SyncMessage::new(
+                        holder,
+                        &authority::Message::Renounce {
+                            role: role.account_id,
+                        },
+                    )
+                    .with_lent_grant(input),
                 );
             }
             Message::TransferAdmin {
@@ -127,10 +203,7 @@ pub fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                         }
                     }
                 };
-                response = response.send_sync(
-                    Actor::new(pending.authority, AUTHORITY_PROGRAM_ACCOUNT_ID),
-                    &message,
-                );
+                response = response.send(SyncMessage::new(holder, &message).with_grants(grants));
             }
             _ => return Err(Error::InvalidMessage),
         }
