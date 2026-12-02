@@ -288,7 +288,18 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
         }
         Message::Execute { pool, instruction } => {
             if !input.is_authorized() {
-                return Err(Error::Unauthorized);
+                let holder = Actor::new(input.receiver.account_id, AUTHORITY_PROGRAM_ACCOUNT_ID);
+                if input.from != Some(holder)
+                    || !input.grants.contains(&holder)
+                    || !matches!(
+                        *instruction,
+                        Message::WithdrawReserves { .. }
+                            | Message::ClosePool { .. }
+                            | Message::SetPaused { .. }
+                    )
+                {
+                    return Err(Error::Unauthorized);
+                }
             }
             let (owner_role, token_debit) = match *instruction {
                 Message::CreatePool {

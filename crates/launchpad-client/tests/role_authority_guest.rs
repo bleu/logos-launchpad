@@ -604,6 +604,144 @@ fn transferred_direct_pool_owner_funds_closes_and_receives_reserves() {
 
 #[test]
 #[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+fn program_controlled_direct_pool_owner_pauses_closes_and_receives_reserves() {
+    let namespace = key(44);
+    let owner = key(45);
+    let controller = key(50);
+    let owner_program = AccountId::new([18; 32]);
+    let seed = lee_core::program::PdaSeed::new(*id(&controller).value());
+    let successor = AccountId::for_public_pda(&owner_program, &seed);
+    let namespace_id = id(&namespace);
+    let pool = curve_core::compute_pool_pda(namespace_id, CURVE, LAUNCH, COLLATERAL, id(&owner));
+    let role = curve_core::compute_pool_owner_role(namespace_id, pool, CURVE);
+    let (state, mut actors) = base_state(&namespace, &[id(&owner)]);
+    let controller_actor = Actor::new(id(&controller), owner_program);
+    actors.extend([
+        controller_actor,
+        Actor::new(successor, owner_program),
+        Actor::new(successor, CURVE),
+        Actor::new(successor, AUTHORITY),
+        Actor::new(pool, CURVE),
+        Actor::new(pool, TOKEN),
+        Actor::new(role, AUTHORITY),
+        holding(pool, LAUNCH),
+        holding(pool, COLLATERAL),
+        holding(successor, LAUNCH),
+        holding(successor, COLLATERAL),
+    ]);
+    let mut state = state.with_programs_at(
+        [(owner_program, guest("LAUNCHPAD_OWNER_ELF"))]
+            .map(|(address, program)| (address, program, true)),
+    );
+    curve_call(
+        &mut state,
+        &actors,
+        pool,
+        &owner,
+        curve_core::Message::CreatePool {
+            buy_policy: curve_core::BuyPolicy::Open,
+            pause_policy: curve_core::PausePolicy::AuthorityControlled,
+            ending_policy: curve_core::EndingPolicy::Manual,
+            sell_fee_bps: 0,
+            per_block_token_limit: None,
+            namespace: namespace_id,
+            token0_definition_id: LAUNCH,
+            token1_definition_id: COLLATERAL,
+            allowed_input_token: None,
+            defer_funding: false,
+            token0_amount: 400,
+            token1_amount: 100,
+            virtual_reserve0: 1_000,
+            virtual_reserve1: 1_000,
+            close_timestamp: None,
+            close_on_depletion: None,
+            owner: id(&owner),
+            owner_program_id: None,
+            owner_program_seed: None,
+            curve_program_id: CURVE,
+            now: 1,
+        },
+    )
+    .expect("create and fund direct pool");
+    let holder = Actor::new(id(&owner), AUTHORITY);
+    execute_with_evidence(
+        &mut state,
+        holder,
+        declare(&actors, &[holder]),
+        authority::Message::TransferPda {
+            role,
+            program: owner_program,
+            seed,
+        },
+        &[&owner],
+        vec![lee::PublicAccountEvidence::Pda {
+            program: owner_program,
+            seed,
+        }],
+        1_000,
+    )
+    .expect("program-controlled successor accepts the pool owner role");
+    rejected_without_changes(
+        &mut state,
+        |state| {
+            curve_call(
+                state,
+                &actors,
+                pool,
+                &owner,
+                curve_core::Message::ClosePool { now: 1 },
+            )
+        },
+        "Unauthorized",
+    );
+
+    let owner_call = |state: &mut V03State, instruction| {
+        execute(
+            state,
+            controller_actor,
+            declare(&actors, &[controller_actor]),
+            (
+                CURVE,
+                None::<AccountId>,
+                curve_core::Message::Execute {
+                    pool,
+                    instruction: Box::new(instruction),
+                },
+            ),
+            &[&controller],
+        )
+    };
+    let read_pool = |state: &V03State| {
+        curve_core::PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE))
+            .unwrap()
+    };
+    owner_call(&mut state, curve_core::Message::SetPaused { paused: true })
+        .expect("PDA owner pauses the funded pool");
+    assert!(read_pool(&state).trade_control.is_paused());
+    owner_call(&mut state, curve_core::Message::ClosePool { now: 1 })
+        .expect("PDA owner closes the pool");
+    assert!(read_pool(&state).closure_observed);
+
+    for definition in [LAUNCH, COLLATERAL] {
+        execute(
+            &mut state,
+            Actor::new(definition, TOKEN),
+            declare(&actors, &[]),
+            token::Message::Initialize { owner: successor },
+            &[],
+        )
+        .unwrap();
+    }
+    owner_call(&mut state, curve_core::Message::WithdrawReserves { now: 1 })
+        .expect("PDA owner withdraws the reserves");
+    assert_eq!(balance(&state, successor, LAUNCH), 400);
+    assert_eq!(balance(&state, successor, COLLATERAL), 100);
+    assert_eq!(balance(&state, pool, LAUNCH), 0);
+    assert_eq!(balance(&state, pool, COLLATERAL), 0);
+}
+
+#[test]
+#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
 fn another_namespace_pool_role_and_namespace_admin_cannot_fund_a_pool() {
     let namespace = key(53);
     let other_namespace = key(54);
