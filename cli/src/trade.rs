@@ -1,14 +1,15 @@
-use std::io::Write;
+use std::{io::Write, path::PathBuf};
 
 use eyre::Result;
 use launchpad_client::{
-    PrivateBuyRequest, PublicWriteWallet, Trade, TradeBound, TradeLimit, TradeQuote, prepare_trade,
-    quote_trade,
+    PrivateBuyRequest, PublicWriteWallet, Trade, TradeBound, TradeLimit, TradeQuote,
+    allowlist::TradeMembership, prepare_trade, quote_trade,
 };
 use serde::Serialize;
 use wallet::WalletSequencerClient;
 
 use super::{
+    allowlist::read_json,
     args::{FactoryTradeArgs, PriceArgs, PrivateBuyArgs},
     current_time, load_deployment,
     sale_info::Engine,
@@ -150,16 +151,26 @@ pub(super) async fn price(
     write_preview(output, namespace, args.launch.engine, &quote, json)
 }
 
+pub(super) struct TradeOptions {
+    pub(super) absolute_limit: Option<u128>,
+    pub(super) membership_file: Option<PathBuf>,
+}
+
 pub(super) async fn execute<C: WalletSequencerClient>(
     namespace: lee::AccountId,
     args: FactoryTradeArgs,
     trade: Trade,
-    absolute_limit: Option<u128>,
+    options: TradeOptions,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
     review: &mut impl Write,
     approve: impl FnOnce(&mut dyn Write) -> Result<bool>,
 ) -> Result<WriteSuccess> {
     let sale = args.launch.selection(namespace)?;
+    let membership = options
+        .membership_file
+        .as_deref()
+        .map(|path| read_json::<TradeMembership>(path, "membership file"))
+        .transpose()?;
     let _factory_program = load_deployment(
         &args.factory_program_path,
         args.launch.factory_program_account,
@@ -170,7 +181,8 @@ pub(super) async fn execute<C: WalletSequencerClient>(
     )?;
     let participant = args.participant.account_id();
     let wallet = open_wallet()?;
-    let limit = absolute_limit
+    let limit = options
+        .absolute_limit
         .map(TradeLimit::Absolute)
         .or_else(|| args.slippage_bps.map(TradeLimit::SlippageBps));
     let prepared = prepare_trade(
@@ -180,6 +192,7 @@ pub(super) async fn execute<C: WalletSequencerClient>(
         trade,
         limit,
         advisory_time(args.launch.engine)?,
+        membership,
     )
     .await?;
     writeln!(

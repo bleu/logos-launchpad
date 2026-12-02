@@ -301,7 +301,10 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
                 namespace,
                 args.trade,
                 trade,
-                limit,
+                trade::TradeOptions {
+                    absolute_limit: limit,
+                    membership_file: args.membership_file,
+                },
                 open_wallet,
                 errors,
                 approve,
@@ -323,7 +326,10 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
                 namespace,
                 args.trade,
                 trade,
-                limit,
+                trade::TradeOptions {
+                    absolute_limit: limit,
+                    membership_file: None,
+                },
                 open_wallet,
                 errors,
                 approve,

@@ -1,4 +1,4 @@
-//! Local creator enrollment for the public buy allowlist.
+//! Local enrollment and membership inputs for the public buy allowlist.
 
 use std::collections::HashSet;
 
@@ -13,7 +13,7 @@ use rand::{
 };
 
 use crate::{
-    AllowlistPolicy, BuyPolicy, MembershipPath, SaleSelection,
+    AllowlistPolicy, BuyPolicy, ClientError, MembershipPath, SaleSelection,
     curve::factory_pool_addresses,
     lbp::lbp_addresses,
     types::{deserialize_base58_account_id, parse_base58_account_id},
@@ -33,6 +33,47 @@ pub struct AllowlistMember {
     #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub address: AccountId,
     pub path: MembershipPath,
+}
+
+/// One participant's locally delivered membership for a public buy.
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TradeMembership {
+    pub version: u8,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
+    pub namespace: AccountId,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
+    pub pool: AccountId,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
+    pub address: AccountId,
+    pub path: MembershipPath,
+}
+
+impl TradeMembership {
+    pub(super) fn verify_for(
+        self,
+        sale: SaleSelection,
+        policy: &BuyPolicy,
+        trader: AccountId,
+    ) -> crate::Result<MembershipPath> {
+        if self.version != 1 {
+            return Err(ClientError::TradeMembershipVersion);
+        }
+        let (namespace, pool) = sale_context(sale);
+        if self.namespace.value() != &namespace || self.pool.value() != &pool {
+            return Err(ClientError::TradeMembershipSaleMismatch);
+        }
+        if self.address != trader {
+            return Err(ClientError::TradeMembershipTraderMismatch);
+        }
+        policy
+            .validate_binding(&namespace, &pool)
+            .map_err(|_| ClientError::TradeMembershipInvalid)?;
+        policy
+            .admit(trader.value(), Some(&self.path))
+            .map_err(|_| ClientError::TradeMembershipInvalid)?;
+        Ok(self.path)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

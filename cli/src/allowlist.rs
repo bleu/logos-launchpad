@@ -71,7 +71,7 @@ pub(super) fn creation_policy(
     })
 }
 
-fn read_json<T: DeserializeOwned>(path: &Path, description: &str) -> Result<T> {
+pub(super) fn read_json<T: DeserializeOwned>(path: &Path, description: &str) -> Result<T> {
     let file = File::open(path).wrap_err_with(|| format!("opening {description}"))?;
     serde_json::from_reader(BufReader::new(file)).map_err(|error| {
         eyre::eyre!(

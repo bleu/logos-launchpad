@@ -1,6 +1,6 @@
 # Allowlist proof design
 
-Status: Public-account batch enrollment accepted under [ADR 0021](../adr/0021-modes-and-open-limits.md). Public buy admission is implemented for all three engines through the maintained `crates/eligibility-policy` module. Wallet support, full private execution and native private proving remain unverified.
+Status: [ADR 0021](../adr/0021-modes-and-open-limits.md) defines public-account batch enrollment. Public buy admission and the SDK and CLI membership input support all three engines. Wallet Provider integration, full private execution and native private proving remain unverified.
 
 ## What goes on the list?
 
@@ -17,13 +17,27 @@ Before the creator locks the list:
 1. Alex's wallet creates public accounts A, B and C locally, without first funding or using them on-chain.
 2. Alex gives the creator only those three public addresses.
 3. The creator adds all three to the fixed list and delivers their membership data through a protected channel.
-4. Alex's wallet checks and stores that data with the matching accounts. It keeps their keys and recovery data protected.
+4. Alex keeps the membership files in private storage. Alex uses the file for the address selected in the wallet.
 
-The wallet must verify that Alex controls the accounts and can use them on the target platform. Support for this preparation still needs verification. After membership delivery, Alex needs no per-purchase approval or service from the creator.
+See the [wallet commands](workspace-guide.md#cli-sale-creation-reads-and-public-write-results) to prepare a public address. After membership delivery, Alex needs no per-purchase approval or service from the creator.
+
+## Participant membership file
+
+A file contains one proof for one public trading address. The CLI reads the file and passes its data to the SDK. Neither tool generates, exports or delivers participant files.
+
+| JSON field | Value |
+| --- | --- |
+| `version` | Integer `1` for this file format |
+| `namespace` | Sale namespace as a base58 account ID |
+| `pool` | Canonical pool ID as a base58 account ID |
+| `address` | Approved public trading address as a base58 account ID |
+| `path` | Object with `index` (unsigned 32-bit integer), `salt` (32 bytes) and `siblings` (17 hashes of 32 bytes each). Use JSON arrays of integers from 0 to 255 for bytes. |
+
+Pass the file to `buy --membership-file <PATH>` or pass a `TradeMembership` to SDK `prepare_trade`. The SDK checks the file against the selected sale, its saved policy and root, and the selected trader. The wallet must still sign for that trader. `price` needs no proof, and `sell` takes no file.
 
 ## How membership works
 
-The method uses a SHA-256 Merkle tree: hashes combine approved addresses into one saved root. Each address has its own random salt and a randomly selected position. The creator delivers the salt, position and 17 sibling hashes needed to check that address against the root. The wallet can prepare this path at enrollment and reuse it; no new eligibility zero-knowledge proof is needed per buy.
+The method uses a SHA-256 Merkle tree: hashes combine approved addresses into one saved root. Each address has its own random salt and a randomly selected position. The creator delivers the salt, position and 17 sibling hashes needed to check that address against the root. The participant can reuse this path on later buys. No new eligibility zero-knowledge proof is needed per buy.
 
 The fixed tree holds up to 131,072 addresses. Its context includes a version, the actual namespace and a sale-policy ID equal to the canonical pool `AccountId` bytes. The pool address does not depend on the root, so it can be computed before the tree is built. The pool must use its stored context/root and the actual public trader, rather than trust identity or policy values claimed in the proof. Native authorization must still bind each purchase.
 
@@ -75,4 +89,4 @@ Public pools store immutable policy and check admission for all three engines. [
 
 ## Remaining private work
 
-Wallet preparation, protected membership delivery and recovery, native private holdings, complete private returns and full-route proof time/cost remain unverified. Their requirements and final-review gate are in [private participation](private-participation.md#evidence-still-required). Public-funded buys do not need the old private eligibility guest. No reduction in native privacy proof time is claimed.
+Wallet Provider integration, protected membership delivery and recovery, native private holdings, complete private returns and full-route proof time/cost remain unverified. Their requirements and final-review gate are in [private participation](private-participation.md#evidence-still-required). Public-funded buys do not need the old private eligibility guest. No reduction in native privacy proof time is claimed.
