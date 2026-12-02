@@ -240,8 +240,31 @@ pub(super) fn factory_execute_events_at(
     instruction: factory_core::Message,
     timestamp: u64,
 ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
+    let graduation = matches!(
+        instruction,
+        factory_core::Message::ExecuteGraduationHook { .. }
+    );
     let transaction =
         factory_transaction(state, factory, actors, key, salt, launch, pool, instruction);
+    if graduation {
+        assert!(
+            transaction
+                .message
+                .public_context
+                .actors
+                .values()
+                .all(|authority| matches!(authority, Authority::None)),
+            "graduation must not have application signer grants"
+        );
+        assert!(
+            transaction.message.nonces.is_empty(),
+            "graduation must not use signer nonces"
+        );
+        assert!(
+            transaction.witness_set.entries().is_empty(),
+            "graduation must not have witnesses"
+        );
+    }
     state.transition_from_public_transaction(&transaction, 1, timestamp)
 }
 
@@ -258,13 +281,23 @@ pub(super) fn factory_transaction(
 ) -> PublicTransaction {
     const FACTORY_PROGRAM: AccountId = AccountId::new([17; 32]);
     let creator = public_account_id(key);
+    let graduation = matches!(
+        instruction,
+        factory_core::Message::ExecuteGraduationHook { .. }
+    );
+    let grants = creator_grants(creator, FACTORY_PROGRAM);
+    let nonces = if graduation {
+        BTreeMap::new()
+    } else {
+        BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)])
+    };
     let mut message = Message::try_new(
         Actor::new(factory, FACTORY_PROGRAM),
         declarations(
             actors.iter().copied(),
-            &creator_grants(creator, FACTORY_PROGRAM),
+            if graduation { &[] } else { &grants },
         ),
-        BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)]),
+        nonces,
         instruction,
     )
     .unwrap();
@@ -306,7 +339,8 @@ pub(super) fn factory_transaction(
                 });
         }
     }
-    let witnesses = test_witnesses(&message, &[key]);
+    let keys = [key];
+    let witnesses = test_witnesses(&message, if graduation { &[] } else { &keys });
     PublicTransaction::new(message, witnesses)
 }
 

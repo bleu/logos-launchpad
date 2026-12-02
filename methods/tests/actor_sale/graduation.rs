@@ -219,9 +219,11 @@ fn lbp_no_buyers_graduation_splits_inventory_and_weighted_seed_without_burning()
         let initial = fixed_pool(&env.state, env.pool);
         let collateral = balance(&env.state, creator, COLLATERAL);
         let supply = token_supply(&env.state, env.launch);
+        let nonce = env.state.get_account_by_id(creator).nonce;
         let events = env
             .execute_events(lbp_hook_message(creator), 300_000)
             .unwrap();
+        assert_eq!(env.state.get_account_by_id(creator).nonce, nonce);
         assert_lbp_settlement_events(
             &events,
             env.pool,
@@ -533,7 +535,8 @@ fn lbp_public_callers_cannot_select_a_route_or_forge_pool_finalization() {
 }
 
 #[test]
-fn signed_curve_graduation_splits_unsold_and_collateral_without_minting_a_reserve_or_burning() {
+fn permissionless_curve_graduation_splits_unsold_and_collateral_without_minting_a_reserve_or_burning()
+ {
     let mut env = curve_factory_env(true, vec![], test_graduation_policy(true));
     donate_lbp_surplus(&mut env);
     let creator = env.creator();
@@ -569,9 +572,11 @@ fn signed_curve_graduation_splits_unsold_and_collateral_without_minting_a_reserv
         300_000,
         "InvalidTerms",
     );
+    let nonce = env.state.get_account_by_id(creator).nonce;
     for _ in 0..4 {
         env.execute(lbp_hook_message(creator), 300_000).unwrap();
     }
+    assert_eq!(env.state.get_account_by_id(creator).nonce, nonce);
     assert_eq!(
         saved_curve_factory(&env).settlement_stage,
         factory_core::SettlementStage::Graduated
