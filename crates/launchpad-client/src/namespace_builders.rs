@@ -92,15 +92,10 @@ pub fn build_transfer_admin_invocation(
     candidate: curve_core::AdminCandidate,
 ) -> PublicInvocation<CurveInstruction> {
     let mut actors = namespace_actors(namespace, curve, admin);
-    let successor = authority_actor(new_admin);
-    actors.push(successor);
-    let mut signer_grants = namespace_grants(admin, curve);
     let successor_proof = match candidate {
-        curve_core::AdminCandidate::Signer => {
-            signer_grants.push(successor);
-            None
-        }
+        curve_core::AdminCandidate::Signer { .. } => None,
         curve_core::AdminCandidate::Pda { program_id, seed } => {
+            actors.push(authority_actor(new_admin));
             actors.push(Actor::new(new_admin, program_id));
             let seed = lee_core::program::PdaSeed::new(seed);
             (AccountId::for_public_pda(&program_id, &seed) == new_admin)
@@ -110,7 +105,7 @@ pub fn build_transfer_admin_invocation(
     let call = invocation(
         Actor::new(admin, curve),
         actors,
-        signer_grants,
+        namespace_grants(admin, curve),
         CurveInstruction::TransferAdmin {
             namespace,
             new_admin,

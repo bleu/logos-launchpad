@@ -1,8 +1,13 @@
-use curve_core::{Config, INITIAL_EMERGENCY_AUTHORITY, Message, compute_config_pda, handle};
+use curve_core::{
+    AUTHORITY_PROGRAM_ACCOUNT_ID as AUTHORITY, AdminCandidate, Config, INITIAL_EMERGENCY_AUTHORITY,
+    Message, compute_admin_role, compute_config_pda, handle,
+};
 use lee_core::{
     account::{AccountId, Actor, ActorState},
-    program::ReceiveInput,
+    program::{ReceiveInput, Response, SyncMessage},
+    signing_key::SigningKeyState,
 };
+use lez_compat_core::authority::{self, Message as RoleMessage};
 
 const PROGRAM: AccountId = AccountId::new([42; 32]);
 const NAMESPACE: AccountId = AccountId::new([1; 32]);
@@ -26,8 +31,15 @@ fn input(
     }
 }
 
-#[test]
-fn namespace_signer_creates_its_config_without_an_authority_nft() {
+fn config_actor() -> Actor {
+    Actor::new(compute_config_pda(NAMESPACE, PROGRAM), PROGRAM)
+}
+
+fn admin_role() -> Actor {
+    Actor::new(compute_admin_role(NAMESPACE, PROGRAM), AUTHORITY)
+}
+
+fn initialize_namespace() -> Response {
     let mut request = input(
         NAMESPACE,
         ActorState::empty(),
@@ -38,63 +50,58 @@ fn namespace_signer_creates_its_config_without_an_authority_nft() {
             treasury: TREASURY,
         },
     );
-    let holder = Actor::new(NAMESPACE, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID);
-    request.grants.insert(holder);
+    request.grants.insert(Actor::new(NAMESPACE, AUTHORITY));
     let forwarded = handle(&request).unwrap().sync_messages.remove(0);
-    assert_eq!(
-        forwarded.to,
-        Actor::new(compute_config_pda(NAMESPACE, PROGRAM), PROGRAM)
-    );
-    let config_actor = forwarded.to;
-    let response = handle(&ReceiveInput {
-        receiver: config_actor,
+    assert_eq!(forwarded.to, config_actor());
+    handle(&ReceiveInput {
+        receiver: forwarded.to,
         from: Some(request.receiver),
         grants: forwarded.grants,
         pre_state: ActorState::empty(),
         message: forwarded.message,
     })
-    .unwrap();
-    let bootstrap = &response.sync_messages[0];
-    let consent = lez_compat_core::authority::handle(&ReceiveInput {
-        receiver: bootstrap.to,
-        from: Some(config_actor),
-        grants: bootstrap
-            .grants
-            .iter()
-            .copied()
-            .chain([bootstrap.to])
-            .collect(),
-        pre_state: ActorState::empty(),
-        message: bootstrap.message.clone(),
-    })
-    .unwrap();
-    let consent = &consent.sync_messages[0];
-    assert_eq!(consent.to, holder);
-    assert!(
-        lez_compat_core::authority::handle(&ReceiveInput {
-            receiver: consent.to,
-            from: Some(bootstrap.to),
-            grants: consent.grants.clone(),
-            pre_state: ActorState::empty(),
-            message: consent.message.clone(),
-        })
-        .is_ok()
+    .unwrap()
+}
+
+fn bootstrap_namespace() -> (ActorState, ActorState) {
+    let mut response = initialize_namespace();
+    assert_eq!(response.sync_messages.len(), 1);
+    let boot = response.sync_messages.remove(0);
+    let role = admin_role();
+    assert_eq!(boot.to, role);
+    assert_eq!(
+        borsh::from_slice::<RoleMessage>(&boot.message).unwrap(),
+        RoleMessage::BootstrapNamespaceAdmin {
+            authority: NAMESPACE,
+        }
     );
-    let state = Config::decode(&response.post_state.unwrap()).unwrap();
+    assert!(
+        boot.pda_seeds
+            .contains(&curve_core::compute_admin_role_seed(NAMESPACE))
+    );
+    let mut pending = authority_call(boot, config_actor(), ActorState::empty(), true).unwrap();
+    let consent = pending.sync_messages.remove(0);
+    let holder = Actor::new(NAMESPACE, AUTHORITY);
+    assert_eq!(consent.to, holder);
+    let install = authority_call(consent, role, ActorState::empty(), false)
+        .unwrap()
+        .sync_messages
+        .remove(0);
+    let installed = authority_call(install, holder, pending.post_state.unwrap(), false).unwrap();
+    (response.post_state.unwrap(), installed.post_state.unwrap())
+}
+
+#[test]
+fn namespace_signer_creates_its_config_without_an_authority_nft() {
+    let (config, role_state) = bootstrap_namespace();
+    let state = Config::decode(&config).unwrap();
     assert_eq!(state.protocol_fee_bps, 500);
     assert_eq!(state.treasury, TREASURY);
     assert_eq!(state.emergency.authority(), INITIAL_EMERGENCY_AUTHORITY);
     assert!(!state.emergency.is_frozen);
-    assert_eq!(
-        response.sync_messages.len(),
-        1,
-        "administrator bootstrap is synchronous"
-    );
+    assert_eq!(authority::current_holder(&role_state), Ok(NAMESPACE));
     if let Ok(expected) = std::env::var("EXPECTED_LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT") {
-        assert_eq!(
-            response.sync_messages[0].to.program_account_id,
-            expected.parse::<AccountId>().unwrap()
-        );
+        assert_eq!(AUTHORITY, expected.parse::<AccountId>().unwrap());
     }
 }
 
@@ -225,15 +232,19 @@ fn administrator_changes_only_the_treasury_after_an_authenticated_role_reply() {
 }
 
 fn authority_call(
-    call: lee_core::program::SyncMessage,
+    call: SyncMessage,
     from: Actor,
     state: ActorState,
-    authorized: bool,
-) -> Result<lee_core::program::Response, lez_compat_core::Error> {
-    lez_compat_core::authority::handle(&ReceiveInput {
+    pda_grant: bool,
+) -> Result<Response, lez_compat_core::Error> {
+    let mut grants = call.grants;
+    if pda_grant {
+        grants.insert(call.to);
+    }
+    authority::handle(&ReceiveInput {
         receiver: call.to,
         from: Some(from),
-        grants: (authorized).then_some(call.to).into_iter().collect(),
+        grants,
         pre_state: state,
         message: call.message,
     })
@@ -241,58 +252,16 @@ fn authority_call(
 
 #[test]
 fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace() {
-    use curve_core::{
-        AUTHORITY_PROGRAM_ACCOUNT_ID as AUTHORITY, AdminCandidate, compute_admin_role,
-    };
     use lee_core::program::PdaSeed;
     let owner_program = AccountId::new([81; 32]);
     let seed = PdaSeed::new([82; 32]);
     let successor = AccountId::for_public_pda(&owner_program, &seed);
-    let config_actor = Actor::new(compute_config_pda(NAMESPACE, PROGRAM), PROGRAM);
-    let role_actor = Actor::new(compute_admin_role(NAMESPACE, PROGRAM), AUTHORITY);
-    let init = input(
+    let (config, role_state) = bootstrap_namespace();
+    let role_actor = admin_role();
+    let response = admin_change_as(
         NAMESPACE,
-        ActorState::empty(),
-        true,
-        Message::InitializeNamespace {
-            namespace: NAMESPACE,
-            protocol_fee_bps: 500,
-            treasury: TREASURY,
-        },
-    );
-    let forward = handle(&init).unwrap().sync_messages.remove(0);
-    let created = handle(&ReceiveInput {
-        receiver: config_actor,
-        from: Some(init.receiver),
-        grants: Default::default(),
-        pre_state: ActorState::empty(),
-        message: forward.message,
-    })
-    .unwrap();
-    let config = created.post_state.unwrap();
-    let boot = created.sync_messages.into_iter().next().unwrap();
-    assert!(
-        boot.pda_seeds
-            .contains(&curve_core::compute_admin_role_seed(NAMESPACE))
-    );
-    let proposed = authority_call(boot, config_actor, ActorState::empty(), true).unwrap();
-    let consent = authority_call(
-        proposed.sync_messages.into_iter().next().unwrap(),
-        role_actor,
-        ActorState::empty(),
-        true,
-    )
-    .unwrap();
-    let installed = authority_call(
-        consent.sync_messages.into_iter().next().unwrap(),
-        Actor::new(NAMESPACE, AUTHORITY),
-        proposed.post_state.unwrap(),
-        false,
-    )
-    .unwrap();
-    let role_state = installed.post_state.unwrap();
-    let response = admin_change(
         config.clone(),
+        &role_state,
         Message::TransferAdmin {
             namespace: NAMESPACE,
             new_admin: successor,
@@ -301,12 +270,13 @@ fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace()
                 seed: [82; 32],
             },
         },
-    );
+    )
+    .unwrap();
     let transfer = authority_call(
         response.sync_messages.into_iter().next().unwrap(),
-        config_actor,
+        config_actor(),
         ActorState::empty(),
-        true,
+        false,
     )
     .unwrap();
     let proposed = authority_call(
@@ -325,7 +295,7 @@ fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace()
         pre_state: ActorState::empty(),
         message: request.message,
     };
-    let approval = lez_compat_core::authority::approve_pda(&owner_input, AUTHORITY)
+    let approval = authority::approve_pda(&owner_input, AUTHORITY)
         .unwrap()
         .sync_messages
         .remove(0);
@@ -348,47 +318,15 @@ fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace()
         false,
     )
     .unwrap();
-    let signed = input(
+    let updated = admin_change_as(
         successor,
-        ActorState::empty(),
-        true,
+        config,
+        &installed.post_state.unwrap(),
         Message::UpdateFee {
             namespace: NAMESPACE,
             protocol_fee_bps: 77,
         },
-    );
-    let forward = handle(&signed).unwrap().sync_messages.remove(0);
-    let pending = handle(&ReceiveInput {
-        receiver: forward.to,
-        from: Some(signed.receiver),
-        grants: Default::default(),
-        pre_state: config,
-        message: forward.message,
-    })
-    .unwrap();
-    let check = authority_call(
-        pending.sync_messages.into_iter().next().unwrap(),
-        config_actor,
-        ActorState::empty(),
-        true,
     )
-    .unwrap();
-    let proof = authority_call(
-        check.sync_messages.into_iter().next().unwrap(),
-        Actor::new(successor, AUTHORITY),
-        installed.post_state.unwrap(),
-        false,
-    )
-    .unwrap()
-    .sync_messages
-    .remove(0);
-    let updated = handle(&ReceiveInput {
-        receiver: proof.to,
-        from: Some(role_actor),
-        grants: Default::default(),
-        pre_state: pending.post_state.unwrap(),
-        message: proof.message,
-    })
     .unwrap();
     assert_eq!(
         Config::decode(&updated.post_state.unwrap())
@@ -398,128 +336,133 @@ fn pda_successor_requires_owner_approval_and_can_then_administer_the_namespace()
     );
 }
 
+fn signer_successor() -> (AccountId, [u8; 33]) {
+    // LEZ v0.4.1 Schnorr keygen fixture for seed [1; 32].
+    let key: SigningKeyState = "00279637a98dc961c16a86581e6c3aee5b2be656abc4958eaa74195d4c4083c32c"
+        .parse()
+        .unwrap();
+    let initial_key = borsh::to_vec(&key).unwrap().try_into().unwrap();
+    (
+        "2WYchTfzgEfCjoUB5Zm32gk9Hfcfmco5rHzYPQAa3Hxy"
+            .parse()
+            .unwrap(),
+        initial_key,
+    )
+}
+
+fn transfer_admin(new_admin: AccountId, initial_key: [u8; 33]) -> Message {
+    Message::TransferAdmin {
+        namespace: NAMESPACE,
+        new_admin,
+        candidate: AdminCandidate::Signer { initial_key },
+    }
+}
+
 #[test]
-fn cosigned_transfer_removes_old_admin_and_renunciation_is_terminal() {
-    use curve_core::{AUTHORITY_PROGRAM_ACCOUNT_ID as AUTHORITY, compute_admin_role};
-    use lee_core::program::SyncMessage;
-    use lez_compat_core::authority::Message as RoleMessage;
-    let role = Actor::new(compute_admin_role(NAMESPACE, PROGRAM), AUTHORITY);
+fn signer_transfer_needs_only_the_current_admin_and_renunciation_is_terminal() {
+    let (before, role_state) = bootstrap_namespace();
+    let role = admin_role();
     let current = Actor::new(NAMESPACE, AUTHORITY);
-    let successor = Actor::new(AccountId::new([2; 32]), AUTHORITY);
-    let boot = authority_call(
-        SyncMessage::new(
-            role,
-            &RoleMessage::Bootstrap {
-                authority: NAMESPACE,
-            },
-        ),
-        Actor::new(compute_config_pda(NAMESPACE, PROGRAM), PROGRAM),
-        ActorState::empty(),
-        true,
-    )
-    .unwrap();
-    let consent = authority_call(
-        boot.sync_messages.into_iter().next().unwrap(),
-        role,
-        ActorState::empty(),
-        true,
-    )
-    .unwrap();
-    let installed = authority_call(
-        consent.sync_messages.into_iter().next().unwrap(),
-        current,
-        boot.post_state.unwrap(),
-        false,
-    )
-    .unwrap();
-    let before = namespace_state();
-    let transfer = admin_change(
+    let (successor, initial_key) = signer_successor();
+    let mut transfer = admin_change_as(
+        NAMESPACE,
         before.clone(),
-        Message::TransferAdmin {
-            namespace: NAMESPACE,
-            new_admin: successor.account_id,
-            candidate: curve_core::AdminCandidate::Signer,
-        },
-    );
+        &role_state,
+        transfer_admin(successor, initial_key),
+    )
+    .unwrap();
     assert_eq!(transfer.post_state.unwrap(), before);
-    let transfer = authority_call(
-        transfer.sync_messages.into_iter().next().unwrap(),
-        Actor::new(compute_config_pda(NAMESPACE, PROGRAM), PROGRAM),
-        ActorState::empty(),
-        true,
-    )
-    .unwrap();
-    let proposed = authority_call(
-        transfer.sync_messages.into_iter().next().unwrap(),
-        current,
-        installed.post_state.unwrap(),
-        false,
-    )
-    .unwrap();
-    let consent = proposed.sync_messages.into_iter().next().unwrap();
-    assert!(authority_call(consent.clone(), role, ActorState::empty(), false).is_err());
-    let accepted = authority_call(consent, role, ActorState::empty(), true).unwrap();
-    let installed = authority_call(
-        accepted.sync_messages.into_iter().next().unwrap(),
-        successor,
-        proposed.post_state.unwrap(),
-        false,
-    )
-    .unwrap();
-    let check = |actor: Actor, state: ActorState| {
-        authority_call(
-            SyncMessage::new(
-                role,
-                &RoleMessage::Assert {
-                    authority: actor.account_id,
-                    callback: Actor::new(compute_config_pda(NAMESPACE, PROGRAM), PROGRAM),
-                },
-            ),
-            actor,
-            state,
-            false,
-        )
-    };
-    let role_state = installed.post_state.unwrap();
-    assert!(check(current, role_state.clone()).is_err());
-    assert!(check(successor, role_state.clone()).is_ok());
-    let revoke = authority_call(
-        SyncMessage::new(
+    assert_eq!(transfer.sync_messages.len(), 1);
+    let call = transfer.sync_messages.remove(0);
+    assert_eq!(call.to, current);
+    assert_eq!(call.grants, [current].into());
+    assert_eq!(
+        borsh::from_slice::<RoleMessage>(&call.message).unwrap(),
+        RoleMessage::TransferKey {
+            role: role.account_id,
             successor,
-            &RoleMessage::Renounce {
-                role: role.account_id,
-            },
-        ),
-        Actor::new(successor.account_id, PROGRAM),
+            initial_key,
+        }
+    );
+    let mut forwarded = authority_call(call, config_actor(), ActorState::empty(), false).unwrap();
+    assert_eq!(forwarded.sync_messages.len(), 1);
+    let assign = forwarded.sync_messages.remove(0);
+    assert_eq!(assign.to, role);
+    assert!(assign.grants.is_empty());
+    assert_eq!(
+        borsh::from_slice::<RoleMessage>(&assign.message).unwrap(),
+        RoleMessage::AssignKey {
+            authority: NAMESPACE,
+            successor,
+            initial_key,
+        }
+    );
+    let installed = authority_call(assign, current, role_state, false).unwrap();
+    assert!(installed.sync_messages.is_empty());
+    let role_state = installed.post_state.unwrap();
+
+    let update = Message::UpdateFee {
+        namespace: NAMESPACE,
+        protocol_fee_bps: 77,
+    };
+    assert!(matches!(
+        admin_change_as(NAMESPACE, before.clone(), &role_state, update.clone()),
+        Err(curve_core::Error::Unauthorized)
+    ));
+    let updated = admin_change_as(successor, before, &role_state, update)
+        .unwrap()
+        .post_state
+        .unwrap();
+    assert_eq!(Config::decode(&updated).unwrap().protocol_fee_bps, 77);
+
+    let renounce = admin_change_as(
+        successor,
+        updated.clone(),
+        &role_state,
+        Message::RenounceAdmin {
+            namespace: NAMESPACE,
+        },
+    )
+    .unwrap();
+    assert_eq!(renounce.post_state.unwrap(), updated);
+    let mut holder = authority_call(
+        renounce.sync_messages.into_iter().next().unwrap(),
+        config_actor(),
         ActorState::empty(),
-        true,
+        false,
     )
     .unwrap();
     let revoked = authority_call(
-        revoke.sync_messages.into_iter().next().unwrap(),
-        successor,
+        holder.sync_messages.remove(0),
+        Actor::new(successor, AUTHORITY),
         role_state,
         false,
     )
     .unwrap()
     .post_state
     .unwrap();
-    assert!(check(successor, revoked.clone()).is_err());
-    assert!(check(current, revoked.clone()).is_err());
-    assert!(
-        authority_call(
-            SyncMessage::new(
-                role,
-                &RoleMessage::Bootstrap {
-                    authority: NAMESPACE
-                }
-            ),
-            current,
-            revoked,
-            true
-        )
-        .is_err()
+    assert_eq!(
+        authority::current_holder(&revoked),
+        Err(lez_compat_core::Error::Renounced)
     );
+    for former_admin in [successor, NAMESPACE] {
+        assert!(matches!(
+            admin_change_as(
+                former_admin,
+                updated.clone(),
+                &revoked,
+                Message::RenounceAdmin {
+                    namespace: NAMESPACE
+                },
+            ),
+            Err(curve_core::Error::Unauthorized)
+        ));
+    }
+    let boot = initialize_namespace().sync_messages.remove(0);
+    assert!(matches!(
+        authority_call(boot, config_actor(), revoked, true),
+        Err(lez_compat_core::Error::AlreadyInitialized)
+    ));
 }
 
 #[test]
@@ -664,6 +607,7 @@ fn admin_changes_preserve_emergency_control_and_validate_fee_treasury_and_succes
         assert_eq!(updated.emergency, config.emergency);
         assert_eq!(updated.treasury, config.treasury);
     }
+    let (successor, initial_key) = signer_successor();
     for message in [
         Message::UpdateFee {
             namespace: NAMESPACE,
@@ -677,11 +621,7 @@ fn admin_changes_preserve_emergency_control_and_validate_fee_treasury_and_succes
             namespace: NAMESPACE,
             treasury: AccountId::default(),
         },
-        Message::TransferAdmin {
-            namespace: NAMESPACE,
-            new_admin: AccountId::default(),
-            candidate: curve_core::AdminCandidate::Signer,
-        },
+        transfer_admin(AccountId::default(), initial_key),
         Message::TransferAdmin {
             namespace: NAMESPACE,
             new_admin: AccountId::new([9; 32]),
@@ -698,11 +638,7 @@ fn admin_changes_preserve_emergency_control_and_validate_fee_treasury_and_succes
             namespace: NAMESPACE,
             treasury: AccountId::new([8; 32]),
         },
-        Message::TransferAdmin {
-            namespace: NAMESPACE,
-            new_admin: AccountId::new([9; 32]),
-            candidate: curve_core::AdminCandidate::Signer,
-        },
+        transfer_admin(successor, initial_key),
         Message::RenounceAdmin {
             namespace: NAMESPACE,
         },
@@ -729,6 +665,7 @@ fn admin_changes_preserve_emergency_control_and_validate_fee_treasury_and_succes
 
 #[test]
 fn every_admin_action_requires_its_current_namespace_role_even_for_no_op_changes() {
+    let (_, initial_key) = signer_successor();
     let messages = [
         Message::UpdateFee {
             namespace: NAMESPACE,
@@ -738,11 +675,7 @@ fn every_admin_action_requires_its_current_namespace_role_even_for_no_op_changes
             namespace: NAMESPACE,
             treasury: TREASURY,
         },
-        Message::TransferAdmin {
-            namespace: NAMESPACE,
-            new_admin: NAMESPACE,
-            candidate: curve_core::AdminCandidate::Signer,
-        },
+        transfer_admin(NAMESPACE, initial_key),
         Message::RenounceAdmin {
             namespace: NAMESPACE,
         },
@@ -794,69 +727,53 @@ fn every_admin_action_requires_its_current_namespace_role_even_for_no_op_changes
 }
 
 fn namespace_state() -> ActorState {
-    let signer = input(
-        NAMESPACE,
-        ActorState::empty(),
-        true,
-        Message::InitializeNamespace {
-            namespace: NAMESPACE,
-            protocol_fee_bps: 500,
-            treasury: TREASURY,
-        },
-    );
-    let call = handle(&signer).unwrap().sync_messages.remove(0);
-    handle(&ReceiveInput {
-        receiver: call.to,
-        from: Some(signer.receiver),
-        grants: Default::default(),
-        pre_state: ActorState::empty(),
-        message: call.message,
-    })
-    .unwrap()
-    .post_state
-    .unwrap()
+    initialize_namespace().post_state.unwrap()
 }
-fn admin_change(state: ActorState, message: Message) -> lee_core::program::Response {
+
+fn admin_change(state: ActorState, message: Message) -> Response {
     admin_change_result(state, message).unwrap()
 }
-fn admin_change_result(
+
+fn admin_change_result(state: ActorState, message: Message) -> Result<Response, curve_core::Error> {
+    admin_change_as(NAMESPACE, state, &bootstrap_namespace().1, message)
+}
+
+fn admin_change_as(
+    signer: AccountId,
     state: ActorState,
+    role_state: &ActorState,
     message: Message,
-) -> Result<lee_core::program::Response, curve_core::Error> {
-    let authority = curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
-    let candidate = match message {
-        Message::TransferAdmin {
-            new_admin,
-            candidate: curve_core::AdminCandidate::Signer,
-            ..
-        } => Some(Actor::new(new_admin, authority)),
-        _ => None,
-    };
-    let mut signer = input(NAMESPACE, ActorState::empty(), true, message);
-    signer.grants.insert(Actor::new(NAMESPACE, authority));
-    signer.grants.extend(candidate);
-    let call = handle(&signer).unwrap().sync_messages.remove(0);
-    let pending = handle(&ReceiveInput {
+) -> Result<Response, curve_core::Error> {
+    let holder = Actor::new(signer, AUTHORITY);
+    let mut request = input(signer, ActorState::empty(), true, message);
+    request.grants.insert(holder);
+    let call = handle(&request)?.sync_messages.remove(0);
+    let mut pending = handle(&ReceiveInput {
         receiver: call.to,
-        from: Some(signer.receiver),
+        from: Some(request.receiver),
         grants: call.grants,
         pre_state: state,
         message: call.message,
-    })
-    .unwrap();
-    let role = curve_core::compute_admin_role(NAMESPACE, PROGRAM);
-    let verified = handle(&ReceiveInput {
-        receiver: call.to,
-        from: Some(Actor::new(role, authority)),
-        grants: Default::default(),
-        pre_state: pending.post_state.unwrap(),
-        message: borsh::to_vec(&lez_compat_core::authority::Authorized {
-            role,
-            authority: NAMESPACE,
-        })
-        .unwrap(),
     })?;
-    let Some(commit) = pending.sync_messages.into_iter().nth(1) else {
+    let check = pending.sync_messages.remove(0);
+    let mut forwarded = authority_call(check, call.to, ActorState::empty(), false).unwrap();
+    let proof = authority_call(
+        forwarded.sync_messages.remove(0),
+        holder,
+        role_state.clone(),
+        false,
+    )
+    .map_err(|_| curve_core::Error::Unauthorized)?
+    .sync_messages
+    .remove(0);
+    let verified = handle(&ReceiveInput {
+        receiver: proof.to,
+        from: Some(admin_role()),
+        grants: proof.grants,
+        pre_state: pending.post_state.unwrap(),
+        message: proof.message,
+    })?;
+    let Some(commit) = pending.sync_messages.into_iter().next() else {
         return Ok(verified);
     };
     handle(&ReceiveInput {
@@ -869,41 +786,66 @@ fn admin_change_result(
 }
 
 #[test]
-fn admin_transfer_uses_the_successor_consent_protocol_and_preserves_config() {
-    let before = namespace_state();
-    let response = admin_change(
-        before.clone(),
-        Message::TransferAdmin {
-            namespace: NAMESPACE,
-            new_admin: AccountId::new([2; 32]),
-            candidate: curve_core::AdminCandidate::Signer,
-        },
-    );
-    assert_eq!(response.post_state.unwrap(), before);
-    let call = &response.sync_messages[0];
-    assert_eq!(
-        call.grants,
-        [
-            Actor::new(NAMESPACE, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            Actor::new(
-                AccountId::new([2; 32]),
-                curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
-            ),
-        ]
-        .into()
-    );
-    assert_eq!(
-        call.to,
-        Actor::new(NAMESPACE, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
-    );
-    let message: lez_compat_core::authority::Message = borsh::from_slice(&call.message).unwrap();
-    assert_eq!(
-        message,
-        lez_compat_core::authority::Message::Transfer {
-            role: curve_core::compute_admin_role(NAMESPACE, PROGRAM),
-            successor: AccountId::new([2; 32])
-        }
-    );
+fn signer_transfer_rejects_missing_current_grant_and_invalid_key_evidence() {
+    use lez_compat_core::Error::{InvalidMessage, Unauthorized};
+
+    let (config, role_state) = bootstrap_namespace();
+    let current = Actor::new(NAMESPACE, AUTHORITY);
+    let (successor, initial_key) = signer_successor();
+    let transfer = |new_admin, key| {
+        admin_change_as(
+            NAMESPACE,
+            config.clone(),
+            &role_state,
+            transfer_admin(new_admin, key),
+        )
+        .unwrap()
+        .sync_messages
+        .remove(0)
+    };
+    let mut unsigned = transfer(successor, initial_key);
+    unsigned.grants.clear();
+    assert!(matches!(
+        authority_call(unsigned, config_actor(), ActorState::empty(), false),
+        Err(Unauthorized)
+    ));
+
+    let assignment = |new_admin, key| {
+        authority_call(
+            transfer(new_admin, key),
+            config_actor(),
+            ActorState::empty(),
+            false,
+        )
+        .unwrap()
+        .sync_messages
+        .remove(0)
+    };
+    assert!(matches!(
+        authority_call(
+            assignment(successor, initial_key),
+            Actor::new(NAMESPACE, PROGRAM),
+            role_state.clone(),
+            false
+        ),
+        Err(Unauthorized)
+    ));
+    let wrong_account = AccountId::new([2; 32]);
+    assert!(matches!(
+        authority_call(
+            assignment(wrong_account, initial_key),
+            current,
+            role_state.clone(),
+            false
+        ),
+        Err(Unauthorized)
+    ));
+    let mut malformed = initial_key;
+    malformed[0] = u8::MAX;
+    assert!(matches!(
+        authority_call(assignment(successor, malformed), current, role_state, false),
+        Err(InvalidMessage)
+    ));
 }
 
 #[test]

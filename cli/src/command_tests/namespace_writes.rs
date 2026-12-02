@@ -6,7 +6,7 @@ use std::{
 use clap::Parser;
 use common::block::TransactionReceipt;
 use launchpad_client::{PublicWriteWallet, WriteTransport};
-use lee::signature::{PublicAccountSecret, public_account_id};
+use lee::signature::{PublicAccountSecret, initial_key, public_account_id};
 use lee_core::account::Actor;
 use serde_json::Value;
 
@@ -338,40 +338,16 @@ async fn run_namespace_write(
     mut transport: FixtureTransport,
     command: &str,
     args: &[&str],
-    successor_key: Option<PublicAccountSecret>,
 ) -> (u8, Value) {
     let program = programs::clock();
-    let program_account = id(7);
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("curve.elf");
     std::fs::write(&path, program.elf()).unwrap();
-    transport.deploy(program_account, program.id());
-    let (mut wallet, admin) =
+    transport.deploy(id(7), program.id());
+    let (wallet, admin) =
         launchpad_transport::write_wallet(home.path(), transport, WriteTransport::new);
-    if let Some(key) = successor_key {
-        wallet
-            .storage_mut()
-            .key_chain_mut()
-            .add_imported_public_account(key);
-    }
-    let cli = Cli::try_parse_from(
-        [
-            "launchpad",
-            "--namespace",
-            &id(8).to_string(),
-            "--json",
-            command,
-            "--admin",
-            &admin.to_string(),
-            "--curve-program-path",
-            path.to_str().unwrap(),
-            "--curve-program-account",
-            &program_account.to_string(),
-        ]
-        .into_iter()
-        .chain(args.iter().copied()),
-    )
-    .unwrap();
+    let cli =
+        parse_namespace_write(command, args, &admin.to_string(), path.to_str().unwrap()).unwrap();
     let mut output = Vec::new();
     let code = run_cli(
         cli,
@@ -383,6 +359,31 @@ async fn run_namespace_write(
     .await
     .unwrap();
     (code, serde_json::from_slice(&output).unwrap())
+}
+
+fn parse_namespace_write(
+    command: &str,
+    args: &[&str],
+    admin: &str,
+    path: &str,
+) -> Result<Cli, clap::Error> {
+    Cli::try_parse_from(
+        [
+            "launchpad",
+            "--namespace",
+            &id(8).to_string(),
+            "--json",
+            command,
+            "--admin",
+            admin,
+            "--curve-program-path",
+            path,
+            "--curve-program-account",
+            &id(7).to_string(),
+        ]
+        .into_iter()
+        .chain(args.iter().copied()),
+    )
 }
 
 async fn submitted_namespace_message(
@@ -405,7 +406,6 @@ async fn update_fee_accepts_a_rate_without_a_treasury() {
         transport.clone(),
         "update-fee",
         &["--protocol-fee-bps", "125"],
-        None,
     )
     .await;
 
@@ -427,7 +427,6 @@ async fn update_treasury_accepts_an_account_without_a_fee_rate() {
         transport.clone(),
         "update-treasury",
         &["--treasury", &id(4).to_string()],
-        None,
     )
     .await;
 
@@ -457,7 +456,7 @@ async fn fee_and_treasury_updates_report_reverted_receipts_as_failure() {
     ] {
         let mut transport = FixtureTransport::default();
         transport.acknowledge(hash, Some(reverted));
-        let (code, result) = run_namespace_write(transport.clone(), command, &args, None).await;
+        let (code, result) = run_namespace_write(transport.clone(), command, &args).await;
 
         assert_eq!(code, 1, "{command}: {result}");
         assert_eq!(result["status"], "reverted");
@@ -468,7 +467,10 @@ async fn fee_and_treasury_updates_report_reverted_receipts_as_failure() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn transfer_admin_names_the_successor_only_after_execution() {
+async fn transfer_admin_needs_only_the_current_key_and_names_the_successor_after_execution() {
+    use lee::{SignedTransaction as _, V03State, authenticate_transaction_at_head};
+    use wallet::WalletSequencerClient;
+
     let hash = common::HashType([27; 32]);
     let reverted = TransactionReceipt {
         success: false,
@@ -486,8 +488,12 @@ async fn transfer_admin_names_the_successor_only_after_execution() {
         let (code, result) = run_namespace_write(
             transport.clone(),
             "transfer-admin",
-            &["--new-admin", &new_admin],
-            Some(key),
+            &[
+                "--new-admin",
+                &new_admin,
+                "--new-admin-initial-key",
+                &initial_key(&key).to_string(),
+            ],
         )
         .await;
 
@@ -496,6 +502,14 @@ async fn transfer_admin_names_the_successor_only_after_execution() {
         assert_eq!(result["transaction_hash"], hex::encode(hash));
         if exit == 0 {
             assert_eq!(result["authority_holders"], serde_json::json!([new_admin]));
+            let (tx, _) = transport.get_transaction(hash).await.unwrap().unwrap();
+            let common::transaction::LeeTransaction::Public(tx) = tx else {
+                panic!("expected a public transaction");
+            };
+            let admin = public_account_id(&PublicAccountSecret::new([1; 32]));
+            assert_eq!(tx.check_stateless().unwrap(), [admin]);
+            let head = V03State::new().with_zone(launchpad_transport::TEST_ZONE);
+            authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
         } else {
             assert!(result.get("authority_holders").is_none(), "{result}");
         }
@@ -503,24 +517,47 @@ async fn transfer_admin_names_the_successor_only_after_execution() {
     }
 }
 
+#[test]
+fn transfer_admin_requires_a_hex_initial_key_descriptor() {
+    use clap::error::ErrorKind;
+
+    let new_admin = id(9).to_string();
+    for (descriptor, expected) in [
+        (None, ErrorKind::MissingRequiredArgument),
+        (Some("xx"), ErrorKind::ValueValidation),
+    ] {
+        let mut args = vec!["--new-admin", new_admin.as_str()];
+        if let Some(descriptor) = descriptor {
+            args.extend(["--new-admin-initial-key", descriptor]);
+        }
+        let error = parse_namespace_write("transfer-admin", &args, &id(1).to_string(), "curve.elf")
+            .unwrap_err();
+        assert_eq!(error.kind(), expected);
+        assert!(error.to_string().contains("--new-admin-initial-key"));
+    }
+}
+
 #[tokio::test]
-async fn transfer_admin_without_the_successor_key_sends_nothing() {
-    let transport = FixtureTransport::default();
+async fn transfer_admin_rejects_a_mismatched_initial_key_without_sending() {
+    let mut transport = FixtureTransport::default();
+    transport.acknowledge(common::HashType([27; 32]), Some(TransactionReceipt::EXEMPT));
+    let key = initial_key(&PublicAccountSecret::new([2; 32])).to_string();
     let (code, result) = run_namespace_write(
         transport.clone(),
         "transfer-admin",
-        &["--new-admin", &id(9).to_string()],
-        None,
+        &[
+            "--new-admin",
+            &id(9).to_string(),
+            "--new-admin-initial-key",
+            &key,
+        ],
     )
     .await;
 
     assert_eq!(code, 1, "{result}");
     assert_eq!(result["status"], "preparation_failed");
     assert_eq!(result["submission"], "not_sent");
-    assert_eq!(
-        result["error"]["category"],
-        "public_signing_key_unavailable"
-    );
+    assert_eq!(result["error"]["category"], "invalid_admin_initial_key");
     assert_eq!(transport.sent_count(), 0);
 }
 
@@ -579,13 +616,8 @@ async fn confirmed_renunciation_reports_the_execution_result_on_each_call() {
     ] {
         let hash = HashType([index; 32]);
         transport.acknowledge(hash, Some(receipt));
-        let (code, result) = run_namespace_write(
-            transport.clone(),
-            "renounce-admin",
-            &["--confirm-renounce"],
-            None,
-        )
-        .await;
+        let (code, result) =
+            run_namespace_write(transport.clone(), "renounce-admin", &["--confirm-renounce"]).await;
 
         assert_eq!(code, exit, "{result}");
         assert_eq!(result["status"], status);

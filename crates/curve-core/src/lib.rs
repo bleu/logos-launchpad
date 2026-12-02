@@ -142,7 +142,9 @@ pub enum Message {
 pub type Instruction = Message;
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum AdminCandidate {
-    Signer,
+    Signer {
+        initial_key: [u8; 33],
+    },
     Pda {
         program_id: AccountId,
         seed: [u8; 32],
@@ -435,7 +437,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                         compute_admin_role(namespace, program),
                         AUTHORITY_PROGRAM_ACCOUNT_ID,
                     ),
-                    &lez_compat_core::authority::Message::Bootstrap {
+                    &lez_compat_core::authority::Message::BootstrapNamespaceAdmin {
                         authority: namespace,
                     },
                 )

@@ -1,7 +1,8 @@
 use super::{admin_call, emergency_key, fresh_sale, namespace_config};
 use crate::fixture::{
     AUTHORITY, COLLATERAL, CURVE, LAUNCH, TOKEN, TREASURY, account, balance, base_state,
-    curve_call, declare, declare_mentions, execute, holding, id, key, rejected_without_changes,
+    curve_call, declare, declare_mentions, execute, holding, id, initial_key, key,
+    rejected_without_changes,
 };
 use lee::{AccountId, Actor};
 use lez_compat_core::authority;
@@ -59,7 +60,7 @@ fn namespace_admin_updates_fee_and_treasury_with_validation_and_authority_checks
 
 #[test]
 #[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
-fn signer_admin_transfer_requires_consent_and_renunciation_keeps_emergency_and_other_namespace() {
+fn signer_admin_handoff_needs_only_current_admin_and_keeps_other_roles_separate() {
     let namespace = key(60);
     let successor = key(61);
     let other = key(62);
@@ -97,29 +98,12 @@ fn signer_admin_transfer_requires_consent_and_renunciation_keeps_emergency_and_o
     let transfer = curve_core::Message::TransferAdmin {
         namespace: namespace_id,
         new_admin: id(&successor),
-        candidate: curve_core::AdminCandidate::Signer,
+        candidate: curve_core::AdminCandidate::Signer {
+            initial_key: initial_key(&successor),
+        },
     };
     state = state.with_public_accounts([account(Actor::new(id(&successor), AUTHORITY), vec![])]);
-    rejected_without_changes(
-        &mut state,
-        |state| admin_call(state, &actors, &namespace, transfer.clone()),
-        "Unauthorized",
-    );
-    execute(
-        &mut state,
-        Actor::new(namespace_id, CURVE),
-        declare(
-            &actors,
-            &[
-                Actor::new(namespace_id, CURVE),
-                Actor::new(namespace_id, AUTHORITY),
-                Actor::new(id(&successor), AUTHORITY),
-            ],
-        ),
-        transfer,
-        &[&namespace, &successor],
-    )
-    .unwrap();
+    admin_call(&mut state, &actors, &namespace, transfer).unwrap();
     for signer in [&namespace, &other] {
         rejected_without_changes(
             &mut state,

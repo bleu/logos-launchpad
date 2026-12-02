@@ -10,7 +10,11 @@ Keep platform adaptation separate from pricing and engine-specific lifecycle rul
 
 Use minimal temporary token, ATA and role-authority support in the separate `packages/lez-compat/` workspace. Prefer reviewed source reuse with provenance and required notices. Keep replacement conditions and requirements in the [development base guide](../../packages/lez-compat/README.md#sources-and-replacement). Use direct actor interfaces with narrow helpers rather than recreating SPEL.
 
-Use per-definition and per-holding token actors with synchronous credits and burns. Store temporary token metadata in the definition actor. Key role successors co-sign; PDA successors require owner-program approval and runtime seed grants. Authenticate callback program and account addresses before accepting token or role proofs. Owner programs must integrate approval messages; source compatibility does not prove integration. Do not claim upstream wire equivalence.
+Use per-definition and per-holding token actors with synchronous credits and burns. Store temporary token metadata in the definition actor.
+
+Follow [ADR 0006](0006-namespaces-and-authority.md) for role authority. Transfer of namespace administration to a signing-key account uses its public initial signing-key descriptor and needs authorization only from the current administrator. Keep bootstrap consent, PDA owner approval with a runtime seed grant, and the transfer rules for other roles.
+
+Authenticate callback program and account addresses before accepting token or role proofs. Owner programs must integrate approval messages; source compatibility does not prove integration. Do not claim upstream wire equivalence.
 
 Use supported upstream wallet, network-fee, clock and event primitives where available. Do not build a replacement wallet/provider or separate network-fee mechanism. Repository-owned build, interface-generation and verification tools can remain after runtime support is replaced.
 

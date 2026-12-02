@@ -210,6 +210,13 @@ pub(super) fn id(key: &TestSigner) -> AccountId {
     key.account_id()
 }
 
+pub(super) fn initial_key(signer: &TestSigner) -> [u8; 33] {
+    borsh::to_vec(&signer.key_state(lee_core::account::Nonce(0)))
+        .unwrap()
+        .try_into()
+        .unwrap()
+}
+
 pub(super) fn declare(actors: &[Actor], grants: &[Actor]) -> Vec<(Actor, Authority)> {
     actors
         .iter()
