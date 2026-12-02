@@ -17,19 +17,35 @@ fn handle(input: &ReceiveInput) -> Response {
         return approve_pda(input, AUTHORITY).expect("successor consent rejected");
     }
     assert!(input.is_authorized(), "owner controller must sign");
-    assert!(input.message.len() > 32, "missing forwarded instruction");
-    let program = AccountId::new(input.message[..32].try_into().unwrap());
+    let (program, request) = input.message.split_at(32);
+    let program = AccountId::new(program.try_into().unwrap());
+    let (co_signer, message) = match request {
+        [0, message @ ..] => (None, message),
+        [1, request @ ..] => {
+            let (account, message) = request.split_at(32);
+            (Some(AccountId::new(account.try_into().unwrap())), message)
+        }
+        _ => panic!("missing co-signer option"),
+    };
     let owner_program = input.receiver.program_account_id;
     let seed = PdaSeed::new(*input.receiver.account_id.value());
     let successor = AccountId::for_public_pda(&owner_program, &seed);
+    let message = message.to_vec();
+    let forward = match co_signer {
+        Some(co_signer) => Message::ForwardWithConsent {
+            program,
+            co_signer,
+            message,
+        },
+        None => Message::Forward { program, message },
+    };
     Response::keep_state().send(
-        SyncMessage::new(
-            Actor::new(successor, AUTHORITY),
-            &Message::Forward {
-                program,
-                message: input.message[32..].to_vec(),
-            },
-        )
-        .with_pda_seeds([seed]),
+        SyncMessage::new(Actor::new(successor, AUTHORITY), &forward)
+            .with_pda_seeds([seed])
+            .with_grants(
+                co_signer
+                    .map(|account| Actor::new(account, AUTHORITY))
+                    .filter(|actor| input.grants.contains(actor)),
+            ),
     )
 }

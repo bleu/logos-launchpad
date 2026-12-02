@@ -21,16 +21,18 @@ mod fixture;
 
 #[test]
 #[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
-fn program_controlled_admin_accepts_and_updates_namespace_fee() {
+fn program_controlled_admin_accepts_and_hands_off_to_a_consenting_key() {
     let namespace = key(44);
     let controller = key(50);
+    let next = key(51);
     let owner_program = AccountId::new([18; 32]);
     let seed = lee_core::program::PdaSeed::new(*id(&controller).value());
     let successor = AccountId::for_public_pda(&owner_program, &seed);
     let namespace_id = id(&namespace);
-    let (state, mut actors) = base_state(&namespace, &[id(&controller)]);
+    let controller_actor = Actor::new(id(&controller), owner_program);
+    let (state, mut actors) = base_state(&namespace, &[id(&controller), id(&next)]);
     actors.extend([
-        Actor::new(id(&controller), owner_program),
+        controller_actor,
         Actor::new(successor, owner_program),
         Actor::new(successor, CURVE),
         Actor::new(successor, AUTHORITY),
@@ -70,10 +72,11 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
         |state| {
             execute_with_evidence(
                 state,
-                Actor::new(id(&controller), owner_program),
+                controller_actor,
                 declare(&actors, &[]),
                 (
                     CURVE,
+                    None::<AccountId>,
                     curve_core::Message::UpdateFee {
                         namespace: namespace_id,
                         protocol_fee_bps: 250,
@@ -88,10 +91,11 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
     );
     execute(
         &mut state,
-        Actor::new(id(&controller), owner_program),
-        declare(&actors, &[Actor::new(id(&controller), owner_program)]),
+        controller_actor,
+        declare(&actors, &[controller_actor]),
         (
             CURVE,
+            None::<AccountId>,
             curve_core::Message::UpdateFee {
                 namespace: namespace_id,
                 protocol_fee_bps: 250,
@@ -100,13 +104,17 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
         &[&controller],
     )
     .expect("successor exercises namespace administration");
-    let config = curve_core::Config::decode(
-        state
-            .get_account_by_id(curve_core::compute_config_pda(namespace_id, CURVE))
-            .data
-            .actor_state(CURVE),
-    )
-    .unwrap();
+    let config_actor = curve_core::compute_config_pda(namespace_id, CURVE);
+    let read_config = |state: &V03State| {
+        curve_core::Config::decode(
+            state
+                .get_account_by_id(config_actor)
+                .data
+                .actor_state(CURVE),
+        )
+        .unwrap()
+    };
+    let config = read_config(&state);
     assert_eq!(config.protocol_fee_bps, 250);
     rejected_without_changes(
         &mut state,
@@ -130,6 +138,67 @@ fn program_controlled_admin_accepts_and_updates_namespace_fee() {
         },
         "Unauthorized",
     );
+
+    let next_curve = Actor::new(id(&next), CURVE);
+    let next_authority = Actor::new(id(&next), AUTHORITY);
+    let handoff = |state: &mut V03State, co_signs| {
+        let mut grants = vec![controller_actor];
+        let mut signers = vec![&controller];
+        let evidence = if co_signs {
+            grants.push(next_authority);
+            signers.push(&next);
+            vec![]
+        } else {
+            vec![next.evidence()]
+        };
+        execute_with_evidence(
+            state,
+            controller_actor,
+            declare(&actors, &grants),
+            (
+                CURVE,
+                Some(id(&next)),
+                curve_core::Message::TransferAdmin {
+                    namespace: namespace_id,
+                    new_admin: id(&next),
+                    candidate: curve_core::AdminCandidate::Signer,
+                },
+            ),
+            &signers,
+            evidence,
+            1_000,
+        )
+    };
+    rejected_without_changes(&mut state, |state| handoff(state, false), "Unauthorized");
+    handoff(&mut state, true).expect("PDA admin transfers to a co-signing key");
+    assert_eq!(read_config(&state), config);
+
+    let update_fee = curve_core::Message::UpdateFee {
+        namespace: namespace_id,
+        protocol_fee_bps: 500,
+    };
+    rejected_without_changes(
+        &mut state,
+        |state| {
+            execute(
+                state,
+                controller_actor,
+                declare(&actors, &[controller_actor]),
+                (CURVE, None::<AccountId>, &update_fee),
+                &[&controller],
+            )
+        },
+        "Unauthorized",
+    );
+    execute(
+        &mut state,
+        next_curve,
+        declare(&actors, &[next_curve, next_authority]),
+        update_fee,
+        &[&next],
+    )
+    .expect("new administrator updates the namespace fee");
+    assert_eq!(read_config(&state).protocol_fee_bps, 500);
 }
 
 #[test]
