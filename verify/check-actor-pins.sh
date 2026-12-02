@@ -18,7 +18,7 @@ for lock in Cargo.lock methods/Cargo.lock methods/guest/Cargo.lock "$base/Cargo.
     fail "actor LEZ lock revision differs in $lock"
   fi
 done
-for lock in Cargo.lock methods/Cargo.lock methods/guest/Cargo.lock "$base/Cargo.lock" "$base/methods/Cargo.lock" "$base/methods/guest/Cargo.lock" "$base/execution/Cargo.lock"; do
+for lock in Cargo.lock methods/Cargo.lock methods/guest/Cargo.lock "$base/Cargo.lock" "$base/methods/Cargo.lock" "$base/methods/guest/Cargo.lock" "$base/execution/Cargo.lock" packages/weighted-math/zkvm/Cargo.lock packages/weighted-math/zkvm/methods/guest/Cargo.lock; do
   awk -v expected="$ACTOR_RISC0_VERSION" -v build_expected="$ACTOR_RISC0_BUILD_VERSION" '
     /^name = / {name=$3}
     /^version = / && (name == "\"risc0-zkvm\"" || name == "\"risc0-build\"") {

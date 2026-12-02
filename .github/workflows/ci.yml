@@ -116,7 +116,6 @@ jobs:
           source verify/build-tools.env
           rzup install rust "$RISC0_RUST_VERSION"
           rzup install cpp "$RISC0_CPP_VERSION"
-          rzup install r0vm "$WEIGHTED_MATH_R0VM_VERSION"
           rzup install r0vm "$RISC0_TOOLS_VERSION"
           rzup default r0vm "$RISC0_TOOLS_VERSION"
           rzup install cargo-risczero "$RISC0_TOOLS_VERSION"

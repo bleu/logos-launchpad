@@ -9,7 +9,7 @@ case "$output" in
 esac
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
-for file in Cargo.toml Cargo.lock rust-toolchain.toml methods/Cargo.toml methods/Cargo.lock methods/guest/Cargo.toml methods/guest/Cargo.lock verify/check-pins.sh verify/check-actor-pins.sh verify/actor-tools.env packages/lez-compat/Cargo.toml packages/lez-compat/Cargo.lock packages/lez-compat/rust-toolchain.toml packages/lez-compat/methods/Cargo.lock packages/lez-compat/methods/guest/Cargo.toml packages/lez-compat/methods/guest/Cargo.lock packages/lez-compat/execution/Cargo.toml packages/lez-compat/execution/Cargo.lock; do
+for file in Cargo.toml Cargo.lock rust-toolchain.toml methods/Cargo.toml methods/Cargo.lock methods/guest/Cargo.toml methods/guest/Cargo.lock verify/check-pins.sh verify/check-actor-pins.sh verify/actor-tools.env packages/lez-compat/Cargo.toml packages/lez-compat/Cargo.lock packages/lez-compat/rust-toolchain.toml packages/lez-compat/methods/Cargo.lock packages/lez-compat/methods/guest/Cargo.toml packages/lez-compat/methods/guest/Cargo.lock packages/lez-compat/execution/Cargo.toml packages/lez-compat/execution/Cargo.lock packages/weighted-math/zkvm/Cargo.lock packages/weighted-math/zkvm/methods/guest/Cargo.lock; do
   mkdir -p "$fixture/$(dirname "$file")"
   cp "$root/$file" "$fixture/$file"
 done
@@ -35,8 +35,10 @@ if bash "$fixture/verify/check-pins.sh" > "$fixture/output" 2>&1; then
 fi
 grep -q 'actor LEZ lock revision differs in methods/Cargo.lock' "$fixture/output"
 cp "$root/methods/Cargo.lock" "$fixture/methods/Cargo.lock"
-for package in risc0-zkvm risc0-build; do
-  python3 - "$fixture/methods/Cargo.lock" "$package" <<'PY'
+for entry in methods/Cargo.lock:risc0-zkvm methods/Cargo.lock:risc0-build packages/weighted-math/zkvm/Cargo.lock:risc0-zkvm packages/weighted-math/zkvm/methods/guest/Cargo.lock:risc0-zkvm; do
+  lock="${entry%:*}"
+  package="${entry#*:}"
+  python3 - "$fixture/$lock" "$package" <<'PY'
 from pathlib import Path
 import re
 import sys
@@ -45,10 +47,10 @@ pattern = rf'(name = "{sys.argv[2]}"\nversion = ")[^"]+'
 path.write_text(re.sub(pattern, r'\g<1>3.99.0', path.read_text()))
 PY
   if bash "$fixture/verify/check-pins.sh" > "$fixture/output" 2>&1; then
-    printf 'actor-pins: accepted a different %s version\n' "$package" >&2; exit 1
+    printf 'actor-pins: accepted a different %s version in %s\n' "$package" "$lock" >&2; exit 1
   fi
-  grep -q 'RISC0 version differs in methods/Cargo.lock' "$fixture/output"
-  cp "$root/methods/Cargo.lock" "$fixture/methods/Cargo.lock"
+  grep -Fq "RISC0 version differs in $lock" "$fixture/output"
+  cp "$root/$lock" "$fixture/$lock"
 done
 manifest="$fixture/packages/lez-compat/methods/guest/Cargo.toml"
 python3 - "$manifest" <<'PY'

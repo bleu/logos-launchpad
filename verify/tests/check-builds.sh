@@ -6,13 +6,9 @@ tmp="$(cd "$tmp" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
 fixture="$tmp/source"
 mkdir -p "$fixture/verify" "$tmp/bin"
-math_tools="$tmp/risc0/extensions/v3.0.5-fixture"
-mkdir -p "$math_tools"
-printf '#!/bin/bash\nprintf "risc0-r0vm 3.0.5\\n"\n' > "$math_tools/r0vm"
 printf '#!/bin/bash\nprintf "risc0-r0vm 3.1.0\\n"\n' > "$tmp/bin/r0vm"
-chmod +x "$math_tools/r0vm" "$tmp/bin/r0vm"
+chmod +x "$tmp/bin/r0vm"
 export RISC0_HOME="$tmp/risc0" RISC0_SERVER_PATH="$tmp/bin/r0vm"
-unset WEIGHTED_MATH_R0VM_DIR
 cp "$root/verify/check-builds.sh" "$root/verify/check-actor-builds.sh" "$root/verify/actor-tools.env" "$fixture/verify/"
 # These fixtures test shell commands and diagnostics, not guest execution or pins.
 printf '#!/bin/bash\nprintf "pins %%s\\n" "$*" >> "$COMMAND_LOG"\n' > "$fixture/verify/check-pins.sh"
@@ -77,7 +73,7 @@ default_repository() {
   assert_contains "$commands" 'cargo +1.98.1 test --manifest-path packages/weighted-math/Cargo.toml --workspace --release --locked'
   assert_contains "$commands" 'cargo +1.98.1 run --manifest-path packages/weighted-math/zkvm/Cargo.toml --release --locked'
   assert_contains "$commands" 'cargo +1.98.1 test --manifest-path methods/Cargo.toml --release --features overflow-tests --test release_overflow --locked'
-  assert_contains "$(< "$EXECUTOR_LOG")" "$(printf 'r0vm %s %s\nr0vm %s %s' "$math_tools/r0vm" "$math_tools/r0vm" "$RISC0_SERVER_PATH" "$RISC0_SERVER_PATH")"
+  assert_contains "$(< "$EXECUTOR_LOG")" "$(printf 'r0vm %s %s\nr0vm %s %s' "$RISC0_SERVER_PATH" "$RISC0_SERVER_PATH" "$RISC0_SERVER_PATH" "$RISC0_SERVER_PATH")"
   assert_contains "$output" 'sale actor execution deferred'
   [[ "$commands" != *guest-tests* && "$commands" != *execution/Cargo.toml* ]] || exit 1
   printf 'default-repository: passed\n'

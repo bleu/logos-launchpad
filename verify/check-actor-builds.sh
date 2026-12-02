@@ -18,15 +18,6 @@ if [ "${1:-}" = --release ]; then
   [ -O "$root" ] && [ -O "$root/.." ] || fail 'release source and its parent must be owned by the current user'
 fi
 bash verify/check-pins.sh --tools
-weighted_dir="${WEIGHTED_MATH_R0VM_DIR:-}"
-if [ -z "$weighted_dir" ]; then
-  weighted_executor="$(find "${RISC0_HOME:-$HOME/.risc0}/extensions" -type f -path "*/v$WEIGHTED_MATH_R0VM_VERSION-*/r0vm" -print -quit 2>/dev/null)" || true
-  weighted_dir="${weighted_executor%/r0vm}"
-fi
-[ -n "$weighted_dir" ] && [ -x "$weighted_dir/r0vm" ] || fail "install r0vm $WEIGHTED_MATH_R0VM_VERSION for weighted-math or set WEIGHTED_MATH_R0VM_DIR"
-weighted_dir="$(cd "$weighted_dir" && pwd -P)"
-actual="$("$weighted_dir/r0vm" --version | cut -d ' ' -f 2)" || fail 'cannot run weighted-math r0vm'
-[ "$actual" = "$WEIGHTED_MATH_R0VM_VERSION" ] || fail "expected weighted-math r0vm $WEIGHTED_MATH_R0VM_VERSION, found $actual"
 printf 'check-builds: actor prerequisites passed; scaffold and SPEL CLI are not required\n'
 [ "${1:-}" != --preflight ] || exit 0
 release_lock=''
@@ -82,7 +73,7 @@ run 'compatibility guests (release, locked)' cargo +"$ACTOR_RUST_VERSION" build 
 check_guest_artifacts "$base/methods"
 run 'weighted-math host (release, locked)' cargo +"$ACTOR_RUST_VERSION" build --manifest-path packages/weighted-math/Cargo.toml --workspace --release --locked
 run 'weighted-math host tests (release, locked)' cargo +"$ACTOR_RUST_VERSION" test --manifest-path packages/weighted-math/Cargo.toml --workspace --release --locked
-run 'weighted-math guest parity (execution only, release, locked)' env PATH="$weighted_dir:$PATH" RISC0_SERVER_PATH="$weighted_dir/r0vm" cargo +"$ACTOR_RUST_VERSION" run --manifest-path packages/weighted-math/zkvm/Cargo.toml --release --locked
+run 'weighted-math guest parity (execution only, release, locked)' cargo +"$ACTOR_RUST_VERSION" run --manifest-path packages/weighted-math/zkvm/Cargo.toml --release --locked
 run 'release overflow tests (host and guest execution, locked)' cargo +"$ACTOR_RUST_VERSION" test --manifest-path methods/Cargo.toml --release --features overflow-tests --test release_overflow --locked
 if [ "${1:-}" = --execution ]; then
   run 'node-free token actor execution (locked)' cargo +"$ACTOR_RUST_VERSION" test --manifest-path "$base/execution/Cargo.toml" --locked
