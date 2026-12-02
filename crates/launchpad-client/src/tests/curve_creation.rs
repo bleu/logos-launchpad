@@ -183,10 +183,10 @@ fn factory_launch_builds_derived_accounts_and_creator_authorization() {
     );
     assert_eq!(
         call.signer_grants(),
-        [
-            Actor::new(creator, FACTORY_PROGRAM_ID),
-            Actor::new(creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
-        ]
+        [Actor::new(
+            creator,
+            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+        )]
     );
     let role = factory_core::compute_curve_creator_role_pda(
         sale().namespace,

@@ -185,10 +185,7 @@ pub fn build_create_fixed_price_invocation(
     lbp_setup_invocation(
         sale,
         inputs.creator,
-        vec![
-            Actor::new(inputs.creator, factory_program_id),
-            authority_actor(inputs.creator),
-        ],
+        vec![authority_actor(inputs.creator)],
         FactoryInstruction::CreateFixedPriceLbp { inputs },
     )
 }
@@ -212,11 +209,7 @@ pub fn build_create_weighted_invocation(
     lbp_setup_invocation(
         sale,
         inputs.creator,
-        vec![
-            Actor::new(inputs.creator, factory_program_id),
-            authority_actor(inputs.creator),
-            token_actor(inputs.creator),
-        ],
+        vec![authority_actor(inputs.creator), token_actor(inputs.creator)],
         FactoryInstruction::CreateWeightedLbp { inputs },
     )
 }

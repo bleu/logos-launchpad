@@ -374,6 +374,12 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
     )
     .unwrap();
     assert_eq!(call.required_signers().collect::<Vec<_>>(), [creator]);
+    assert_eq!(call.fee_payer, None);
+    let expected_grants = [Actor::new(
+        creator,
+        curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
+    )];
+    assert_eq!(call.signer_grants(), expected_grants);
     let mentions = call.account_mentions();
     let grants: Vec<_> = mentions
         .iter()
@@ -384,13 +390,7 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
         mention.actor() == Actor::new(creator, launchpad_client::TOKEN_PROGRAM_ACCOUNT_ID)
             && !mention.authorizes
     }));
-    assert_eq!(
-        grants,
-        [
-            Actor::new(creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            Actor::new(creator, factory),
-        ]
-    );
+    assert_eq!(grants, expected_grants);
     assert!(matches!(
         &call.instruction,
         factory_core::Message::CreateFactoryPool {

@@ -212,10 +212,7 @@ pub fn build_create_sale_invocation(
         invocation(
             Actor::new(a.factory, sale.factory_program_id),
             factory_actors(sale, creator, None),
-            vec![
-                Actor::new(creator, sale.factory_program_id),
-                authority_actor(creator),
-            ],
+            vec![authority_actor(creator)],
             FactoryInstruction::CreateFactoryPool {
                 buy_policy: request.buy_policy,
                 pause_policy: request.pause_policy,

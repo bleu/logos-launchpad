@@ -139,11 +139,16 @@ fn fixed_price_creation_builder_preserves_policy_and_admits_setup_accounts() {
         }
     );
     assert_eq!(
+        call.required_signers().collect::<Vec<_>>(),
+        [inputs.creator]
+    );
+    assert_eq!(call.fee_payer, None);
+    assert_eq!(
         call.signer_grants(),
-        [
-            Actor::new(inputs.creator, selected.factory_program_id),
-            Actor::new(inputs.creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
-        ]
+        [Actor::new(
+            inputs.creator,
+            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+        )]
     );
     assert_eq!(
         call.destination,
@@ -258,9 +263,13 @@ fn weighted_creation_builder_preserves_policy_weights_and_setup_admission() {
         build_create_fixed_price_invocation(lbp_sale().factory_program_id, fixed_creation());
     assert_eq!(call.destination, fixed.destination);
     assert_eq!(
+        call.required_signers().collect::<Vec<_>>(),
+        [inputs.creator]
+    );
+    assert_eq!(call.fee_payer, None);
+    assert_eq!(
         call.signer_grants(),
         [
-            Actor::new(inputs.creator, lbp_sale().factory_program_id),
             Actor::new(inputs.creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
             Actor::new(inputs.creator, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
         ]
