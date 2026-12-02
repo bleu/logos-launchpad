@@ -2,9 +2,13 @@
 set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd -P)"
 tmp="$(mktemp -d)"
+tmp="$(cd "$tmp" && pwd -P)"
 trap 'rm -rf "$tmp"' EXIT
 fixture="$tmp/source"
 mkdir -p "$fixture/verify" "$tmp/bin"
+printf '#!/bin/bash\nprintf "risc0-r0vm 3.1.0\\n"\n' > "$tmp/bin/r0vm"
+chmod +x "$tmp/bin/r0vm"
+export RISC0_HOME="$tmp/risc0" RISC0_SERVER_PATH="$tmp/bin/r0vm"
 cp "$root/verify/check-builds.sh" "$root/verify/check-actor-builds.sh" "$root/verify/actor-tools.env" "$fixture/verify/"
 # These fixtures test shell commands and diagnostics, not guest execution or pins.
 printf '#!/bin/bash\nprintf "pins %%s\\n" "$*" >> "$COMMAND_LOG"\n' > "$fixture/verify/check-pins.sh"
@@ -18,6 +22,10 @@ for path in methods/guest/src/bin/curve.rs packages/lez-compat/methods/guest/src
 done
 cat_script='#!/bin/bash
 printf "cargo %s\n" "$*" >> "$COMMAND_LOG"
+case "$*" in
+  *"run --manifest-path packages/weighted-math/zkvm/Cargo.toml"*|*"--test release_overflow"*)
+    printf "r0vm %s %s\n" "$RISC0_SERVER_PATH" "$(command -v r0vm)" >> "$EXECUTOR_LOG" ;;
+esac
 if [[ "$*" == *"metadata --format-version 1 --locked"* ]]; then
   mkdir -p upstream/artifacts/lez/programs upstream/programs/clock/core
   printf binary > upstream/artifacts/lez/programs/clock.bin
@@ -42,9 +50,10 @@ fi
 '
 printf '%s' "$cat_script" > "$tmp/bin/cargo"
 chmod +x "$tmp/bin/cargo"
-export PATH="$tmp/bin:$PATH" COMMAND_LOG="$tmp/commands"
+export PATH="$tmp/bin:$PATH" COMMAND_LOG="$tmp/commands" EXECUTOR_LOG="$tmp/executors"
 run_check() {
   : > "$COMMAND_LOG"
+  : > "$EXECUTOR_LOG"
   status=0
   output="$(bash "$fixture/verify/check-builds.sh" "$@" 2>&1)" || status=$?
 }
@@ -64,6 +73,7 @@ default_repository() {
   assert_contains "$commands" 'cargo +1.98.1 test --manifest-path packages/weighted-math/Cargo.toml --workspace --release --locked'
   assert_contains "$commands" 'cargo +1.98.1 run --manifest-path packages/weighted-math/zkvm/Cargo.toml --release --locked'
   assert_contains "$commands" 'cargo +1.98.1 test --manifest-path methods/Cargo.toml --release --features overflow-tests --test release_overflow --locked'
+  assert_contains "$(< "$EXECUTOR_LOG")" "$(printf 'r0vm %s %s\nr0vm %s %s' "$RISC0_SERVER_PATH" "$RISC0_SERVER_PATH" "$RISC0_SERVER_PATH" "$RISC0_SERVER_PATH")"
   assert_contains "$output" 'sale actor execution deferred'
   [[ "$commands" != *guest-tests* && "$commands" != *execution/Cargo.toml* ]] || exit 1
   printf 'default-repository: passed\n'

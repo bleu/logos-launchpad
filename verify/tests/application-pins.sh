@@ -3,7 +3,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
-for file in verify/check-pins.sh verify/check-actor-pins.sh verify/actor-tools.env Cargo.toml Cargo.lock rust-toolchain.toml methods/Cargo.toml methods/Cargo.lock methods/guest/Cargo.toml methods/guest/Cargo.lock packages/lez-compat/Cargo.toml packages/lez-compat/Cargo.lock packages/lez-compat/rust-toolchain.toml packages/lez-compat/methods/Cargo.lock packages/lez-compat/methods/guest/Cargo.toml packages/lez-compat/methods/guest/Cargo.lock packages/lez-compat/execution/Cargo.toml packages/lez-compat/execution/Cargo.lock; do
+for file in verify/check-pins.sh verify/check-actor-pins.sh verify/actor-tools.env Cargo.toml Cargo.lock rust-toolchain.toml methods/Cargo.toml methods/Cargo.lock methods/guest/Cargo.toml methods/guest/Cargo.lock packages/lez-compat/Cargo.toml packages/lez-compat/Cargo.lock packages/lez-compat/rust-toolchain.toml packages/lez-compat/methods/Cargo.lock packages/lez-compat/methods/guest/Cargo.toml packages/lez-compat/methods/guest/Cargo.lock packages/lez-compat/execution/Cargo.toml packages/lez-compat/execution/Cargo.lock packages/weighted-math/zkvm/Cargo.lock packages/weighted-math/zkvm/methods/guest/Cargo.lock; do
   mkdir -p "$fixture/$(dirname "$file")"
   cp "$root/$file" "$fixture/$file"
 done

@@ -117,6 +117,7 @@ jobs:
           rzup install rust "$RISC0_RUST_VERSION"
           rzup install cpp "$RISC0_CPP_VERSION"
           rzup install r0vm "$RISC0_TOOLS_VERSION"
+          rzup default r0vm "$RISC0_TOOLS_VERSION"
           rzup install cargo-risczero "$RISC0_TOOLS_VERSION"
           for binary in r0vm cargo-risczero; do
             executable="$(find "$HOME/.risc0/extensions" -type f -path "*/v$RISC0_TOOLS_VERSION-*/$binary" -print -quit)"
