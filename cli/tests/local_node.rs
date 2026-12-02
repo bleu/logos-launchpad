@@ -84,8 +84,6 @@ async fn configure_namespace_on_standalone_lez() -> Result<()> {
         "--namespace",
         &namespace,
         "configure",
-        "--admin",
-        &namespace,
         "--treasury",
         &treasury,
         "--protocol-fee-bps",
@@ -115,8 +113,6 @@ async fn configure_namespace_on_standalone_lez() -> Result<()> {
         "--namespace",
         &namespace,
         "namespace-info",
-        "--curve-program-path",
-        &curve_elf,
         "--curve-program-account",
         &curve_account,
     ])?;

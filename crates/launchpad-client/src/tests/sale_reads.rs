@@ -1,8 +1,12 @@
-use factory_core::{CreationStage, SettlementStage};
+use factory_core::{CreationStage, LbpCreationStage, SettlementStage};
+use lee::AccountId;
 use lee_core::account::Actor;
 
 use crate::curve::factory_pool_addresses;
 use crate::lbp::lbp_addresses;
+use crate::sale_info::{
+    PoolProgram, PoolSnapshot, TrustedDeployment, load_sale_info_by_pool, resolve_pool,
+};
 use crate::{ClientError, SaleInfo, SaleSelection, load_sale_info};
 
 use super::fixtures::{
@@ -203,5 +207,417 @@ async fn sale_read_distinguishes_missing_actor_state_from_malformed_bytes() {
     assert!(matches!(
         load_sale_info(&transport, selection).await,
         Err(ClientError::DecodeFactoryState(_))
+    ));
+}
+
+fn curve_deployment() -> TrustedDeployment {
+    let sale = sale();
+    TrustedDeployment {
+        factory: sale.factory_program_id,
+        engine: PoolProgram::BondingCurve {
+            program: sale.curve_program_id,
+        },
+        image_id: Some([7; 8]),
+    }
+}
+
+fn lbp_deployment() -> TrustedDeployment {
+    let sale = lbp_sale();
+    TrustedDeployment {
+        factory: sale.factory_program_id,
+        engine: PoolProgram::Lbp {
+            program: sale.lbp_program_id,
+            namespace_program: sale.namespace_program_id,
+        },
+        image_id: None,
+    }
+}
+
+fn save_actor(
+    transport: &mut launchpad_transport::FixtureTransport,
+    actor: Actor,
+    state: &impl borsh::BorshSerialize,
+) {
+    transport.save(actor, borsh::to_vec(state).unwrap());
+}
+
+#[test]
+fn trusted_deployment_json_uses_base58_program_ids_and_an_optional_image_pin() {
+    let curve = curve_deployment();
+    let json = serde_json::to_value(curve).unwrap();
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "factory": curve.factory.to_string(),
+            "engine": { "kind": "bonding-curve", "program": sale().curve_program_id.to_string() },
+            "image_id": curve.image_id.unwrap(),
+        })
+    );
+    assert_eq!(
+        serde_json::from_value::<TrustedDeployment>(json).unwrap(),
+        curve
+    );
+
+    let lbp = lbp_sale();
+    let json = serde_json::json!({
+        "factory": lbp.factory_program_id.to_string(),
+        "engine": {
+            "kind": "lbp",
+            "program": lbp.lbp_program_id.to_string(),
+            "namespace_program": lbp.namespace_program_id.to_string(),
+        },
+    });
+    assert_eq!(
+        serde_json::from_value::<TrustedDeployment>(json).unwrap(),
+        lbp_deployment()
+    );
+}
+
+#[tokio::test]
+async fn resolves_curve_pool_using_the_factory_salt_and_trusted_pin() {
+    let sale = sale();
+    let factory = valid_factory_state(sale);
+    let pool = matching_factory_pool(&factory);
+    let mut transport = launchpad_transport::FixtureTransport::default();
+    save_actor(
+        &mut transport,
+        Actor::new(pool.owner, sale.factory_program_id),
+        &factory,
+    );
+    save_actor(
+        &mut transport,
+        Actor::new(factory.pool_id, sale.curve_program_id),
+        &pool,
+    );
+    transport.save(
+        Actor::new(factory.pool_id, AccountId::new([9; 32])),
+        vec![1],
+    );
+    let deployment = curve_deployment();
+    let resolved = resolve_pool(
+        &transport,
+        factory.pool_id,
+        &[
+            TrustedDeployment {
+                factory: AccountId::new([8; 32]),
+                ..deployment
+            },
+            lbp_deployment(),
+            deployment,
+        ],
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(resolved.selection, SaleSelection::BondingCurve(sale));
+    assert_eq!(resolved.deployment, deployment);
+    let PoolSnapshot::BondingCurve {
+        factory: saved_factory,
+        pool: saved_pool,
+    } = &resolved.snapshot
+    else {
+        panic!("expected curve snapshot");
+    };
+    assert_eq!(**saved_factory, factory);
+    assert_eq!(**saved_pool, pool);
+    let SaleInfo::BondingCurve(info) = resolved.into_sale_info().unwrap() else {
+        panic!("expected curve terms");
+    };
+    assert_eq!(info.terms.pool, factory.pool_id);
+    assert!(info.pool.unwrap().funded);
+}
+
+#[tokio::test]
+async fn resolves_lbp_modes_from_the_saved_factory_and_pool() {
+    let sale = lbp_sale();
+    let factory_actor = Actor::new(lbp_addresses(sale).factory, sale.factory_program_id);
+    for (weighted, selection) in [
+        (false, SaleSelection::FixedPrice(sale)),
+        (true, SaleSelection::Weighted(sale)),
+    ] {
+        let factory = valid_lbp_factory_state(weighted);
+        let pool = lbp_fixture::funded_pool(factory_actor, &factory);
+        let mut transport = launchpad_transport::FixtureTransport::default();
+        save_actor(&mut transport, factory_actor, &factory);
+        save_actor(
+            &mut transport,
+            Actor::new(factory.pool_id, sale.lbp_program_id),
+            &pool,
+        );
+
+        let resolved = resolve_pool(
+            &transport,
+            factory.pool_id,
+            &[curve_deployment(), lbp_deployment()],
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved.selection, selection);
+        assert_eq!(resolved.deployment, lbp_deployment());
+        let PoolSnapshot::Lbp {
+            factory: saved_factory,
+            pool: saved_pool,
+        } = &resolved.snapshot
+        else {
+            panic!("expected LBP snapshot");
+        };
+        assert_eq!(**saved_factory, factory);
+        assert_eq!(**saved_pool, pool);
+        match resolved.into_sale_info().unwrap() {
+            SaleInfo::FixedPrice(info) if !weighted => {
+                assert_eq!(info.sale.terms.pool, factory.pool_id);
+                assert_eq!(info.price, factory.price);
+            }
+            SaleInfo::Weighted(info) if weighted => {
+                assert_eq!(info.sale.terms.pool, factory.pool_id);
+                assert_eq!(info.collateral_seed, 100);
+            }
+            other => panic!("unexpected sale info: {other:?}"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn rejects_missing_unknown_and_ambiguous_pool_slots() {
+    let sale = sale();
+    let pool = factory_pool_addresses(sale).pool;
+    let mut transport = launchpad_transport::FixtureTransport::default();
+    let deployments = [curve_deployment(), lbp_deployment()];
+    assert!(matches!(resolve_pool(&transport, pool, &deployments).await,
+        Err(ClientError::PoolAccountMissing(id)) if id == pool));
+    transport.save(Actor::new(pool, AccountId::new([9; 32])), vec![1]);
+    assert!(matches!(
+        resolve_pool(&transport, pool, &deployments).await,
+        Err(ClientError::PoolProgramUnknown)
+    ));
+    transport.save(Actor::new(pool, sale.curve_program_id), vec![1]);
+    assert!(matches!(
+        resolve_pool(&transport, pool, &deployments).await,
+        Err(ClientError::DecodeFactoryPool(_))
+    ));
+    transport.save(Actor::new(pool, lbp_sale().lbp_program_id), vec![1]);
+    assert!(matches!(
+        resolve_pool(&transport, pool, &deployments).await,
+        Err(ClientError::PoolDeploymentAmbiguous)
+    ));
+}
+
+#[tokio::test]
+async fn rejects_conflicting_deployments_for_one_actor_slot() {
+    let sale = sale();
+    let factory = valid_factory_state(sale);
+    let pool = matching_factory_pool(&factory);
+    let mut transport = launchpad_transport::FixtureTransport::default();
+    save_actor(
+        &mut transport,
+        Actor::new(factory.pool_id, sale.curve_program_id),
+        &pool,
+    );
+    let deployment = curve_deployment();
+    for conflict in [
+        TrustedDeployment {
+            image_id: None,
+            ..deployment
+        },
+        TrustedDeployment {
+            engine: PoolProgram::Lbp {
+                program: sale.curve_program_id,
+                namespace_program: sale.curve_program_id,
+            },
+            ..deployment
+        },
+    ] {
+        assert!(matches!(
+            resolve_pool(&transport, factory.pool_id, &[deployment, conflict]).await,
+            Err(ClientError::PoolDeploymentAmbiguous)
+        ));
+    }
+}
+
+#[tokio::test]
+async fn rejects_direct_curve_pool_and_untrusted_factory() {
+    let sale = sale();
+    let factory = valid_factory_state(sale);
+    let mut pool = matching_factory_pool(&factory);
+    let mut transport = launchpad_transport::FixtureTransport::default();
+    let actor = Actor::new(factory.pool_id, sale.curve_program_id);
+    save_actor(&mut transport, actor, &pool);
+    let untrusted = TrustedDeployment {
+        factory: AccountId::new([8; 32]),
+        ..curve_deployment()
+    };
+    assert!(matches!(
+        resolve_pool(&transport, actor.account_id, &[untrusted]).await,
+        Err(ClientError::PoolDeploymentUntrusted)
+    ));
+
+    pool.owner_program = None;
+    save_actor(&mut transport, actor, &pool);
+    assert!(matches!(
+        resolve_pool(&transport, actor.account_id, &[curve_deployment()]).await,
+        Err(ClientError::PoolNotFactoryCreated)
+    ));
+}
+
+#[tokio::test]
+async fn rejects_invalid_curve_factory_pointer_or_pool_address() {
+    let sale = sale();
+    let mut factory = valid_factory_state(sale);
+    let mut pool = matching_factory_pool(&factory);
+    let mut transport = launchpad_transport::FixtureTransport::default();
+    let factory_actor = Actor::new(pool.owner, sale.factory_program_id);
+    let pool_actor = Actor::new(factory.pool_id, sale.curve_program_id);
+    let deployments = [curve_deployment()];
+    save_actor(&mut transport, pool_actor, &pool);
+    save_actor(
+        &mut transport,
+        Actor::new(pool.owner, sale.curve_program_id),
+        &factory,
+    );
+    assert!(matches!(
+        resolve_pool(&transport, pool_actor.account_id, &deployments).await,
+        Err(ClientError::FactoryLaunchMissing)
+    ));
+
+    save_actor(&mut transport, factory_actor, &factory);
+    let wrong_pool = AccountId::new([8; 32]);
+    save_actor(
+        &mut transport,
+        Actor::new(wrong_pool, sale.curve_program_id),
+        &pool,
+    );
+    assert!(matches!(
+        resolve_pool(&transport, wrong_pool, &deployments).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+
+    pool.owner_program.as_mut().unwrap().1[0] ^= 1;
+    save_actor(&mut transport, pool_actor, &pool);
+    assert!(matches!(
+        resolve_pool(&transport, pool_actor.account_id, &deployments).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+
+    pool.owner_program.as_mut().unwrap().1[0] ^= 1;
+    save_actor(&mut transport, pool_actor, &pool);
+    factory.launch_salt[0] ^= 1;
+    save_actor(&mut transport, factory_actor, &factory);
+    assert!(matches!(
+        resolve_pool(&transport, pool_actor.account_id, &deployments).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+}
+
+#[tokio::test]
+async fn rejects_lbp_with_an_untrusted_or_mismatched_namespace_program() {
+    let sale = lbp_sale();
+    let factory_actor = Actor::new(lbp_addresses(sale).factory, sale.factory_program_id);
+    let mut factory = valid_lbp_factory_state(true);
+    let pool_actor = Actor::new(factory.pool_id, sale.lbp_program_id);
+    let mut pool = lbp_fixture::funded_pool(factory_actor, &factory);
+    let mut transport = launchpad_transport::FixtureTransport::default();
+    let other_program = AccountId::new([8; 32]);
+    let deployments = [lbp_deployment()];
+
+    pool.namespace_program_id = other_program;
+    save_actor(&mut transport, pool_actor, &pool);
+    assert!(matches!(
+        resolve_pool(&transport, pool_actor.account_id, &deployments).await,
+        Err(ClientError::PoolDeploymentUntrusted)
+    ));
+
+    pool.namespace_program_id = sale.namespace_program_id;
+    factory.namespace_program_id = other_program;
+    save_actor(&mut transport, pool_actor, &pool);
+    save_actor(&mut transport, factory_actor, &factory);
+    assert!(matches!(
+        resolve_pool(&transport, pool_actor.account_id, &deployments).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+}
+
+#[tokio::test]
+async fn rejects_lbp_pool_with_wrong_mode_or_seed() {
+    let sale = lbp_sale();
+    let factory_actor = Actor::new(lbp_addresses(sale).factory, sale.factory_program_id);
+    let factory = valid_lbp_factory_state(true);
+    let pool_actor = Actor::new(factory.pool_id, sale.lbp_program_id);
+    let mut pool = lbp_fixture::funded_pool(factory_actor, &factory);
+    let mut transport = launchpad_transport::FixtureTransport::default();
+    let deployments = [lbp_deployment()];
+    save_actor(&mut transport, factory_actor, &factory);
+    pool.factory_seed[0] ^= 1;
+    save_actor(&mut transport, pool_actor, &pool);
+    assert!(matches!(
+        resolve_pool(&transport, pool_actor.account_id, &deployments).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+
+    pool.factory_seed[0] ^= 1;
+    pool.mode = lbp_core::PoolMode::FixedPrice;
+    save_actor(&mut transport, pool_actor, &pool);
+    assert!(matches!(
+        resolve_pool(&transport, pool_actor.account_id, &deployments).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+}
+
+#[tokio::test]
+async fn sale_info_by_pool_reports_unfunded_setup() {
+    let sale = sale();
+    let mut factory = valid_factory_state(sale);
+    factory.creation_stage = CreationStage::PoolPrepared;
+    factory.settlement_stage = SettlementStage::Unstarted;
+    let mut pool = matching_factory_pool(&factory);
+    pool.funded = false;
+    let mut transport = launchpad_transport::FixtureTransport::default();
+    save_actor(
+        &mut transport,
+        Actor::new(pool.owner, sale.factory_program_id),
+        &factory,
+    );
+    save_actor(
+        &mut transport,
+        Actor::new(factory.pool_id, sale.curve_program_id),
+        &pool,
+    );
+    let SaleInfo::BondingCurve(info) =
+        load_sale_info_by_pool(&transport, factory.pool_id, &[curve_deployment()])
+            .await
+            .unwrap()
+    else {
+        panic!("expected curve terms");
+    };
+    assert_eq!(info.setup_stage, CreationStage::PoolPrepared);
+    let observed = info.pool.unwrap();
+    assert!(!observed.funded);
+    assert_eq!(observed.tokens_sold, None);
+
+    let sale = lbp_sale();
+    let factory_actor = Actor::new(lbp_addresses(sale).factory, sale.factory_program_id);
+    let mut factory = valid_lbp_factory_state(false);
+    let pool_actor = Actor::new(factory.pool_id, sale.lbp_program_id);
+    let mut pool = lbp_fixture::funded_pool(factory_actor, &factory);
+    pool.funded = false;
+    save_actor(&mut transport, pool_actor, &pool);
+    for stage in [LbpCreationStage::PoolPrepared, LbpCreationStage::Complete] {
+        factory.creation_stage = stage;
+        save_actor(&mut transport, factory_actor, &factory);
+        let SaleInfo::FixedPrice(info) =
+            load_sale_info_by_pool(&transport, pool_actor.account_id, &[lbp_deployment()])
+                .await
+                .unwrap()
+        else {
+            panic!("expected fixed-price terms");
+        };
+        assert_eq!(info.sale.setup_stage, stage);
+        assert!(!info.sale.pool.unwrap().funded);
+    }
+
+    factory.creation_stage = LbpCreationStage::Allocated;
+    save_actor(&mut transport, factory_actor, &factory);
+    assert!(matches!(
+        resolve_pool(&transport, pool_actor.account_id, &[lbp_deployment()]).await,
+        Err(ClientError::FactorySaleMismatch)
     ));
 }

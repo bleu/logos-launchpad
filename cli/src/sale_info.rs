@@ -1,16 +1,15 @@
-use std::io::Write;
+use std::{io::Write, path::PathBuf};
 
 use clap::{Args, ValueEnum};
 use eyre::Result;
 use launchpad_client::{
     CreationStage, FactorySale, LbpCreationStage, LbpSale, LbpSaleInfo, LbpSettlementProgress,
-    SaleInfo, SaleSelection, SavedSaleTerms, SettlementStage, load_sale_info,
+    SaleInfo, SaleSelection, SavedSaleTerms, SettlementStage,
 };
 use lee::AccountId;
 use serde_json::{Value, json};
-use wallet::WalletSequencerClient;
 
-use super::args::{LaunchArgs, TradeModeArg, parse_public_account_id};
+use super::args::{TradeModeArg, parse_launch_salt, parse_public_account_id};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub(super) enum Engine {
@@ -20,11 +19,29 @@ pub(super) enum Engine {
 }
 
 #[derive(Debug, Args)]
+pub(super) struct SaleInfoArgs {
+    /// Pool address. For setup before a pool exists, use the explicit sale identity instead.
+    #[arg(long, value_parser = parse_public_account_id, conflicts_with = "SaleIdentityArgs", required_unless_present = "SaleIdentityArgs")]
+    pub(super) pool: Option<AccountId>,
+    /// Deployment profile (default: launchpad_profile.json next to wallet_config.json).
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "pool",
+        conflicts_with = "SaleIdentityArgs"
+    )]
+    pub(super) profile: Option<PathBuf>,
+    #[command(flatten)]
+    pub(super) identity: Option<SaleIdentityArgs>,
+}
+
+#[derive(Debug, Args)]
 pub(crate) struct SaleIdentityArgs {
     #[arg(long, value_enum)]
     pub(super) engine: Engine,
-    #[command(flatten)]
-    pub(super) launch: LaunchArgs,
+    /// Explicit 32-byte hexadecimal sale salt within the selected namespace.
+    #[arg(long, value_parser = parse_launch_salt)]
+    pub(super) launch_salt: [u8; 32],
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) collateral_definition: AccountId,
     #[arg(long, value_parser = parse_public_account_id)]
@@ -41,7 +58,7 @@ impl SaleIdentityArgs {
     pub(super) fn selection(&self, namespace: AccountId) -> Result<SaleSelection> {
         self.engine.selection(
             namespace,
-            self.launch.launch_salt,
+            self.launch_salt,
             self.collateral_definition,
             self.factory_program_account,
             self.engine_program_account,
@@ -98,14 +115,29 @@ impl Engine {
     }
 }
 
-pub(crate) async fn show(
-    namespace: AccountId,
-    args: SaleIdentityArgs,
-    transport: &impl WalletSequencerClient,
+pub(super) fn check_namespace(expected: Option<AccountId>, resolved: AccountId) -> Result<()> {
+    if let Some(expected) = expected {
+        eyre::ensure!(
+            expected == resolved,
+            "--namespace does not match the resolved sale namespace {resolved}"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn show(
+    info: SaleInfo,
+    expected_namespace: Option<AccountId>,
     json_output: bool,
     output: &mut impl Write,
 ) -> Result<()> {
-    let view = match load_sale_info(transport, args.selection(namespace)?).await? {
+    let namespace = match &info {
+        SaleInfo::BondingCurve(info) => info.terms.namespace,
+        SaleInfo::FixedPrice(info) => info.sale.terms.namespace,
+        SaleInfo::Weighted(info) => info.sale.terms.namespace,
+    };
+    check_namespace(expected_namespace, namespace)?;
+    let view = match info {
         SaleInfo::BondingCurve(info) => json!({
             "engine": "bonding-curve",
             "setup_stage": match info.setup_stage {

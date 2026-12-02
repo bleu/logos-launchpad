@@ -33,7 +33,7 @@ A file contains one proof for one public trading address. The CLI reads the file
 | `address` | Approved public trading address as a base58 account ID |
 | `path` | Object with `index` (unsigned 32-bit integer), `salt` (32 bytes) and `siblings` (17 hashes of 32 bytes each). Use JSON arrays of integers from 0 to 255 for bytes. |
 
-Pass the file to `buy --membership-file <PATH>` or pass a `TradeMembership` to SDK `prepare_trade`. The SDK checks the file against the selected sale, its saved policy and root, and the selected trader. The wallet must still sign for that trader. `price` needs no proof, and `sell` takes no file.
+Pass the file to `buy --membership-file <PATH>` or put its `TradeMembership` in the `TradeParticipant` passed to SDK `TradeClient::prepare`. The SDK checks the file against the selected sale, its saved policy and root, and the selected trader. The wallet must still sign for that trader. `price` needs no proof, and `sell` takes no file.
 
 ## How membership works
 

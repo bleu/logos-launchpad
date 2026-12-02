@@ -299,8 +299,6 @@ async fn run_configure_with_transport(
         &signer.to_string(),
         "--json",
         "configure",
-        "--admin",
-        &signer.to_string(),
         "--treasury",
         &id(4).to_string(),
         "--curve-program-path",

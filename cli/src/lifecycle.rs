@@ -1,20 +1,19 @@
-use std::{io::Write, path::Path};
+use std::io::Write;
 
 use eyre::Result;
 use launchpad_client::{
     AccountLocation, BuyPolicy, CreateSaleRequest, FactorySale, LbpCreateRequest,
-    PublicWriteWallet, SaleSelection, build_claim_creator_allocation_invocation,
+    PublicWriteWallet, SaleSelection, build_claim_creator_allocation_invocation, load_curve_config,
     load_factory_state, submit_public_invocation,
 };
 use wallet::WalletSequencerClient;
 
 use super::{
     allowlist::creation_policy,
-    args::{CollectFeesArgs, CreateSaleArgs, FactoryLifecycleArgs, GraduationArgs, LaunchArgs},
+    args::{CollectFeesArgs, CreateSaleArgs, FactoryLifecycleArgs, GraduationArgs},
     current_time,
     distribution::read_distribution_configuration,
-    factory_sale, load_deployment,
-    sale_info::SaleIdentityArgs,
+    load_deployment,
     write_result::{WriteSuccess, sale_addresses},
 };
 
@@ -23,17 +22,14 @@ mod distribution_tests;
 
 impl CreateSaleArgs {
     fn sale_selection(&self, namespace: lee::AccountId) -> Result<SaleSelection> {
-        SaleIdentityArgs {
-            engine: self.engine,
-            launch: LaunchArgs {
-                launch_salt: self.launch.launch_salt,
-            },
-            collateral_definition: self.collateral_definition.account_id(),
-            factory_program_account: self.factory_program_account,
-            engine_program_account: self.engine_program_account,
-            namespace_program_account: self.namespace_program_account,
-        }
-        .selection(namespace)
+        self.engine.selection(
+            namespace,
+            self.launch.launch_salt,
+            self.collateral_definition.account_id(),
+            self.factory_program_account,
+            self.engine_program_account,
+            self.namespace_program_account,
+        )
     }
 
     fn prepared_sale_request(
@@ -70,10 +66,9 @@ impl CreateSaleArgs {
 pub(super) async fn create_sale<C: WalletSequencerClient>(
     namespace: lee::AccountId,
     args: CreateSaleArgs,
-    router: Option<&Path>,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
 ) -> Result<WriteSuccess> {
-    if router.is_some() || args.creator.is_private() {
+    if args.creator.is_private() {
         return Err(launchpad_client::ClientError::UnsupportedPrivateAuthority.into());
     }
     let selection = args.sale_selection(namespace)?;
@@ -82,29 +77,15 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
         args.allowlist_bundle.as_deref(),
         args.allowlist_root,
     )?;
-    match selection {
+    let (receipt, stage) = match selection {
         SaleSelection::BondingCurve(sale) => {
             let request = args.prepared_sale_request(sale, buy_policy)?;
-            let factory_program =
-                load_deployment(&args.factory_program_path, args.factory_program_account)?;
-            let curve_program = load_deployment(
-                args.curve_program_path
-                    .as_deref()
-                    .expect("required for bonding-curve"),
-                args.engine_program_account,
-            )?;
+            let factory = load_deployment(&args.factory_program_path, sale.factory_program_id)?;
             let wallet = open_wallet()?;
-            let receipt = launchpad_client::FactorySession::new(
-                &wallet,
-                &factory_program,
-                &curve_program,
-                None,
-                namespace,
-                args.creator,
-            )
-            .create_sale(sale, request)
-            .await?;
-            Ok(WriteSuccess::creation(receipt, sale.launch_salt, "active"))
+            let receipt = launchpad_client::FactorySession::new(&wallet, &factory, args.creator)
+                .create_sale(sale, request)
+                .await?;
+            (receipt, "active")
         }
         SaleSelection::FixedPrice(sale) | SaleSelection::Weighted(sale) => {
             let creator = args.creator.account_id();
@@ -117,15 +98,28 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
                 }
                 SaleSelection::BondingCurve(_) => unreachable!(),
             };
-            let factory =
-                load_deployment(&args.factory_program_path, args.factory_program_account)?;
+            let factory = load_deployment(&args.factory_program_path, sale.factory_program_id)?;
             let wallet = open_wallet()?;
             let receipt = launchpad_client::create_lbp_sale(&wallet, &factory, request).await?;
-            Ok(WriteSuccess::creation(
-                receipt,
-                sale.launch_salt,
-                "complete",
-            ))
+            (receipt, "complete")
+        }
+    };
+    Ok(WriteSuccess::creation(
+        receipt,
+        args.launch.launch_salt,
+        stage,
+        selection.pool_address(),
+    ))
+}
+
+impl FactoryLifecycleArgs {
+    fn sale(&self, namespace: lee::AccountId) -> FactorySale {
+        FactorySale {
+            namespace,
+            factory_program_id: self.factory_program_account,
+            curve_program_id: self.curve_program_account,
+            launch_salt: self.launch.launch_salt,
+            collateral_definition: self.collateral_definition.account_id(),
         }
     }
 }
@@ -133,34 +127,15 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
 pub(super) async fn withdraw_factory_proceeds<C: WalletSequencerClient>(
     namespace: lee::AccountId,
     args: FactoryLifecycleArgs,
-    router: Option<&Path>,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
 ) -> Result<WriteSuccess> {
-    let factory_program =
-        load_deployment(&args.factory_program_path, args.factory_program_account)?;
-    let curve_program = load_deployment(&args.curve_program_path, args.curve_program_account)?;
-    let sale = factory_sale(
-        namespace,
-        &factory_program,
-        &curve_program,
-        args.launch.launch_salt,
-        args.collateral_definition.account_id(),
-    );
+    let sale = args.sale(namespace);
+    let factory = load_deployment(&args.factory_program_path, sale.factory_program_id)?;
     let wallet = open_wallet()?;
-    if router.is_some() {
-        return Err(launchpad_client::ClientError::UnsupportedPrivateAuthority.into());
-    }
-    let receipt = launchpad_client::FactorySession::new(
-        &wallet,
-        &factory_program,
-        &curve_program,
-        None,
-        namespace,
-        args.creator,
-    )
-    .withdraw(sale, current_time()?)
-    .await?;
-    Ok(WriteSuccess::lifecycle(receipt, args.launch.launch_salt))
+    let receipt = launchpad_client::FactorySession::new(&wallet, &factory, args.creator)
+        .withdraw(sale, current_time()?)
+        .await?;
+    Ok(WriteSuccess::lifecycle(receipt, sale.launch_salt))
 }
 
 pub(super) async fn graduate<C: WalletSequencerClient>(
@@ -168,28 +143,23 @@ pub(super) async fn graduate<C: WalletSequencerClient>(
     args: GraduationArgs,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
 ) -> Result<WriteSuccess> {
-    let factory = load_deployment(&args.factory_program_path, args.factory_program_account)?;
-    let curve = load_deployment(&args.curve_program_path, args.curve_program_account)?;
-    let sale = factory_sale(
+    let sale = FactorySale {
         namespace,
-        &factory,
-        &curve,
-        args.launch.launch_salt,
-        args.collateral_definition,
-    );
+        factory_program_id: args.factory_program_account,
+        curve_program_id: args.curve_program_account,
+        launch_salt: args.launch.launch_salt,
+        collateral_definition: args.collateral_definition,
+    };
+    let factory = load_deployment(&args.factory_program_path, sale.factory_program_id)?;
     let wallet = open_wallet()?;
     let state = load_factory_state(&wallet, sale).await?;
     state
         .graduation_hook
         .as_ref()
         .ok_or(launchpad_client::ClientError::GraduationNotConfigured)?;
-    let treasury = launchpad_client::prepare_fee_collection(
-        &wallet,
-        namespace,
-        curve.account_id,
-        sale.collateral_definition,
-    )
-    .await?;
+    let treasury = load_curve_config(sale.namespace, wallet.client(), sale.curve_program_id)
+        .await?
+        .treasury;
     let target = launchpad_client::GraduationTarget::Curve {
         sale,
         state: &state,
@@ -204,7 +174,7 @@ pub(super) async fn graduate<C: WalletSequencerClient>(
     let transaction_hash = submit_public_invocation(&wallet, &factory, invocation).await?;
     Ok(WriteSuccess::single(
         transaction_hash,
-        Some(args.launch.launch_salt),
+        Some(sale.launch_salt),
     ))
 }
 
@@ -213,27 +183,18 @@ pub(super) async fn claim_creator_allocation<C: WalletSequencerClient>(
     args: FactoryLifecycleArgs,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
 ) -> Result<WriteSuccess> {
-    let factory_program =
-        load_deployment(&args.factory_program_path, args.factory_program_account)?;
-    let curve_program = load_deployment(&args.curve_program_path, args.curve_program_account)?;
-    let sale = factory_sale(
-        namespace,
-        &factory_program,
-        &curve_program,
-        args.launch.launch_salt,
-        args.collateral_definition.account_id(),
-    );
-
+    let sale = args.sale(namespace);
+    let factory = load_deployment(&args.factory_program_path, sale.factory_program_id)?;
     let AccountLocation::Public(creator) = args.creator else {
         return Err(launchpad_client::ClientError::UnsupportedPrivateAuthority.into());
     };
     let wallet = open_wallet()?;
     load_factory_state(&wallet, sale).await?;
     let call = build_claim_creator_allocation_invocation(sale, creator, current_time()?);
-    let transaction_hash = submit_public_invocation(&wallet, &factory_program, call).await?;
+    let transaction_hash = submit_public_invocation(&wallet, &factory, call).await?;
     Ok(WriteSuccess::single(
         transaction_hash,
-        Some(args.launch.launch_salt),
+        Some(sale.launch_salt),
     ))
 }
 

@@ -2,17 +2,18 @@ use std::{io::Write, path::PathBuf};
 
 use eyre::Result;
 use launchpad_client::{
-    PrivateBuyRequest, PublicWriteWallet, Trade, TradeBound, TradeLimit, TradeQuote,
-    allowlist::TradeMembership, prepare_trade, quote_trade,
+    AccountLocation, PrivateBuyRequest, PublicWriteWallet, SaleSelection, Trade, TradeBound,
+    TradeClient, TradeLimit, TradeParticipant, TradeQuote, TradeRequest,
+    allowlist::TradeMembership,
 };
 use serde::Serialize;
 use wallet::WalletSequencerClient;
 
 use super::{
     allowlist::read_json,
-    args::{FactoryTradeArgs, PriceArgs, PrivateBuyArgs},
-    current_time, load_deployment,
-    sale_info::Engine,
+    args::{PriceArgs, PrivateBuyArgs, TradeArgs},
+    profile::DeploymentProfile,
+    sale_info::{Engine, check_namespace},
     write_result::WriteSuccess,
 };
 
@@ -20,6 +21,7 @@ use super::{
 struct TradePreview {
     engine: &'static str,
     namespace: String,
+    pool: String,
     operation: &'static str,
     amount_in: u128,
     raw_amount_out: u128,
@@ -38,11 +40,13 @@ struct TradePreview {
 
 fn write_preview(
     output: &mut impl Write,
-    namespace: lee::AccountId,
-    engine: Engine,
+    expected_namespace: Option<lee::AccountId>,
     quote: &TradeQuote,
+    participant: Option<lee::AccountId>,
     json: bool,
 ) -> Result<()> {
+    let (engine, namespace, _) = sale_identity(quote.sale);
+    check_namespace(expected_namespace, namespace)?;
     let (operation, input, receipt) = match quote.trade {
         Trade::BuyExactOutput { .. } => ("buy_exact_output", "collateral", "launch tokens"),
         Trade::BuyExactInput { .. } => ("buy_exact_input", "collateral", "launch tokens"),
@@ -52,6 +56,7 @@ fn write_preview(
     let preview = TradePreview {
         engine: engine.name(),
         namespace: namespace.to_string(),
+        pool: quote.sale.pool_address().to_string(),
         operation,
         amount_in: quote.amounts.amount_in,
         raw_amount_out: quote.amounts.raw_amount_out,
@@ -80,6 +85,10 @@ fn write_preview(
             "{} {} quote for namespace {} (smallest units):",
             preview.engine, preview.operation, preview.namespace
         )?;
+        writeln!(output, "  Pool: {}.", preview.pool)?;
+        if let Some(participant) = participant {
+            writeln!(output, "  Participant: {participant}.")?;
+        }
         writeln!(
             output,
             "  Spend {} {input}; receive {} {receipt}. This quote does not reserve a price.",
@@ -117,21 +126,24 @@ fn write_preview(
     Ok(())
 }
 
-fn advisory_time(engine: Engine) -> Result<u64> {
-    match engine {
-        Engine::Weighted => Ok(0),
-        Engine::BondingCurve | Engine::FixedPrice => current_time(),
+fn sale_identity(sale: SaleSelection) -> (Engine, lee::AccountId, [u8; 32]) {
+    match sale {
+        SaleSelection::BondingCurve(sale) => {
+            (Engine::BondingCurve, sale.namespace, sale.launch_salt)
+        }
+        SaleSelection::FixedPrice(sale) => (Engine::FixedPrice, sale.namespace, sale.launch_salt),
+        SaleSelection::Weighted(sale) => (Engine::Weighted, sale.namespace, sale.launch_salt),
     }
 }
 
 pub(super) async fn price(
-    namespace: lee::AccountId,
+    namespace: Option<lee::AccountId>,
     args: PriceArgs,
+    profile: &DeploymentProfile,
     client: &impl WalletSequencerClient,
     json: bool,
     output: &mut impl Write,
 ) -> Result<()> {
-    let sale = args.launch.selection(namespace)?;
     let trade = match (args.tokens, args.collateral) {
         (Some(tokens), None) if args.sell => Trade::SellExactInput { tokens },
         (Some(tokens), None) => Trade::BuyExactOutput { tokens },
@@ -139,83 +151,70 @@ pub(super) async fn price(
         (None, Some(collateral)) => Trade::BuyExactInput { collateral },
         _ => eyre::bail!("provide exactly one of --tokens or --collateral"),
     };
-    let limit = args.slippage_bps.map(TradeLimit::SlippageBps);
-    let quote = quote_trade(
-        client,
-        sale,
+    let request = TradeRequest {
         trade,
-        limit,
-        advisory_time(args.launch.engine)?,
-    )
-    .await?;
-    write_preview(output, namespace, args.launch.engine, &quote, json)
+        limit: args.slippage_bps.map(TradeLimit::SlippageBps),
+    };
+    let quote = TradeClient::new(client, &profile.deployments)
+        .quote(args.target.pool, request)
+        .await?;
+    write_preview(output, namespace, &quote, None, json)
 }
 
-pub(super) struct TradeOptions {
+pub(super) struct TradeOrder {
+    pub(super) trade: Trade,
     pub(super) absolute_limit: Option<u128>,
     pub(super) membership_file: Option<PathBuf>,
 }
 
 pub(super) async fn execute<C: WalletSequencerClient>(
-    namespace: lee::AccountId,
-    args: FactoryTradeArgs,
-    trade: Trade,
-    options: TradeOptions,
+    namespace: Option<lee::AccountId>,
+    args: TradeArgs,
+    order: TradeOrder,
+    profile: &DeploymentProfile,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
     review: &mut impl Write,
     approve: impl FnOnce(&mut dyn Write) -> Result<bool>,
 ) -> Result<WriteSuccess> {
-    let sale = args.launch.selection(namespace)?;
-    let membership = options
+    let participant = args
+        .participant
+        .map(AccountLocation::account_id)
+        .or(profile.default_participant)
+        .ok_or_else(|| {
+            eyre::eyre!("set default_participant in the deployment profile or pass --participant")
+        })?;
+    let membership = order
         .membership_file
         .as_deref()
         .map(|path| read_json::<TradeMembership>(path, "membership file"))
         .transpose()?;
-    let _factory_program = load_deployment(
-        &args.factory_program_path,
-        args.launch.factory_program_account,
-    )?;
-    let engine_program = load_deployment(
-        &args.engine_program_path,
-        args.launch.engine_program_account,
-    )?;
-    let participant = args.participant.account_id();
     let wallet = open_wallet()?;
-    let limit = options
+    let limit = order
         .absolute_limit
         .map(TradeLimit::Absolute)
         .or_else(|| args.slippage_bps.map(TradeLimit::SlippageBps));
-    let prepared = prepare_trade(
-        wallet.client(),
-        sale,
-        participant,
-        trade,
-        limit,
-        advisory_time(args.launch.engine)?,
-        membership,
-    )
-    .await?;
-    writeln!(
-        review,
-        "Review trade for sale {} as participant {participant}.",
-        hex::encode(args.launch.launch.launch_salt)
-    )?;
-    write_preview(
-        review,
-        namespace,
-        args.launch.engine,
-        prepared.quote(),
-        false,
-    )?;
+    let prepared = TradeClient::new(wallet.client(), &profile.deployments)
+        .prepare(
+            args.target.pool,
+            TradeRequest {
+                trade: order.trade,
+                limit,
+            },
+            TradeParticipant {
+                account: participant,
+                membership,
+            },
+        )
+        .await?;
+    let quote = prepared.quote();
+    write_preview(review, namespace, quote, Some(participant), false)?;
     review.flush()?;
     if !args.yes && !approve(review)? {
         eyre::bail!(TradeDeclined);
     }
-    let transaction_hash = prepared.submit(&wallet, &engine_program).await?;
-    Ok(WriteSuccess::single(
-        transaction_hash,
-        Some(args.launch.launch.launch_salt),
-    ))
+    let launch_salt = sale_identity(quote.sale).2;
+    let transaction_hash = prepared.submit(&wallet).await?;
+    Ok(WriteSuccess::single(transaction_hash, Some(launch_salt)))
 }
 
 #[derive(Debug, thiserror::Error)]

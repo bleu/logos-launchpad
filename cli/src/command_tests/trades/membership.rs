@@ -7,8 +7,8 @@ use launchpad_client::{
 use serde_json::Value;
 
 use super::{
-    FixtureTransport, curve_sale, curve_state, sent_instruction, trade_fixture_with_policy,
-    write_args, write_setup_with, write_wallet,
+    FixtureTransport, curve_profile, curve_sale, curve_state, sent_instruction, trade_args,
+    trade_fixture_with_policy, write_profile, write_setup_with, write_wallet,
 };
 use crate::{args::Cli, run_command};
 
@@ -35,7 +35,7 @@ fn allowlisted_curve() -> (FixtureTransport, TradeMembership) {
 #[tokio::test]
 async fn curve_buys_reuse_one_membership_file_without_printing_it() {
     let (transport, membership) = allowlisted_curve();
-    let (mut transport, home, program) = write_setup_with(transport);
+    let (mut transport, home) = write_setup_with(transport);
     let path = home.path().join("membership.json");
     let contents = serde_json::to_vec(&membership).unwrap();
     std::fs::write(&path, &contents).unwrap();
@@ -59,7 +59,7 @@ async fn curve_buys_reuse_one_membership_file_without_printing_it() {
         let wallet_home = tempfile::tempdir().unwrap();
         let (wallet, participant) =
             write_wallet(wallet_home.path(), transport.clone(), WriteTransport::new);
-        let mut args = write_args("buy", &program, participant);
+        let mut args = trade_args("buy");
         args.extend(
             flags
                 .into_iter()
@@ -72,6 +72,7 @@ async fn curve_buys_reuse_one_membership_file_without_printing_it() {
             Cli::try_parse_from(args).unwrap(),
             || panic!("buy must quote through the write wallet client"),
             || Ok(wallet),
+            |_| Ok(write_profile(participant)),
             &mut output,
             &mut review,
             |_| {
@@ -124,7 +125,7 @@ async fn malformed_membership_file_is_rejected_without_showing_the_value() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("membership.json");
     std::fs::write(&path, r#"{"version":"do-not-log-this-value"}"#).unwrap();
-    let mut args = write_args("buy", std::path::Path::new("unused.elf"), super::id(10));
+    let mut args = trade_args("buy");
     args.extend(
         [
             "--tokens",
@@ -140,6 +141,7 @@ async fn malformed_membership_file_is_rejected_without_showing_the_value() {
         Cli::try_parse_from(args).unwrap(),
         || panic!("buy must not open a read client"),
         || panic!("malformed file must be rejected before opening a wallet"),
+        |_| Ok(curve_profile(None, Some(super::id(10)))),
         &mut output,
         &mut review,
         |_| panic!("malformed file must not ask for approval"),
@@ -177,12 +179,12 @@ async fn unusable_membership_files_stop_the_buy_before_approval() {
         ),
         (super::trade_fixture(), valid, "trade_membership_unexpected"),
     ] {
-        let (transport, home, program) = write_setup_with(transport);
+        let (transport, home) = write_setup_with(transport);
         let path = home.path().join("membership.json");
         std::fs::write(&path, serde_json::to_vec(&membership).unwrap()).unwrap();
         let (wallet, participant) =
             write_wallet(home.path(), transport.clone(), WriteTransport::new);
-        let mut args = write_args("buy", &program, participant);
+        let mut args = trade_args("buy");
         args.extend(
             [
                 "--tokens",
@@ -198,6 +200,7 @@ async fn unusable_membership_files_stop_the_buy_before_approval() {
             Cli::try_parse_from(args).unwrap(),
             || panic!("buy must quote through the write wallet client"),
             || Ok(wallet),
+            |_| Ok(write_profile(participant)),
             &mut output,
             &mut review,
             |_| panic!("unusable proof must not ask for approval"),
@@ -217,7 +220,7 @@ async fn unusable_membership_files_stop_the_buy_before_approval() {
 
 #[test]
 fn sell_rejects_the_membership_file_flag() {
-    let mut args = write_args("sell", std::path::Path::new("unused.elf"), super::id(10));
+    let mut args = trade_args("sell");
     args.extend(["--tokens", "100", "--membership-file", "membership.json"].map(str::to_owned));
     let error = Cli::try_parse_from(args).unwrap_err();
     assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);

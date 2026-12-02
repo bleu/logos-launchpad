@@ -65,5 +65,6 @@ async fn main() -> Result<()> {
     ensure!(installed.id() == image_id, "image ID mismatch at {account}");
     println!("program_account={account}");
     println!("program_account_hex={}", hex::encode(account.value()));
+    println!("image_id={}", serde_json::to_string(&image_id)?);
     Ok(())
 }

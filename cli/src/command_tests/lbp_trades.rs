@@ -3,22 +3,41 @@ use std::io::Write;
 use clap::Parser;
 use common::{HashType, block::TransactionReceipt};
 use factory_core::{LbpCreationStage, TradeMode};
-use launchpad_client::{EndingPolicy, TOKEN_PROGRAM_ACCOUNT_ID, WriteTransport};
-use lee_core::account::Actor;
+use launchpad_client::{
+    EndingPolicy, PoolProgram, TOKEN_PROGRAM_ACCOUNT_ID, TrustedDeployment, WriteTransport,
+};
+use lee::AccountId;
+use lee_core::{account::Actor, program::ProgramId};
 use lez_compat_core::token::{self, TokenKind, TokenState};
 use serde_json::Value;
 use wallet::WalletSequencerClient;
 
 use super::{
-    FixtureTransport, id, launchpad_transport::write_wallet, lbp_sale, reads::lbp_state, sale_args,
+    FixtureTransport, id,
+    launchpad_transport::write_wallet,
+    lbp_sale,
+    reads::lbp_state,
+    trades::{pool_trade_args, trade_profile},
 };
-use crate::{args::Cli, run_command};
+use crate::{args::Cli, profile::DeploymentProfile, run_command};
 
-fn trade_args(engine: &str, command: &str) -> Vec<String> {
-    let mut args = sale_args(engine);
-    args[4] = command.into();
-    args.extend(["--namespace-program-account".into(), id(5).to_string()]);
-    args
+fn trade_args(command: &str) -> Vec<String> {
+    pool_trade_args(command, lbp_state(false).1.pool_id)
+}
+
+fn profile(image_id: Option<ProgramId>, participant: Option<AccountId>) -> DeploymentProfile {
+    let (factory, launch) = lbp_state(false);
+    trade_profile(
+        TrustedDeployment {
+            factory: factory.program_account_id,
+            engine: PoolProgram::Lbp {
+                program: launch.lbp_program_id,
+                namespace_program: id(5),
+            },
+            image_id,
+        },
+        participant,
+    )
 }
 
 fn trade_fixture(weighted: bool) -> FixtureTransport {
@@ -107,7 +126,7 @@ async fn sell_quote_rejects_a_vault_that_does_not_cover_recorded_collateral_and_
         launch.collateral_definition_id,
         519,
     );
-    let (code, quote) = price(&node, "fixed-price", &["--sell", "--tokens", "100"]).await;
+    let (code, quote) = price(&node, &["--sell", "--tokens", "100"]).await;
 
     assert_eq!(code, 1, "{quote}");
     assert_eq!(quote["error"]["category"], "quote_lbp_trade");
@@ -119,14 +138,15 @@ async fn sell_quote_rejects_a_vault_that_does_not_cover_recorded_collateral_and_
     );
 }
 
-async fn price(node: &FixtureTransport, engine: &str, amounts: &[&str]) -> (u8, Value) {
-    let mut args = trade_args(engine, "price");
+async fn price(node: &FixtureTransport, amounts: &[&str]) -> (u8, Value) {
+    let mut args = trade_args("price");
     args.extend(amounts.iter().map(|arg| (*arg).to_owned()));
     let mut output = Vec::new();
     let code = run_command::<_, FixtureTransport>(
         Cli::try_parse_from(args).unwrap(),
         || Ok(node.clone()),
         || panic!("price must not open a wallet"),
+        |_| Ok(profile(None, None)),
         &mut output,
         &mut Vec::new(),
         |_| panic!("price must not ask for trade approval"),
@@ -151,7 +171,7 @@ fn save_clock(node: &mut FixtureTransport, block_id: u64, timestamp: u64) {
 #[tokio::test]
 async fn weighted_price_cannot_quote_without_the_canonical_clock() {
     let node = trade_fixture(true);
-    let (code, result) = price(&node, "weighted", &["--collateral", "100"]).await;
+    let (code, result) = price(&node, &["--collateral", "100"]).await;
     assert_eq!(code, 1, "{result}");
     assert_eq!(result["error"]["category"], "read_clock");
     assert_eq!(node.sent_count(), 0);
@@ -167,7 +187,7 @@ async fn weighted_buy_checks_the_allowance_for_the_saved_pricing_block() {
         },
     );
     save_clock(&mut node, 11, 60_000);
-    let (code, result) = price(&node, "weighted", &["--collateral", "100"]).await;
+    let (code, result) = price(&node, &["--collateral", "100"]).await;
     assert_eq!(code, 1, "{result}");
     assert!(
         result["error"]["message"]
@@ -177,7 +197,7 @@ async fn weighted_buy_checks_the_allowance_for_the_saved_pricing_block() {
     );
 
     save_clock(&mut node, 12, 60_000);
-    let (code, result) = price(&node, "weighted", &["--collateral", "100"]).await;
+    let (code, result) = price(&node, &["--collateral", "100"]).await;
     assert_eq!(code, 0, "{result}");
     assert_eq!(result["pricing_time"], 60);
     assert_eq!(result["amount_out"], 395);
@@ -195,14 +215,14 @@ async fn weighted_trades_do_not_price_from_surplus_or_sell_against_the_seed() {
         5_000,
     );
 
-    let (code, quote) = price(&node, "weighted", &["--collateral", "100"]).await;
+    let (code, quote) = price(&node, &["--collateral", "100"]).await;
     assert_eq!(code, 0, "{quote}");
     assert_eq!(quote["amount_out"], 395);
     for args in [
         ["--sell", "--tokens", "50"],
         ["--sell", "--collateral", "3"],
     ] {
-        let (code, result) = price(&node, "weighted", &args).await;
+        let (code, result) = price(&node, &args).await;
         assert_eq!(code, 1, "{result}");
         assert!(
             result["error"]["message"]
@@ -215,7 +235,7 @@ async fn weighted_trades_do_not_price_from_surplus_or_sell_against_the_seed() {
 
 #[tokio::test]
 async fn lbp_buy_only_sales_reject_both_sell_forms() {
-    for (weighted, engine) in [(false, "fixed-price"), (true, "weighted")] {
+    for weighted in [false, true] {
         let mut node = custom_trade_fixture(
             weighted,
             |launch| launch.trade_mode = TradeMode::BuyOnly,
@@ -228,7 +248,7 @@ async fn lbp_buy_only_sales_reject_both_sell_forms() {
             ["--sell", "--tokens", "100"],
             ["--sell", "--collateral", "10"],
         ] {
-            let (code, result) = price(&node, engine, &args).await;
+            let (code, result) = price(&node, &args).await;
             assert_eq!(code, 1, "{result}");
             assert!(
                 result["error"]["message"]
@@ -249,7 +269,7 @@ async fn fixed_price_paused_and_frozen_sales_do_not_quote() {
         },
         |pool| pool.trade_control = launchpad_client::TradeControl::Paused,
     );
-    let (code, result) = price(&node, "fixed-price", &["--collateral", "257"]).await;
+    let (code, result) = price(&node, &["--collateral", "257"]).await;
     assert_eq!(code, 1, "{result}");
     assert!(
         result["error"]["message"]
@@ -260,7 +280,7 @@ async fn fixed_price_paused_and_frozen_sales_do_not_quote() {
 
     node = trade_fixture(false);
     save_namespace_config(&mut node, true);
-    let (code, result) = price(&node, "fixed-price", &["--collateral", "257"]).await;
+    let (code, result) = price(&node, &["--collateral", "257"]).await;
     assert_eq!(code, 1, "{result}");
     assert_eq!(result["error"]["category"], "namespace_frozen");
 }
@@ -280,10 +300,10 @@ async fn allowlisted_buy_can_be_quoted_but_needs_membership_before_approval() {
         },
         |_| {},
     );
-    let (code, quote) = price(&node, "fixed-price", &["--tokens", "100"]).await;
+    let (code, quote) = price(&node, &["--tokens", "100"]).await;
     assert_eq!(code, 0, "{quote}");
     assert_eq!(quote["amount_in"], 256);
-    let (code, result, _) = write_trade(&node, "fixed-price", "buy", &["--tokens", "100"], |_| {
+    let (code, result, _) = write_trade(&node, "buy", &["--tokens", "100"], |_| {
         panic!("proofless buy must not ask for approval")
     })
     .await;
@@ -295,7 +315,7 @@ async fn allowlisted_buy_can_be_quoted_but_needs_membership_before_approval() {
 #[tokio::test]
 async fn fixed_price_does_not_partially_fill_an_oversized_buy() {
     let node = trade_fixture(false);
-    let (code, result) = price(&node, "fixed-price", &["--collateral", "2044"]).await;
+    let (code, result) = price(&node, &["--collateral", "2044"]).await;
     assert_eq!(code, 1, "{result}");
     assert!(
         result["error"]["message"]
@@ -310,7 +330,7 @@ async fn weighted_price_explains_a_saved_second_outside_the_sale_window() {
     let mut node = trade_fixture(true);
     for (millis, second) in [(9_999, 9), (110_000, 110)] {
         save_clock(&mut node, 11, millis);
-        let (code, result) = price(&node, "weighted", &["--collateral", "100"]).await;
+        let (code, result) = price(&node, &["--collateral", "100"]).await;
         assert_eq!(code, 1, "{result}");
         assert_eq!(
             result["error"]["message"],
@@ -325,9 +345,10 @@ async fn weighted_price_uses_the_saved_chain_second() {
     // 100 in, 2 in fees. The collateral and token weights are 40:60, then 50:50.
     for (millis, second, expected_tokens) in [(10_999, 10, 292), (60_999, 60, 395)] {
         save_clock(&mut node, 11, millis);
-        let (code, quote) = price(&node, "weighted", &["--collateral", "100"]).await;
+        let (code, quote) = price(&node, &["--collateral", "100"]).await;
 
         assert_eq!(code, 0, "{quote}");
+        assert_eq!(quote["engine"], "weighted");
         assert_eq!(quote["pricing_time"], second);
         assert_eq!(quote["amount_out"], expected_tokens);
     }
@@ -337,7 +358,7 @@ async fn weighted_price_uses_the_saved_chain_second() {
 #[tokio::test]
 async fn fixed_price_quote_spends_the_full_input_without_a_wallet() {
     let node = trade_fixture(false);
-    let (code, quote) = price(&node, "fixed-price", &["--collateral", "257"]).await;
+    let (code, quote) = price(&node, &["--collateral", "257"]).await;
 
     assert_eq!(code, 0, "{quote}");
     assert_eq!(quote["engine"], "fixed-price");
@@ -350,38 +371,24 @@ async fn fixed_price_quote_spends_the_full_input_without_a_wallet() {
 
 async fn write_trade(
     node: &FixtureTransport,
-    engine: &str,
     command: &str,
     amounts: &[&str],
     approve: impl FnOnce(&mut dyn Write) -> eyre::Result<bool>,
 ) -> (u8, Value, String) {
     let home = tempfile::tempdir().unwrap();
-    let program = programs::clock();
-    let path = home.path().join("lbp.elf");
-    std::fs::write(&path, program.elf()).unwrap();
+    let image_id = programs::clock().id();
     let mut transport = node.clone();
-    transport.deploy(id(3), program.id());
+    transport.deploy(lbp_state(false).1.lbp_program_id, image_id);
     let (wallet, participant) = write_wallet(home.path(), transport, WriteTransport::new);
-    let mut args = trade_args(engine, command);
-    args.extend(
-        [
-            "--factory-program-path",
-            path.to_str().unwrap(),
-            "--engine-program-path",
-            path.to_str().unwrap(),
-            "--participant",
-            &participant.to_string(),
-        ]
-        .into_iter()
-        .chain(amounts.iter().copied())
-        .map(str::to_owned),
-    );
+    let mut args = trade_args(command);
+    args.extend(amounts.iter().map(|arg| (*arg).to_owned()));
     let mut output = Vec::new();
     let mut review = Vec::new();
     let code = run_command::<FixtureTransport, _>(
         Cli::try_parse_from(args).unwrap(),
         || panic!("trade must quote through the write wallet client"),
         || Ok(wallet),
+        |_| Ok(profile(Some(image_id), Some(participant))),
         &mut output,
         &mut review,
         approve,
@@ -397,11 +404,13 @@ async fn write_trade(
 
 async fn sent_instruction(node: &FixtureTransport, hash: HashType) -> lbp_core::Message {
     let (tx, _) = node.get_transaction(hash).await.unwrap().unwrap();
-    let (_, bytes) = tx.public_call().unwrap();
+    let (actor, bytes) = tx.public_call().unwrap();
+    let launch = lbp_state(false).1;
+    assert_eq!(actor.program_account_id, launch.lbp_program_id);
     let lbp_core::Message::Execute { pool, instruction } = borsh::from_slice(bytes).unwrap() else {
         panic!("expected an LBP trade");
     };
-    assert_eq!(pool, lbp_state(false).1.pool_id);
+    assert_eq!(pool, launch.pool_id);
     *instruction
 }
 
@@ -436,12 +445,11 @@ async fn a_clock_change_after_approval_does_not_replace_the_weighted_trade() {
             ..TransactionReceipt::EXEMPT
         }),
     );
-    let (code, result, review) =
-        write_trade(&node, "weighted", "buy", &["--collateral", "100"], |_| {
-            node.save_live(clock_core::clock_actor(), clock_bytes(12, 110_000));
-            Ok(true)
-        })
-        .await;
+    let (code, result, review) = write_trade(&node, "buy", &["--collateral", "100"], |_| {
+        node.save_live(clock_core::clock_actor(), clock_bytes(12, 110_000));
+        Ok(true)
+    })
+    .await;
 
     assert_eq!(code, 1, "{result}");
     assert_eq!(result["status"], "reverted");
@@ -465,7 +473,6 @@ async fn pending_weighted_sell_keeps_the_original_hash_after_a_lost_reply() {
     node.accept_and_lose_reply(None, move |hash| send_hash.send(hash).unwrap());
     let (code, result, review) = write_trade(
         &node,
-        "weighted",
         "sell",
         &["--collateral", "94", "--max-tokens", "212", "--yes"],
         |_| panic!("--yes must skip the prompt"),
@@ -495,7 +502,6 @@ async fn weighted_exact_output_sell_sends_the_reviewed_token_cap() {
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let (code, result, review) = write_trade(
         &node,
-        "weighted",
         "sell",
         &["--collateral", "94", "--max-tokens", "212"],
         |_| Ok(true),
@@ -522,10 +528,7 @@ async fn weighted_exact_input_sell_floors_the_net_receipt() {
     let hash = HashType([57; 32]);
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let (code, result, review) =
-        write_trade(&node, "weighted", "sell", &["--tokens", "201"], |_| {
-            Ok(true)
-        })
-        .await;
+        write_trade(&node, "sell", &["--tokens", "201"], |_| Ok(true)).await;
 
     assert_eq!(code, 0, "{result}");
     assert!(
@@ -549,7 +552,6 @@ async fn weighted_exact_output_buy_sends_the_reviewed_cap() {
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let (code, result, review) = write_trade(
         &node,
-        "weighted",
         "buy",
         &["--tokens", "200", "--max-collateral", "38"],
         |_| Ok(true),
@@ -576,10 +578,7 @@ async fn weighted_exact_input_buy_sends_the_reviewed_floor() {
     let hash = HashType([55; 32]);
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let (code, result, review) =
-        write_trade(&node, "weighted", "buy", &["--collateral", "100"], |_| {
-            Ok(true)
-        })
-        .await;
+        write_trade(&node, "buy", &["--collateral", "100"], |_| Ok(true)).await;
 
     assert_eq!(code, 0, "{result}");
     assert!(review.contains("Saved chain second: 60"));
@@ -602,7 +601,6 @@ async fn fixed_price_exact_output_sell_sends_the_reviewed_token_cap() {
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let (code, result, review) = write_trade(
         &node,
-        "fixed-price",
         "sell",
         &["--collateral", "232", "--max-tokens", "103"],
         |_| Ok(true),
@@ -628,10 +626,7 @@ async fn fixed_price_exact_input_sell_floors_the_net_receipt() {
     let hash = HashType([53; 32]);
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let (code, result, review) =
-        write_trade(&node, "fixed-price", "sell", &["--tokens", "100"], |_| {
-            Ok(true)
-        })
-        .await;
+        write_trade(&node, "sell", &["--tokens", "100"], |_| Ok(true)).await;
 
     assert_eq!(code, 0, "{result}");
     assert!(review.contains("Spend 100 launch tokens; receive 232 collateral"));
@@ -660,7 +655,7 @@ async fn fixed_price_buy_reports_the_direction_of_the_failed_limit() {
             "slippage_floor",
         ),
     ] {
-        let (code, result, _) = write_trade(&node, "fixed-price", "buy", &args, |_| {
+        let (code, result, _) = write_trade(&node, "buy", &args, |_| {
             panic!("invalid trade must not ask for approval")
         })
         .await;
@@ -677,7 +672,6 @@ async fn fixed_price_exact_output_buy_caps_the_full_debit() {
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let (code, result, review) = write_trade(
         &node,
-        "fixed-price",
         "buy",
         &["--tokens", "100", "--max-collateral", "260"],
         |_| Ok(true),
@@ -703,16 +697,10 @@ async fn fixed_price_buy_sends_the_reviewed_floor() {
     let mut node = trade_fixture(false);
     let hash = HashType([51; 32]);
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
-    let (code, result, review) = write_trade(
-        &node,
-        "fixed-price",
-        "buy",
-        &["--collateral", "257"],
-        |_| {
-            assert_eq!(node.sent_count(), 0);
-            Ok(true)
-        },
-    )
+    let (code, result, review) = write_trade(&node, "buy", &["--collateral", "257"], |_| {
+        assert_eq!(node.sent_count(), 0);
+        Ok(true)
+    })
     .await;
 
     assert_eq!(code, 0, "{result}");
@@ -797,7 +785,7 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
                 .into_iter()
                 .chain(["--membership-file", path.to_str().unwrap()])
                 .collect();
-            let (code, result, review) = write_trade(&node, engine, "buy", &args, |_| {
+            let (code, result, review) = write_trade(&node, "buy", &args, |_| {
                 assert_eq!(node.sent_count(), i);
                 Ok(true)
             })

@@ -4,8 +4,8 @@ use clap::Parser;
 use launchpad_client::{PublicWriteWallet, allowlist::AllowlistBundle};
 use serde_json::json;
 
-use super::{FixtureTransport, id, sale_args};
-use crate::{args::Cli, run_command};
+use super::{FixtureTransport, id, run_command, sale_args};
+use crate::args::Cli;
 
 fn build_args(addresses: &Path, output: &Path) -> Vec<String> {
     let mut args = sale_args("bonding-curve");
@@ -33,7 +33,6 @@ pub(super) async fn run_offline(args: Vec<impl Into<OsString> + Clone>) -> (u8, 
         },
         &mut output,
         &mut errors,
-        |_| panic!("allowlist preparation must not ask for trade approval"),
     )
     .await
     .unwrap();

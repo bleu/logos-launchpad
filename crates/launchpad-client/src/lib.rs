@@ -31,15 +31,11 @@ pub use curve::{
     build_create_sale_invocation, build_sell_invocation, build_set_curve_paused_invocation,
     build_set_factory_paused_invocation, build_withdraw_factory_proceeds_invocation,
     curve_buy_policy, load_curve_config, load_factory_pool, load_factory_state,
-    prepare_buy_invocation, prepare_buy_with_collateral_invocation, prepare_fee_collection,
-    prepare_sell_invocation,
+    prepare_buy_invocation, prepare_buy_with_collateral_invocation, prepare_sell_invocation,
 };
 pub use curve_core::{
     AllowlistPolicy, BuyPolicy, EndingPolicy, MembershipPath, PausePolicy,
     TOKEN_PROGRAM_ACCOUNT_ID, TradeControl,
-};
-pub use curve_trade::{
-    CurveTradeQuote, PreparedCurveTrade, prepare_curve_trade, quote_curve_trade,
 };
 pub use error::{ClientError, Result};
 pub use factory_core::{
@@ -74,12 +70,12 @@ pub use namespace_builders::{
 pub use quotes::{quote_buy, quote_buy_with_collateral, quote_lbp_trade, quote_sell};
 pub use sale_info::{
     CurvePoolObservation, CurveSaleInfo, FixedPriceSaleInfo, LbpPoolObservation, LbpSaleInfo,
-    SaleInfo, SaleSelection, SavedSaleTerms, WeightedSaleInfo, load_sale_info,
+    PoolProgram, SaleInfo, SaleSelection, SavedSaleTerms, TrustedDeployment, WeightedSaleInfo,
+    load_sale_info, load_sale_info_by_pool,
 };
-pub use trade::Trade as CurveTrade;
 pub use trade::{
-    PreparedTrade, Trade, TradeAmounts, TradeBound, TradeLimit, TradeQuote, prepare_trade,
-    quote_trade,
+    PreparedTrade, Trade, TradeAmounts, TradeBound, TradeClient, TradeLimit, TradeParticipant,
+    TradeQuote, TradeRequest,
 };
 pub use types::{
     AccountLocation, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale, LbpSale,

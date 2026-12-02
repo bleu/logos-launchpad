@@ -511,10 +511,10 @@ pub(super) fn build_sell_exact_output_invocation(
 
 pub async fn load_curve_config(
     namespace: AccountId,
-    wallet: &WalletCore<impl WalletSequencerClient>,
+    client: &impl WalletSequencerClient,
     curve: AccountId,
 ) -> Result<Config> {
-    read_curve_config(namespace, wallet.client(), curve).await
+    read_curve_config(namespace, client, curve).await
 }
 
 pub(super) async fn read_curve_config(
@@ -662,13 +662,4 @@ pub fn build_collect_fees_invocation(
     )
     .with_holding(pool, collateral)
     .with_holding(treasury, collateral)
-}
-pub async fn prepare_fee_collection(
-    wallet: &WalletCore<impl WalletSequencerClient>,
-    namespace: AccountId,
-    curve: AccountId,
-    _collateral: AccountId,
-) -> Result<AccountId> {
-    // The token actor creates the canonical destination during its synchronous credit.
-    Ok(load_curve_config(namespace, wallet, curve).await?.treasury)
 }

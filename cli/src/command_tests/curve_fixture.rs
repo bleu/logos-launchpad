@@ -26,10 +26,6 @@ pub(super) fn curve_write_args(command: &str, path: &Path, creator: AccountId) -
         path,
         "--factory-program-account",
         &sale.factory_program_id.to_string(),
-        "--curve-program-path",
-        path,
-        "--curve-program-account",
-        &sale.curve_program_id.to_string(),
     ]
     .map(str::to_owned)
     .into()

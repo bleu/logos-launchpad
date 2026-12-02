@@ -6,10 +6,10 @@ use lez_compat_core::token::{self, TokenKind, TokenState};
 use wallet::WalletSequencerClient;
 
 use crate::{
-    BuyPolicy, MembershipPath, ProgramHandle, SaleSelection, TOKEN_PROGRAM_ACCOUNT_ID, Trade,
-    TradeLimit, WriteTransport,
+    BuyPolicy, MembershipPath, PoolProgram, SaleSelection, TOKEN_PROGRAM_ACCOUNT_ID, Trade,
+    TradeBound, TradeClient, TradeLimit, TradeParticipant, TradeRequest, TrustedDeployment,
+    WriteTransport,
     allowlist::{AllowlistBundle, TradeMembership},
-    prepare_trade,
 };
 
 use super::{
@@ -95,34 +95,59 @@ async fn submit_lbp_buy(weighted: bool, trade: Trade, limit: u128) -> (Message, 
         launch.collateral_definition_id,
         pool.recorded_collateral,
     );
-    let program = ProgramHandle {
-        account_id: sale.lbp_program_id,
-        image: programs::clock(),
-    };
-    node.deploy(program.account_id, program.image_id());
+    let image_id = [18; 8];
+    let deployments = [TrustedDeployment {
+        factory: sale.factory_program_id,
+        engine: PoolProgram::Lbp {
+            program: sale.lbp_program_id,
+            namespace_program: sale.namespace_program_id,
+        },
+        image_id: Some(image_id),
+    }];
+    node.deploy(sale.lbp_program_id, image_id);
     let hash = HashType([44; 32]);
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let home = tempfile::tempdir().unwrap();
     let (wallet, participant) = write_wallet(home.path(), node.clone(), WriteTransport::new);
     let path = bundle.members.into_iter().next().unwrap().path;
-    let prepared = prepare_trade(
-        wallet.client(),
-        selection,
-        participant,
-        trade,
-        Some(TradeLimit::Absolute(limit)),
-        20,
-        Some(TradeMembership {
-            version: 1,
-            namespace: sale.namespace,
-            pool: launch.pool_id,
-            address: approved,
-            path: path.clone(),
-        }),
-    )
-    .await
-    .unwrap();
-    assert_eq!(prepared.submit(&wallet, &program).await.unwrap(), hash);
+    let client = TradeClient::new(wallet.client(), &deployments);
+    let client = if weighted {
+        client.with_time(|| panic!("weighted trades use the chain clock"))
+    } else {
+        client.with_time(|| Ok(20))
+    };
+    let prepared = client
+        .prepare(
+            launch.pool_id,
+            TradeRequest {
+                trade,
+                limit: Some(TradeLimit::Absolute(limit)),
+            },
+            TradeParticipant {
+                account: participant,
+                membership: Some(TradeMembership {
+                    version: 1,
+                    namespace: sale.namespace,
+                    pool: launch.pool_id,
+                    address: approved,
+                    path: path.clone(),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+    let quote = prepared.quote();
+    assert_eq!(quote.sale, selection);
+    assert_eq!(quote.pricing_time, weighted.then_some(20));
+    assert_eq!(
+        quote.bound,
+        match trade {
+            Trade::BuyExactOutput { .. } => TradeBound::MaxInput(limit),
+            Trade::BuyExactInput { .. } => TradeBound::MinOutput(limit),
+            _ => unreachable!(),
+        }
+    );
+    assert_eq!(prepared.submit(&wallet).await.unwrap(), hash);
     let Some((LeeTransaction::Public(tx), _)) = node.get_transaction(hash).await.unwrap() else {
         panic!("expected a signed public transaction");
     };

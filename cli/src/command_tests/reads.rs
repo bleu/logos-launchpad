@@ -1,24 +1,20 @@
 use clap::Parser;
 use factory_core::{GraduationPolicy, TradeMode};
-use launchpad_client::{BuyPolicy, EndingPolicy, PausePolicy, WriteTransport};
+use launchpad_client::{
+    BuyPolicy, EndingPolicy, PausePolicy, PoolProgram, PublicWriteWallet, TrustedDeployment,
+};
 use lee_core::account::Actor;
 use serde_json::Value;
 
 use super::run_command as run_cli;
 use super::{
-    SALT,
-    curve_fixture::curve_transport,
-    id,
-    launchpad_transport::{self, FixtureTransport},
-    lbp_sale, run_sale_info, sale_args,
+    SALT, curve_fixture::curve_transport, id, launchpad_transport::FixtureTransport, lbp_sale,
+    run_sale_info, sale_args,
 };
-use crate::args::Cli;
+use crate::{args::Cli, profile::DeploymentProfile};
 
 #[tokio::test]
 async fn namespace_info_shows_only_the_selected_namespaces_saved_settings() {
-    let home = tempfile::tempdir().unwrap();
-    let path = home.path().join("curve.elf");
-    std::fs::write(&path, programs::clock().elf()).unwrap();
     let (namespace, curve, treasury, other_namespace) = (id(8), id(7), id(4), id(9));
     let mut transport = FixtureTransport::default();
     let state = borsh::to_vec(&(
@@ -47,23 +43,15 @@ async fn namespace_info_shows_only_the_selected_namespaces_saved_settings() {
             &selected.to_string(),
             "--json",
             "namespace-info",
-            "--curve-program-path",
-            path.to_str().unwrap(),
             "--curve-program-account",
             &curve.to_string(),
         ])
         .unwrap();
-        let wallet_home = tempfile::tempdir().unwrap();
-        let (wallet, _) = launchpad_transport::write_wallet(
-            wallet_home.path(),
-            transport.clone(),
-            WriteTransport::new,
-        );
         let mut output = Vec::new();
         let code = run_cli(
             cli,
-            || -> eyre::Result<FixtureTransport> { panic!("namespace-info uses the wallet") },
-            || Ok(wallet),
+            || Ok(transport.clone()),
+            || panic!("namespace-info must not open a wallet"),
             &mut output,
             &mut Vec::new(),
         )
@@ -241,22 +229,64 @@ async fn sale_info_shows_funded_pool_observations_without_a_trading_estimate() {
         Actor::new(state.pool_id, state.lbp_program_id),
         borsh::to_vec(&pool).unwrap(),
     );
-    for json in [false, true] {
-        let mut args = lbp_args("fixed-price");
-        if !json {
-            args.retain(|arg| arg != "--json");
-        }
+    for (json, by_pool) in [(false, false), (true, false), (true, true)] {
         let mut output = Vec::new();
-        let code = run_sale_info(
-            Cli::try_parse_from(args).unwrap(),
-            || Ok(transport.clone()),
-            &mut output,
-            &mut Vec::new(),
-        )
-        .await
+        let code = if by_pool {
+            let cli = Cli::try_parse_from([
+                "launchpad",
+                "--json",
+                "sale-info",
+                "--pool",
+                &state.pool_id.to_string(),
+                "--profile",
+                "local-profile.json",
+            ])
+            .unwrap();
+            crate::run_command(
+                cli,
+                || Ok(transport.clone()),
+                || -> eyre::Result<PublicWriteWallet<FixtureTransport>> {
+                    panic!("sale-info must not open a wallet")
+                },
+                |path| {
+                    assert_eq!(path, Some(std::path::Path::new("local-profile.json")));
+                    Ok(DeploymentProfile {
+                        sequencer_url: "http://localhost:3000".into(),
+                        deployments: vec![TrustedDeployment {
+                            factory: actor.program_account_id,
+                            engine: PoolProgram::Lbp {
+                                program: state.lbp_program_id,
+                                namespace_program: state.namespace_program_id,
+                            },
+                            image_id: None,
+                        }],
+                        default_participant: None,
+                    })
+                },
+                &mut output,
+                &mut Vec::new(),
+                |_| panic!("sale-info must not ask for trade approval"),
+            )
+            .await
+        } else {
+            let mut args = lbp_args("fixed-price");
+            if !json {
+                args.retain(|arg| arg != "--json");
+            }
+            run_sale_info(
+                Cli::try_parse_from(args).unwrap(),
+                || Ok(transport.clone()),
+                &mut output,
+                &mut Vec::new(),
+            )
+            .await
+        }
         .unwrap();
         assert_eq!(code, 0, "{}", String::from_utf8_lossy(&output));
         let view: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(view["engine"], "fixed-price");
+        assert_eq!(view["terms"]["namespace"], state.namespace.to_string());
+        assert_eq!(view["terms"]["pool"], state.pool_id.to_string());
         assert_eq!(view["setup_stage"], "complete");
         assert_eq!(view["settlement_progress"], "unselected");
         assert_eq!(
@@ -323,13 +353,23 @@ fn sale_info_rejects_invalid_arguments_before_reading() {
     no_engine.drain(5..7);
     let mut bad_account = sale_args("bonding-curve");
     *bad_account.last_mut().unwrap() = "not-an-account".into();
+    let mut two_selectors = sale_args("bonding-curve");
+    two_selectors.extend(["--pool".into(), id(6).to_string()]);
+    let mut explicit_with_profile = sale_args("bonding-curve");
+    explicit_with_profile.extend(["--profile".into(), "local-profile.json".into()]);
     for (args, kind) in [
+        (
+            vec!["launchpad".into(), "sale-info".into()],
+            ErrorKind::MissingRequiredArgument,
+        ),
         (no_engine, ErrorKind::MissingRequiredArgument),
         (bad_account, ErrorKind::ValueValidation),
         (sale_args("weighted"), ErrorKind::MissingRequiredArgument),
+        (two_selectors, ErrorKind::ArgumentConflict),
+        (explicit_with_profile, ErrorKind::ArgumentConflict),
     ] {
         let error = Cli::try_parse_from(args).unwrap_err();
-        assert_eq!(error.kind(), kind);
+        assert_eq!(error.kind(), kind, "{error}");
         assert_eq!(error.exit_code(), 2);
     }
 }
