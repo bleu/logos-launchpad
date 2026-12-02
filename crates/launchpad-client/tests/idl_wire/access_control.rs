@@ -201,6 +201,42 @@ fn role_forward_keeps_the_target_program_and_message_on_wire() {
 }
 
 #[test]
+fn role_forward_with_consent_keeps_the_co_signer_on_wire() {
+    assert_wire(
+        lez_compat_core::authority::Message::ForwardWithConsent {
+            program: AccountId::new([1; 32]),
+            co_signer: AccountId::new([2; 32]),
+            message: vec![3, 4],
+        },
+        concat!(
+            "0f",
+            "0101010101010101010101010101010101010101010101010101010101010101",
+            "0202020202020202020202020202020202020202020202020202020202020202",
+            "02000000",
+            "0304"
+        ),
+    );
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../../packages/lez-compat/idl/compat.json"
+    ))
+    .unwrap();
+    let variants = schema["modules"]["authority"]["Message"]["variants"]
+        .as_array()
+        .unwrap();
+    assert_eq!(
+        variants
+            .iter()
+            .find(|entry| entry["name"] == "ForwardWithConsent"),
+        Some(&json!({
+            "tag":15,"name":"ForwardWithConsent","fields":[
+                {"name":"program","type":"AccountId"},{"name":"co_signer","type":"AccountId"},
+                {"name":"message","type":"Vec<u8>"}
+            ]
+        }))
+    );
+}
+
+#[test]
 fn role_transfer_to_a_pda_keeps_owner_program_and_seed_on_wire() {
     assert_wire(
         lez_compat_core::authority::Message::TransferPda {

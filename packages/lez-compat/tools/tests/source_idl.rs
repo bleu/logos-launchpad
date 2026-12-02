@@ -267,7 +267,7 @@ fn compatibility_idl_exposes_role_messages_without_private_role_state() {
     let idl: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
     let authority = &idl["modules"]["authority"];
     let variants = authority["Message"]["variants"].as_array().unwrap();
-    assert_eq!(variants.len(), 15);
+    assert_eq!(variants.len(), 16);
     assert_eq!(variants[12]["name"], "BootstrapTransferOnly");
     assert_eq!(variants[12]["tag"], 12);
     assert_eq!(

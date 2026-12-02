@@ -63,6 +63,11 @@ pub enum Message {
         program: AccountId,
         message: Vec<u8>,
     },
+    ForwardWithConsent {
+        program: AccountId,
+        co_signer: AccountId,
+        message: Vec<u8>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -162,18 +167,31 @@ pub fn current_holder(state: &[u8]) -> Result<AccountId, Error> {
     Ok(authority)
 }
 
+fn forward(
+    input: &ReceiveInput,
+    program: AccountId,
+    message: Vec<u8>,
+    co_signer: Option<AccountId>,
+) -> Result<Response, Error> {
+    let consent = co_signer.map(|account| Actor::new(account, input.receiver.program_account_id));
+    if !input.is_authorized() || consent.is_some_and(|actor| !input.grants.contains(&actor)) {
+        return Err(Error::Unauthorized);
+    }
+    let mut call = SyncMessage::new(Actor::new(input.receiver.account_id, program), &());
+    call.message = message;
+    Ok(Response::keep_state().send(call.with_grants([input.receiver].into_iter().chain(consent))))
+}
+
 pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
     let message: Message = borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
     let program = input.receiver.program_account_id;
     match message {
-        Message::Forward { program, message } => {
-            if !input.is_authorized() {
-                return Err(Error::Unauthorized);
-            }
-            let mut call = SyncMessage::new(Actor::new(input.receiver.account_id, program), &());
-            call.message = message;
-            Ok(Response::keep_state().send(call.with_grants([input.receiver])))
-        }
+        Message::Forward { program, message } => forward(input, program, message, None),
+        Message::ForwardWithConsent {
+            program,
+            co_signer,
+            message,
+        } => forward(input, program, message, Some(co_signer)),
         Message::Resolve => {
             let caller = input.from.ok_or(Error::Unauthorized)?;
             let authority = current_holder(&input.pre_state)?;
