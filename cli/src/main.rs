@@ -144,25 +144,34 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
         Command::CollectFees(args) => Some(args.sales.clone()),
         _ => None,
     };
-    let public_write = matches!(
+    let show_pending_hint = matches!(
         cli.command,
-        Command::Configure(_)
-            | Command::UpdateFee(_)
-            | Command::UpdateTreasury(_)
-            | Command::TransferAdmin(_)
-            | Command::RenounceAdmin(_)
-            | Command::CreateSale(_)
+        Command::CollectFees(_)
+            | Command::FreezeNamespace(_)
+            | Command::UnfreezeNamespace(_)
+            | Command::PauseSale(_)
+            | Command::ResumeSale(_)
+            | Command::TransferCreator(_)
+            | Command::Claim(_)
             | Command::Withdraw(_)
             | Command::Graduate(_)
-            | Command::Claim(_)
-            | Command::CollectFees(_)
-            | Command::Buy(_)
-            | Command::Sell(_)
-            | Command::Distribution {
-                command: DistributionCommand::Initialize { .. }
-                    | DistributionCommand::Remaining { .. },
-            }
     );
+    let public_write = show_pending_hint
+        || matches!(
+            cli.command,
+            Command::Configure(_)
+                | Command::UpdateFee(_)
+                | Command::UpdateTreasury(_)
+                | Command::TransferAdmin(_)
+                | Command::RenounceAdmin(_)
+                | Command::CreateSale(_)
+                | Command::Buy(_)
+                | Command::Sell(_)
+                | Command::Distribution {
+                    command: DistributionCommand::Initialize { .. }
+                        | DistributionCommand::Remaining { .. },
+                }
+        );
     let result = if let Command::TxStatus { hash } = cli.command {
         match read_client() {
             Ok(client) => return tx_status::show(&client, hash, json, output).await,
@@ -262,9 +271,9 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
                         writeln!(errors, "executed tx_hash={executed_hash}")?;
                     }
                 }
-                if let Some(hash) = hash.filter(|_| status == "pending" && sales.is_some()) {
+                if let Some(hash) = hash.filter(|_| status == "pending" && show_pending_hint) {
                     // A failed hint must not change a pending result into a failure.
-                    let _ = writeln!(errors, "Check this transaction: launchpad tx-status {hash}")
+                    let _ = writeln!(errors, "Before sending a replacement, check this transaction: launchpad tx-status {hash}")
                         .and_then(|()| errors.flush());
                 }
                 return Ok(code);
@@ -317,6 +326,15 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::CollectFees(args) => {
             lifecycle::collect_fees(require_namespace()?, args, open_wallet, errors).await?
+        }
+        Command::PauseSale(args) => {
+            lifecycle::set_sale_paused(require_namespace()?, args, true, open_wallet).await?
+        }
+        Command::ResumeSale(args) => {
+            lifecycle::set_sale_paused(require_namespace()?, args, false, open_wallet).await?
+        }
+        Command::TransferCreator(args) => {
+            lifecycle::transfer_creator(require_namespace()?, args, open_wallet).await?
         }
         Command::Withdraw(args) => {
             lifecycle::withdraw_factory_proceeds(require_namespace()?, args, open_wallet).await?
@@ -411,9 +429,35 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
             writeln!(
                 output,
                 "{}",
-                serde_json::json!({"namespace": namespace.to_string(), "protocol_fee_bps": config.protocol_fee_bps, "treasury": config.treasury.to_string()})
+                serde_json::json!({
+                    "namespace": namespace.to_string(),
+                    "protocol_fee_bps": config.protocol_fee_bps,
+                    "treasury": config.treasury.to_string(),
+                    "emergency_authority": config.emergency.authority().to_string(),
+                    "frozen": config.emergency.is_frozen,
+                })
             )?;
             return Ok(None);
+        }
+        Command::FreezeNamespace(args) => {
+            namespace_write(
+                require_namespace()?,
+                &args.curve_program_path,
+                args.curve_program_account,
+                NamespaceAction::SetFrozen { frozen: true },
+                open_wallet,
+            )
+            .await?
+        }
+        Command::UnfreezeNamespace(args) => {
+            namespace_write(
+                require_namespace()?,
+                &args.curve_program_path,
+                args.curve_program_account,
+                NamespaceAction::SetFrozen { frozen: false },
+                open_wallet,
+            )
+            .await?
         }
         Command::UpdateFee(args) => {
             namespace_write(

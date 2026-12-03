@@ -8,7 +8,9 @@ use lee::AccountId;
 use wallet::WalletSequencerClient;
 
 use crate::curve::{factory_pool_addresses, validate_factory_pool, validate_factory_state};
+use crate::invocation::authority_actor;
 use crate::lbp::{fixed_price_sale, lbp_addresses, weighted_sale};
+use crate::sale_info::{SavedFactorySale, load_funded_sale};
 use crate::{
     AccountLocation, ClientError, CreateSaleRequest, EndingPolicy, FactorySale, ProgramHandle,
     PublicInvocation, PublicWriteWallet, Result, SaleInfo, SaleSelection,
@@ -214,6 +216,176 @@ async fn validate_creator(
     Ok(())
 }
 
+/// Build a transfer of the saved curve creator role. Both holders must sign.
+pub fn build_transfer_creator_invocation(
+    state: &FactoryState,
+    creator: AccountId,
+    successor: AccountId,
+) -> Result<PublicInvocation<lez_compat_core::authority::Message>> {
+    if creator == successor {
+        return Err(ClientError::SameAuthoritySourceAndDestination);
+    }
+    let current = authority_actor(creator);
+    let next = authority_actor(successor);
+    Ok(crate::invocation::invocation(
+        current,
+        vec![authority_actor(state.creator_role_id), next],
+        vec![current, next],
+        lez_compat_core::authority::Message::Transfer {
+            role: state.creator_role_id,
+            successor,
+        },
+    ))
+}
+
+/// Transfer a funded curve sale's creator role between two accounts in the wallet.
+pub async fn transfer_creator(
+    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
+    factory_program: AccountId,
+    namespace: AccountId,
+    launch_salt: [u8; 32],
+    authority_image: &lee::program::Program,
+    creator: AccountId,
+    successor: AccountId,
+) -> Result<HashType> {
+    let SavedFactorySale::Curve(_, state) =
+        load_funded_sale(wallet.client(), namespace, factory_program, launch_salt).await?
+    else {
+        return Err(ClientError::SaleEngineMismatch);
+    };
+    let call = build_transfer_creator_invocation(&state, creator, successor)?;
+    validate_creator(wallet, state.creator_role_id, creator).await?;
+    wallet
+        .get_account_initial_key(successor)
+        .ok_or(ClientError::PublicSigningKeyUnavailable(successor))?;
+    crate::wallet_ops::submit_pinned_invocation(
+        wallet,
+        curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
+        authority_image.id(),
+        call,
+    )
+    .await
+}
+
+/// Set the creator pause state on a funded factory sale.
+pub async fn set_sale_paused(
+    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
+    factory: &ProgramHandle,
+    namespace: AccountId,
+    launch_salt: [u8; 32],
+    creator: AccountId,
+    paused: bool,
+) -> Result<HashType> {
+    let sale =
+        load_funded_sale(wallet.client(), namespace, factory.account_id, launch_salt).await?;
+    let call = match sale {
+        SavedFactorySale::Curve(sale, _) => {
+            crate::build_set_factory_paused_invocation(sale, creator, paused)
+        }
+        SavedFactorySale::Lbp(sale, _) => {
+            crate::build_set_lbp_paused_invocation(sale, creator, paused)
+        }
+    };
+    submit_public_invocation(wallet, factory, call).await
+}
+
+/// Claim only the creator allocation. The factory checks eligibility at inclusion.
+pub async fn claim_creator_allocation(
+    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
+    factory: &ProgramHandle,
+    namespace: AccountId,
+    launch_salt: [u8; 32],
+    creator: AccountId,
+    now: u64,
+) -> Result<HashType> {
+    let call = match load_funded_sale(wallet.client(), namespace, factory.account_id, launch_salt)
+        .await?
+    {
+        SavedFactorySale::Curve(sale, _) => {
+            crate::build_claim_creator_allocation_invocation(sale, creator, now)
+        }
+        SavedFactorySale::Lbp(sale, state) => {
+            let instruction = match state.mode {
+                factory_core::LbpSetupMode::FixedPrice => {
+                    FactoryInstruction::ClaimCreatorAllocation { creator, now }
+                }
+                factory_core::LbpSetupMode::Weighted { .. } => {
+                    FactoryInstruction::ClaimWeightedAllocation { creator }
+                }
+            };
+            crate::lbp::lbp_setup_invocation(
+                sale,
+                creator,
+                vec![authority_actor(creator)],
+                instruction,
+            )
+        }
+    };
+    submit_public_invocation(wallet, factory, call).await
+}
+
+/// Withdraw manual proceeds. Bonding curves can require multiple invocations.
+pub async fn withdraw_factory_proceeds(
+    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
+    factory: &ProgramHandle,
+    namespace: AccountId,
+    launch_salt: [u8; 32],
+    creator: AccountId,
+    now: u64,
+) -> Result<LifecycleReceipt> {
+    match load_funded_sale(wallet.client(), namespace, factory.account_id, launch_salt).await? {
+        SavedFactorySale::Curve(sale, _) => {
+            FactorySession::new(wallet, factory, AccountLocation::Public(creator))
+                .withdraw(sale, now)
+                .await
+        }
+        SavedFactorySale::Lbp(sale, state) => {
+            if state.graduation_hook.is_some() {
+                return Err(ClientError::FactoryPolicy(
+                    factory_core::Error::InvalidTerms,
+                ));
+            }
+            if state.settlement_progress == lbp_core::SettlementProgress::ManualComplete {
+                validate_creator(wallet, state.creator_role_id, creator).await?;
+                return Ok(LifecycleReceipt::default());
+            }
+            let treasury = load_curve_config(namespace, wallet.client(), sale.namespace_program_id)
+                .await?
+                .treasury;
+            let instruction = match state.mode {
+                factory_core::LbpSetupMode::FixedPrice => {
+                    FactoryInstruction::WithdrawFactoryProceeds { creator, now }
+                }
+                factory_core::LbpSetupMode::Weighted { .. } => {
+                    FactoryInstruction::WithdrawWeightedProceeds { creator }
+                }
+            };
+            let mut call = crate::lbp::lbp_setup_invocation(
+                sale,
+                creator,
+                vec![authority_actor(creator)],
+                instruction,
+            );
+            let treasury_holding = crate::invocation::token_actor(
+                crate::invocation::associated_token_account(treasury, sale.collateral_definition),
+            );
+            if !call.actors.contains(&treasury_holding) {
+                call.actors.push(treasury_holding);
+            }
+            let hash = submit_public_invocation(
+                wallet,
+                factory,
+                call.with_holding(treasury, sale.collateral_definition),
+            )
+            .await?;
+            Ok(LifecycleReceipt {
+                transaction_hashes: vec![hash],
+                authority_holders: vec![creator],
+            })
+        }
+    }
+}
+
 /// A factory workflow bound to one factory program and creator role holder.
 pub struct FactorySession<'a, C: WalletSequencerClient> {
     wallet: &'a PublicWriteWallet<C>,
@@ -340,9 +512,9 @@ impl<'a, C: WalletSequencerClient> FactorySession<'a, C> {
         receipt: &mut LifecycleReceipt,
     ) -> Result<()> {
         self.validate_sale(sale)?;
-        if self.authority.is_private() {
+        let AccountLocation::Public(creator) = self.authority else {
             return Err(ClientError::UnsupportedPrivateAuthority);
-        }
+        };
         for _ in 0..5 {
             let state = self
                 .state(sale)
@@ -354,6 +526,9 @@ impl<'a, C: WalletSequencerClient> FactorySession<'a, C> {
                 ));
             }
             if state.settlement_stage.is_manual_settlement_complete() {
+                if receipt.transaction_hashes.is_empty() {
+                    validate_creator(self.wallet, state.creator_role_id, creator).await?;
+                }
                 return Ok(());
             }
             let treasury =

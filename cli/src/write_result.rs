@@ -1,7 +1,9 @@
 use std::io::{self, Write};
 
 use common::HashType;
-use launchpad_client::{FeeCollectionReceipt, LifecycleReceipt, NamespaceReceipt};
+use launchpad_client::{
+    FeeCollectionReceipt, GraduationReceipt, GraduationStage, LifecycleReceipt, NamespaceReceipt,
+};
 use lee::AccountId;
 use serde_json::json;
 
@@ -11,6 +13,7 @@ pub(super) struct WriteSuccess {
     launch_salt: Option<[u8; 32]>,
     authority_holders: Vec<AccountId>,
     creation: Option<Creation>,
+    graduation: Option<Option<GraduationStage>>,
     sales: Option<Vec<AccountId>>,
 }
 
@@ -27,6 +30,7 @@ impl WriteSuccess {
             launch_salt: None,
             authority_holders: Vec::new(),
             creation: None,
+            graduation: None,
             sales: None,
         }
     }
@@ -57,6 +61,13 @@ impl WriteSuccess {
             launch_salt: Some(launch_salt),
             authority_holders: receipt.authority_holders,
             ..Self::new(receipt.transaction_hashes)
+        }
+    }
+
+    pub(super) fn graduation(receipt: GraduationReceipt, launch_salt: [u8; 32]) -> Self {
+        Self {
+            graduation: Some(receipt.observed_stage.ok()),
+            ..Self::single(receipt.transaction_hash, Some(launch_salt))
         }
     }
 
@@ -100,6 +111,12 @@ impl WriteSuccess {
                 view["funded"] = json!(true);
                 view["pool"] = json!(pool.to_string());
             }
+            if let Some(observed) = self.graduation {
+                view["observed_settlement_stage"] = json!(observed.map(<&'static str>::from));
+                view["graduation_progress_verified"] = json!(observed.is_some());
+                view["needs_another_call"] =
+                    json!(observed.map(GraduationStage::needs_another_call));
+            }
             if let Some(sales) = sales {
                 view["sales"] = json!(sales);
             }
@@ -114,6 +131,16 @@ impl WriteSuccess {
         }
         if let Some(sales) = sales {
             write!(output, " sales={}", sales.join(","))?;
+        }
+        match self.graduation {
+            Some(Some(stage)) => write!(
+                output,
+                " observed_settlement_stage={} needs_another_call={}",
+                <&'static str>::from(stage),
+                stage.needs_another_call()
+            )?,
+            Some(None) => write!(output, " graduation progress unverified")?,
+            None => {}
         }
         writeln!(output)?;
         for (index, hash) in hashes.iter().enumerate() {

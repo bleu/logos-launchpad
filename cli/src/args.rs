@@ -61,7 +61,6 @@ impl Cli {
         }
         let creator = match &self.command {
             Command::CreateSale(args) => Some(args.creator),
-            Command::Withdraw(args) | Command::Claim(args) => Some(args.creator),
             _ => None,
         };
         if creator.is_some_and(AccountLocation::is_private) {
@@ -69,7 +68,6 @@ impl Cli {
         }
         let collateral = match &self.command {
             Command::CreateSale(args) => Some(args.collateral_definition),
-            Command::Withdraw(args) | Command::Claim(args) => Some(args.collateral_definition),
             _ => None,
         };
         let participant = match &self.command {
@@ -93,7 +91,13 @@ pub(super) enum Command {
     /// Create and fund a factory sale.
     #[command(alias = "launch")]
     CreateSale(Box<CreateSaleArgs>),
-    Withdraw(FactoryLifecycleArgs),
+    /// Pause trades on one factory sale.
+    PauseSale(SaleCreatorArgs),
+    /// Resume trades on one factory sale, subject to its ending rules.
+    ResumeSale(SaleCreatorArgs),
+    /// Transfer a funded curve sale to another signing account in the same wallet.
+    TransferCreator(TransferCreatorArgs),
+    Withdraw(SaleCreatorArgs),
     /// Execute or retry one public post-close graduation stage.
     Graduate(GraduationArgs),
     /// Encode, preview, initialize or run a distribution adapter.
@@ -101,7 +105,7 @@ pub(super) enum Command {
         #[command(subcommand)]
         command: DistributionCommand,
     },
-    Claim(FactoryLifecycleArgs),
+    Claim(SaleCreatorArgs),
     /// Buy launch tokens with a fixed token amount or collateral budget.
     Buy(BuyArgs),
     /// Private purchase request; unsupported on the actor development base.
@@ -133,6 +137,10 @@ pub(super) enum Command {
     /// Unsupported legacy NFT command. Launch roles use role authority.
     TransferAuthority(TransferAuthorityArgs),
     NamespaceInfo(NamespaceReadArgs),
+    /// Freeze trading across a namespace with its emergency authority.
+    FreezeNamespace(NamespaceProgramArgs),
+    /// Clear the namespace freeze with its emergency authority.
+    UnfreezeNamespace(NamespaceProgramArgs),
     /// Change the namespace protocol fee rate.
     UpdateFee(UpdateFeeArgs),
     /// Change the account that receives namespace protocol fees.
@@ -216,6 +224,14 @@ pub(super) struct NamespaceReadArgs {
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) curve_program_account: lee::AccountId,
 }
+#[derive(Debug, Args)]
+pub(super) struct NamespaceProgramArgs {
+    #[arg(long)]
+    pub(super) curve_program_path: PathBuf,
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) curve_program_account: lee::AccountId,
+}
+
 #[derive(Debug, Args)]
 pub(super) struct NamespaceAdminArgs {
     #[arg(long)]
@@ -733,19 +749,35 @@ pub(super) struct PrivateBuyArgs {
 }
 
 #[derive(Debug, Args)]
-pub(super) struct FactoryLifecycleArgs {
+pub(super) struct SaleCreatorArgs {
+    #[command(flatten)]
+    pub(super) sale: FactoryLaunchArgs,
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) creator: lee::AccountId,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct TransferCreatorArgs {
     #[command(flatten)]
     pub(super) launch: LaunchArgs,
-    #[arg(long = "collateral-definition", value_parser = parse_account_location)]
-    pub(super) collateral_definition: AccountLocation,
-    #[arg(long, value_parser = parse_account_location)]
-    pub(super) creator: AccountLocation,
-    #[arg(long = "factory-program-path")]
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) factory_program_account: lee::AccountId,
+    #[arg(long)]
+    pub(super) authority_program_path: PathBuf,
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) creator: lee::AccountId,
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) new_creator: lee::AccountId,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct FactoryLaunchArgs {
+    #[command(flatten)]
+    pub(super) launch: LaunchArgs,
+    #[arg(long)]
     pub(super) factory_program_path: PathBuf,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) factory_program_account: lee::AccountId,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) curve_program_account: lee::AccountId,
 }
 
 #[derive(Debug, Args)]
@@ -757,15 +789,7 @@ pub(super) struct GraduationArgs {
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) creator_hint: lee::AccountId,
     #[command(flatten)]
-    pub(super) launch: LaunchArgs,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) collateral_definition: lee::AccountId,
-    #[arg(long)]
-    pub(super) factory_program_path: PathBuf,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) factory_program_account: lee::AccountId,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) curve_program_account: lee::AccountId,
+    pub(super) sale: FactoryLaunchArgs,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) fee_payer: lee::AccountId,
 }

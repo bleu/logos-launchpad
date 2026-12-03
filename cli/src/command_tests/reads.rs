@@ -24,7 +24,7 @@ async fn namespace_info_shows_only_the_selected_namespaces_saved_settings() {
         175_u16,
         treasury,
         id(6),
-        false,
+        true,
     ))
     .unwrap();
     for account_namespace in [namespace, other_namespace] {
@@ -66,6 +66,8 @@ async fn namespace_info_shows_only_the_selected_namespaces_saved_settings() {
                     "namespace": namespace.to_string(),
                     "protocol_fee_bps": 175,
                     "treasury": treasury.to_string(),
+                    "emergency_authority": id(6).to_string(),
+                    "frozen": true,
                 })
             );
         } else {
