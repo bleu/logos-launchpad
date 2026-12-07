@@ -232,10 +232,57 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
         balance(&fixture.state, fixture.factory, fixture.definition),
         0
     );
-    fixture.handoff_creator(&creator, &successor);
-    let saved = read_pool(&fixture.state);
-    assert_eq!(saved.owner, fixture.factory);
-    assert_eq!(saved.owner_program, expected_owner_program);
+    let factory_before = fixture.state.get_account_by_id(fixture.factory).data;
+    let pool_before = fixture.state.get_account_by_id(fixture.pool).data;
+    let escrow = factory_core::compute_escrow_pda(fixture.namespace, FACTORY, SALT);
+    let escrow_before = balance(&fixture.state, escrow, fixture.definition);
+    let launch = factory_core::FactoryState::decode(factory_before.actor_state(FACTORY)).unwrap();
+    let role = factory_core::compute_curve_creator_role_pda(fixture.namespace, FACTORY, SALT);
+    assert_eq!(launch.creator_role_id, role);
+    let inclusion = fixture.inclusion_timestamp_ms;
+    let execute_step =
+        |state: &mut V03State,
+         signer: &_,
+         call: launchpad_client::PublicInvocation<authority::Message>| {
+            assert_eq!(call.signer_grants(), [Actor::new(id(signer), AUTHORITY)]);
+            assert!(call.pda_accounts.is_empty());
+            execute_at(
+                state,
+                call.destination,
+                declare(&call.actors, call.signer_grants()),
+                call.instruction,
+                &[signer],
+                inclusion,
+            )
+        };
+    let nominate =
+        |next| launchpad_client::build_nominate_role_invocation(role, id(&creator), next);
+    let accept = |nominee| launchpad_client::build_accept_role_invocation(role, nominee);
+
+    execute_step(&mut fixture.state, &creator, nominate(id(&successor))).unwrap();
+    assert_eq!(role_holder(&fixture.state, role), id(&creator));
+    let stranger = key(47);
+    rejected_without_changes(
+        &mut fixture.state,
+        |state| execute_step(state, &stranger, accept(id(&stranger))),
+        "Unauthorized",
+    );
+    execute_step(&mut fixture.state, &creator, nominate(AccountId::default())).unwrap();
+    rejected_without_changes(
+        &mut fixture.state,
+        |state| execute_step(state, &successor, accept(id(&successor))),
+        "Unauthorized",
+    );
+    execute_step(&mut fixture.state, &creator, nominate(id(&successor))).unwrap();
+    execute_step(&mut fixture.state, &successor, accept(id(&successor))).unwrap();
+    assert_eq!(role_holder(&fixture.state, role), id(&successor));
+    assert!(fixture.state.get_account_by_id(fixture.factory).data == factory_before);
+    assert!(fixture.state.get_account_by_id(fixture.pool).data == pool_before);
+    assert_eq!(
+        balance(&fixture.state, escrow, fixture.definition),
+        escrow_before
+    );
+
     let before = fixture.state.clone();
     let early_settlement = fixture.call(
         &successor,
@@ -277,19 +324,21 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
         112
     );
     fixture.inclusion_timestamp_ms = 301_000;
-    let before = fixture.state.clone();
-    let rejected = fixture.call(
-        &creator,
-        factory_core::Message::ClaimCreatorAllocation {
-            creator: id(&creator),
-            now: 301,
-        },
-    );
-    assert!(
-        matches!(&rejected, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Unauthorized")),
-        "{rejected:?}"
-    );
-    assert!(fixture.state == before, "former creator claimed allocation");
+    for signer in [&creator, &key(47)] {
+        let before = fixture.state.clone();
+        let rejected = fixture.call(
+            signer,
+            factory_core::Message::ClaimCreatorAllocation {
+                creator: id(signer),
+                now: 301,
+            },
+        );
+        assert!(
+            matches!(&rejected, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Unauthorized")),
+            "{rejected:?}"
+        );
+        assert!(fixture.state == before, "non-creator claimed allocation");
+    }
     let valid_state = fixture.state.clone();
     fixture.state = fixture.state.clone().with_public_accounts([holding_account(
         id(&successor),

@@ -31,12 +31,16 @@ state_fields = {field['name'] for field in factory['FactoryState']['fields']}
 assert 'creator_role_id' in state_fields
 assert not {'creator_nft_definition', 'creator_commitment'} & state_fields
 authority_messages = compat['modules']['authority']['Message']['variants']
-bootstrap = next(message for message in authority_messages if message['name'] == 'BootstrapTransferOnly')
-assert bootstrap['tag'] == 12
-assert [field['name'] for field in bootstrap['fields']] == ['authority']
-resolve = next(message for message in authority_messages if message['name'] == 'Resolve')
-assert resolve['tag'] == 13
-assert resolve['fields'] == []
+by_name = {message['name']: message for message in authority_messages}
+for name, tag, fields in [
+    ('Nominate', 1, ['role', 'next']),
+    ('Accept', 2, ['role', 'pda_seed']),
+    ('BootstrapTransferOnly', 9, ['authority']),
+    ('Resolve', 10, []),
+]:
+    message = by_name[name]
+    assert message['tag'] == tag
+    assert [field['name'] for field in message['fields']] == fields
 assert not (root / 'private_buy.json').exists()
 PY
 printf 'application-idl: generated actor messages and dependencies\n'

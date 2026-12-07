@@ -2,10 +2,12 @@
 
 use borsh::BorshSerialize;
 use common::HashType;
+use curve_core::{Message, compute_config_pda, compute_config_pda_seed};
 use lee::{AccountId, program::Program};
-use lee_core::program::ProgramId;
+use lee_core::{account::Actor, program::ProgramId};
 use wallet::WalletSequencerClient;
 
+use crate::invocation::invocation;
 use crate::wallet_ops::submit_pinned_invocation;
 use crate::{
     ClientError, ProgramHandle, PublicInvocation, PublicWriteWallet, Result,
@@ -29,7 +31,12 @@ pub enum NamespaceAction {
         treasury: AccountId,
     },
     /// Permanently remove the namespace administrator. The emergency role stays in place.
-    RenounceAdmin { admin: AccountId },
+    RenounceAdmin {
+        admin: AccountId,
+    },
+    SetFrozen {
+        frozen: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -79,6 +86,25 @@ pub async fn submit_namespace_action(
         }
         NamespaceAction::RenounceAdmin { admin } => {
             build_renounce_admin_invocation(namespace, program.account_id, admin)
+        }
+        NamespaceAction::SetFrozen { frozen } => {
+            let config =
+                crate::load_curve_config(namespace, wallet.client(), program.account_id).await?;
+            let signer = config.emergency.authority();
+            let target = Actor::new(signer, program.account_id);
+            invocation(
+                target,
+                vec![
+                    target,
+                    Actor::new(
+                        compute_config_pda(namespace, program.account_id),
+                        program.account_id,
+                    ),
+                ],
+                vec![target],
+                Message::SetFrozen { namespace, frozen },
+            )
+            .with_pda(program.account_id, compute_config_pda_seed(namespace))
         }
     };
     let transaction_hash =

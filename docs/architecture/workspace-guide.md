@@ -65,7 +65,21 @@ Recreate disposable state that uses the old role format. There is no stored-stat
 
 ## CLI payout terms
 
-`create-sale` uses `--graduation-launch-bps` and `--graduation-collateral-bps`. Both must be explicit with `--graduation-hook-program-id`, including zero values. Permissionless curve `graduate` requires `--creator-hint`. [ADR 0020](../adr/0020-settlement-and-graduation.md) defines validation, recipients, routing and adapter initialization.
+`create-sale` uses `--graduation-launch-bps` and `--graduation-collateral-bps`. Both must be explicit with `--graduation-hook-program-id`, including zero values. [ADR 0020](../adr/0020-settlement-and-graduation.md) defines the payout rules.
+
+## CLI sale controls and settlement
+
+Use `--namespace`, `--factory-program-account`, `--factory-program-path` and `--launch-salt` with `pause-sale`, `resume-sale`, `claim`, `withdraw` and `graduate`. The SDK reads the funded sale to select the engine. `pause-sale`, `resume-sale`, `claim` and `withdraw` take the current holder's public `--creator` account.
+
+`pause-sale` applies to one sale. `freeze-namespace` and `unfreeze-namespace` take `--namespace`, `--curve-program-path` and `--curve-program-account`. Only the saved emergency authority can freeze or unfreeze a namespace. `namespace-info` shows `emergency_authority` and `frozen`. Namespace admin rights alone do not grant either sale control or freeze rights.
+
+The saved [ending rules](../adr/0025-sale-closing.md) apply at the inclusion block. There is no `close` command. Pause and freeze do not stop weighted sale time or extend the end. Resume does not lift a freeze or reopen a sale after its end. Eligible fee collection, claims and settlement can proceed during a freeze. A saved open state does not establish that trading is still open.
+
+For a funded bonding-curve sale, the current Creator signs `nominate-creator --creator <ID> --nominee <ID>`. Use `--cancel` in place of `--nominee` to clear the nomination. The nominee signs `accept-creator --nominee <ID>` in a separate transaction. Both commands need `--namespace`, `--factory-program-account`, `--launch-salt` and `--role-authority-program-path`. Use the trusted Role Authority binary at that path. See [ADR 0006](../adr/0006-namespaces-and-authority.md).
+
+`claim` pays the creator allocation when eligible. `withdraw` pays manual proceeds and can take several transactions for a bonding curve. If the sale has a saved adapter, use `graduate` even when the adapter shares are zero. Manual withdrawal cannot replace that route.
+
+`graduate` takes `--creator-hint` for the current holder and `--fee-payer` for the only signer. Use `--distribution` for a saved distribution adapter. Each call submits one transaction. After a successful receipt, the command reports the observed stage and whether another call is needed. The read does not show which transaction changed the stage. If the read cannot confirm progress, the result still reports `executed` and keeps the hash. Check the saved stage before you call again. A completed callback does not establish that DEX liquidity exists. See [ADR 0036](../adr/0036-graduation-adapter-delivery.md).
 
 ## CLI sale creation, reads and public write results
 
@@ -133,7 +147,7 @@ Before each public send, the CLI prints `signed tx_hash=<hash>` to stderr. This 
 
 A public write reports `executed` only after a successful receipt. An already-complete command can report `no_change`. Both exit `0`. Preparation failure, rejection before send and a reverted receipt exit `1`. Invalid command arguments exit `2`. A write with an unknown outcome reports `pending` and exits `3`. It includes the hash even if the node did not reply. A pending stage stops later writes. The result keeps hashes of earlier steps with successful receipts.
 
-Run `launchpad tx-status <hash>` against the same configured node. It checks one hash without opening a signing wallet or sending a transaction. It reports `executed` (exit `0`), `reverted` (exit `1`), `included` when the block is known but execution is unknown (exit `3`), or `unknown` (exit `3`). An unknown result does not show that the transaction was never sent. The command does not verify base-chain finality.
+Before you replace a pending transaction, run `launchpad tx-status <hash>` against the same configured node. It checks one hash without opening a signing wallet or sending a transaction. It reports `executed` (exit `0`), `reverted` (exit `1`), `included` when the block is known but execution is unknown (exit `3`), or `unknown` (exit `3`). An unknown result does not show that the transaction was never sent. The command does not verify base-chain finality.
 
 ## CI
 
@@ -149,7 +163,7 @@ The contract tests cover trades, fee collection, settlement, graduation, distrib
 
 The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) use a scripted transport to check that only the current administrator signs and that a descriptor mismatch prevents submission. They do not establish live CLI-to-sequencer transfer.
 
-Host tests do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet/service integration, package loading or DEX liquidity. The sale tests check nested calls during pending graduation. An adapter that never sends its graduation reply is still a known gap. General adapter size/cost and live DEX integration remain unverified. Private routes remain unsupported. Launchpad uses public Token holdings. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
+Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. The sale tests check nested calls during pending graduation. They do not cover an adapter that never sends its graduation reply. Adapter size and cost remain unverified. Private routes remain unsupported. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
 
 Ordinary post-close settlement has local execution coverage. The separate delayed-settlement scope item remains unresolved. SDK and CLI tests for public creation and trades use scripted node replies. The live CLI-to-sequencer paths remain unverified.
 
@@ -197,7 +211,7 @@ The CLI accepts `distribution encode --file rules.json` and `distribution previe
 
 For distribution sale creation, use `create-sale --distribution-configuration rules.json` with `--graduation-hook-program-id` and both graduation percentages. This option replaces `--graduation-hook-configuration`. Before it opens the wallet or submits creation, the CLI checks the recipients against custody for the selected namespace, factory deployment, adapter deployment and launch salt. SDK callers use `distribution::hook` and place its result in the typed sale inputs. Raw opaque configuration does not perform this sale-specific check.
 
-Use `distribution initialize` with the adapter deployment, factory deployment, launch salt, sale kind and fee payer in the selected namespace. It reads configuration from the factory. Use `graduate --distribution` to admit saved recipient accounts for curve graduation. Use `distribution remaining` with the same identity after graduation. Run `--help` for exact flags.
+Use `distribution initialize` with the adapter deployment, factory deployment, launch salt, sale kind and fee payer in the selected namespace. It reads configuration from the factory. Use `graduate --distribution` to admit saved recipient accounts for any supported sale. Use `distribution remaining` with the same identity after graduation. Run `--help` for exact flags.
 
 ## Graduation reserve checks
 

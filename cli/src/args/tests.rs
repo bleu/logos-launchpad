@@ -18,30 +18,21 @@ fn legacy_nft_authority_commands_are_not_available() {
 #[test]
 fn private_creator_lifecycle_is_rejected_before_wallet_access() {
     let salt = "11".repeat(32);
-    for command in ["withdraw", "claim"] {
-        let cli = Cli::try_parse_from([
+    for command in ["pause-sale", "resume-sale", "withdraw", "claim"] {
+        let error = Cli::try_parse_from([
             "launchpad",
             command,
             "--launch-salt",
             &salt,
-            "--collateral-definition",
-            "11111111111111111111111111111111",
             "--creator",
             "Private/11111111111111111111111111111111",
             "--factory-program-path",
             "factory.bin",
             "--factory-program-account",
             "11111111111111111111111111111111",
-            "--curve-program-account",
-            "11111111111111111111111111111111",
         ])
-        .unwrap();
-        assert!(matches!(
-            cli.validate_route()
-                .unwrap_err()
-                .downcast_ref::<launchpad_client::ClientError>(),
-            Some(launchpad_client::ClientError::UnsupportedPrivateAuthority)
-        ));
+        .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ValueValidation);
     }
 }
 
@@ -142,6 +133,8 @@ fn launchpad_exposes_creator_and_participant_commands() {
     let cli = Cli::command();
     for command in [
         "create-sale",
+        "nominate-creator",
+        "accept-creator",
         "withdraw",
         "claim",
         "buy",
@@ -155,6 +148,7 @@ fn launchpad_exposes_creator_and_participant_commands() {
         );
     }
     assert!(cli.find_subcommand("close").is_none());
+    assert!(cli.find_subcommand("transfer-creator").is_none());
     assert!(cli.find_subcommand("buy-with-collateral").is_none());
 }
 
@@ -291,13 +285,9 @@ fn graduation_uses_a_typed_callback_without_arbitrary_adapter_accounts() {
         "11111111111111111111111111111111",
         "--launch-salt",
         &salt,
-        "--collateral-definition",
-        "11111111111111111111111111111111",
         "--factory-program-path",
         "factory.bin",
         "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--curve-program-account",
         "11111111111111111111111111111111",
         "--fee-payer",
         "11111111111111111111111111111111",
@@ -319,13 +309,9 @@ fn graduation_rejects_private_accounts_and_authority_routing() {
         "11111111111111111111111111111111",
         "--launch-salt",
         &salt,
-        "--collateral-definition",
-        "Public/11111111111111111111111111111111",
         "--factory-program-path",
         "factory.bin",
         "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--curve-program-account",
         "11111111111111111111111111111111",
     ];
     assert!(Cli::try_parse_from(&base).unwrap().validate_route().is_ok());
@@ -349,13 +335,6 @@ fn graduation_rejects_private_accounts_and_authority_routing() {
         "Private/11111111111111111111111111111111",
     ]);
     assert!(Cli::try_parse_from(private_adapter).is_err());
-    let mut private_collateral = base;
-    let index = private_collateral
-        .iter()
-        .position(|arg| *arg == "--collateral-definition")
-        .unwrap();
-    private_collateral[index + 1] = PRIVATE;
-    assert!(Cli::try_parse_from(private_collateral).is_err());
 }
 
 #[test]
@@ -365,15 +344,11 @@ fn withdraw_accepts_the_factory_lifecycle_context() {
         "withdraw",
         "--launch-salt",
         &"11".repeat(32),
-        "--collateral-definition",
-        "11111111111111111111111111111111",
         "--creator",
         "Public/11111111111111111111111111111111",
         "--factory-program-path",
         "factory.bin",
         "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--curve-program-account",
         "11111111111111111111111111111111",
     ])
     .expect("withdraw command should parse");
@@ -670,13 +645,9 @@ fn creator_lifecycle_commands_reject_the_removed_curve_program_path() {
             command,
             "--launch-salt",
             &salt,
-            "--collateral-definition",
-            PUBLIC,
             "--factory-program-path",
             "factory.bin",
             "--factory-program-account",
-            PUBLIC,
-            "--curve-program-account",
             PUBLIC,
         ];
         if command == "graduate" {

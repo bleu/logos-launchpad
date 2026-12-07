@@ -49,7 +49,10 @@ pub use lbp_core::{
     TradeQuote as LbpTradeQuote,
 };
 
-pub use graduation::{GraduationTarget, build_graduation_invocation};
+pub use graduation::{
+    GraduationReceipt, GraduationRequest, GraduationStage, GraduationTarget,
+    build_graduation_invocation, graduate,
+};
 pub use invocation::{
     PublicInvocation, build_accept_role_invocation, build_nominate_role_invocation,
 };
@@ -62,7 +65,9 @@ pub use lbp::{
     build_weighted_sell_invocation, lbp_buy_policy,
 };
 pub use lifecycle::{
-    FactorySession, LbpCreateRequest, LifecycleReceipt, create_lbp_sale, next_creation_invocation,
+    CreatorHandoverAction, FactorySession, LbpCreateRequest, LifecycleReceipt,
+    claim_creator_allocation, create_lbp_sale, next_creation_invocation, set_sale_paused,
+    submit_creator_handover, withdraw_factory_proceeds,
 };
 pub use namespace::{
     AdminHandover, NamespaceAction, NamespaceHandoverAction, NamespaceReceipt,

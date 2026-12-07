@@ -1,3 +1,4 @@
+use common::{HashType, block::TransactionReceipt};
 use lee::AccountId;
 use lee_core::account::Actor;
 
@@ -5,16 +6,76 @@ use crate::curve::factory_pool_addresses;
 use crate::invocation::clock_actor;
 use crate::lbp::lbp_addresses;
 use crate::{
-    ClientError, GraduationTarget, build_create_fixed_price_invocation,
-    build_create_weighted_invocation, build_graduation_invocation,
+    ClientError, GraduationRequest, GraduationTarget, ProgramHandle, WriteTransport,
+    build_create_fixed_price_invocation, build_create_weighted_invocation,
+    build_graduation_invocation, graduate,
 };
 use curve_core::token_custody::{
     ATA_PROGRAM_ACCOUNT_ID, holding_address, holding_seed, token_actor,
 };
 
-use super::fixtures::{
-    fixed_creation, lbp_sale, sale, valid_factory_state, valid_lbp_factory_state, weighted_creation,
+use super::{
+    fixtures::{
+        fixed_creation, lbp_sale, pool_snapshot, sale, valid_factory_state,
+        valid_lbp_factory_state, weighted_creation,
+    },
+    launchpad_transport::{FixtureTransport, write_wallet},
+    lbp_fixture::funded_pool,
 };
+
+#[tokio::test]
+async fn graduate_reports_unverified_progress_when_the_fixed_price_stage_is_unchanged() {
+    let sale = lbp_sale();
+    let launch = valid_lbp_factory_state(false);
+    let program = ProgramHandle {
+        account_id: sale.factory_program_id,
+        image: programs::clock(),
+    };
+    let factory = Actor::new(lbp_addresses(sale).factory, program.account_id);
+    let mut node = FixtureTransport::default();
+    node.deploy(program.account_id, program.image.id());
+    node.save(factory, borsh::to_vec(&launch).unwrap());
+    node.save(
+        Actor::new(launch.pool_id, sale.lbp_program_id),
+        borsh::to_vec(&funded_pool(factory, &launch)).unwrap(),
+    );
+    node.save(
+        Actor::new(
+            curve_core::compute_config_pda(sale.namespace, sale.namespace_program_id),
+            sale.namespace_program_id,
+        ),
+        borsh::to_vec(&pool_snapshot().1).unwrap(),
+    );
+    let hash = HashType([42; 32]);
+    node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+    let home = tempfile::tempdir().unwrap();
+    let (wallet, fee_payer) = write_wallet(home.path(), node.clone(), WriteTransport::new);
+
+    let receipt = graduate(
+        &wallet,
+        &program,
+        GraduationRequest {
+            namespace: sale.namespace,
+            launch_salt: sale.launch_salt,
+            creator_hint: AccountId::new([21; 32]),
+            fee_payer,
+            distribution: false,
+        },
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(receipt.transaction_hash, hash);
+    assert!(
+        matches!(
+            receipt.observed_stage,
+            Err(ClientError::GraduationProgressUnverified)
+        ),
+        "{:?}",
+        receipt.observed_stage
+    );
+    assert_eq!(node.sent_count(), 1);
+}
 
 #[test]
 fn graduation_admits_adapter_custody_and_its_payout_holdings_without_authorization() {
