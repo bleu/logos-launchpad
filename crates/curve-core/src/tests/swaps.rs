@@ -1,13 +1,18 @@
 use super::fixture::{
-    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, event_kinds, namespace, pool_id,
-    pool_state, start,
+    HOLDER, NS, PROGRAM, TOKEN0, TOKEN1, answer_reads, ata_transfers, event_kinds, handle,
+    namespace, owner, pool_id, pool_state, start,
 };
-use crate::{Config, Message, PoolAccount, handle};
+use crate::{
+    Config, Message, PoolAccount,
+    token_custody::{
+        ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address,
+    },
+};
 use lee_core::account::Actor;
 use lee_core::program::ReceiveInput;
 
 #[test]
-fn direct_pool_exact_output_sell_uses_the_first_gross_that_pays_the_receipt() {
+fn curve_exact_output_sell_uses_the_first_gross_that_pays_the_receipt() {
     let mut state = pool_state();
     state.allowed_input_token = Some(pool::TokenSide::Token0);
     state.pool.sell_fee_bps = 250;
@@ -296,7 +301,7 @@ fn swaps_require_inclusion_before_expiry_without_client_time_freshness() {
         assert_eq!(response.validity.timestamps.start(), None);
         assert_eq!(response.validity.timestamps.end(), Some(1_700_000_042_000));
         assert_eq!(
-            PoolAccount::decode(&response.post_state.unwrap())
+            PoolAccount::decode(response.post_state.as_ref().unwrap())
                 .unwrap()
                 .pool
                 .close_timestamp,
@@ -325,7 +330,7 @@ fn exact_input_sell_uses_live_collateral_fee_and_synchronous_token_transfers() {
         [800, 100],
     )
     .unwrap();
-    let updated = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+    let updated = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(
         (
             updated.pool.real_reserve0,
@@ -334,24 +339,35 @@ fn exact_input_sell_uses_live_collateral_fee_and_synchronous_token_transfers() {
         ),
         (1050, 80, 1)
     );
-    let transfers: Vec<_> = response
-        .sync_messages
-        .iter()
-        .filter_map(|c| borsh::from_slice::<lez_compat_core::token::Message>(&c.message).ok())
-        .collect();
+    let [debit, create, payout] = response.sync_messages.as_slice() else {
+        panic!("expected the input transfer, output ATA creation and output transfer");
+    };
+    assert_eq!(debit.to, ata_actor(HOLDER));
+    assert_eq!(debit.grants, [ata_actor(HOLDER)].into());
+    assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+    assert!(create.grants.is_empty());
+    assert_eq!(payout.to, ata_actor(pool_id()));
     assert_eq!(
-        transfers,
-        vec![
-            lez_compat_core::token::Message::Transfer {
+        [debit, create, payout]
+            .map(|call| borsh::from_slice::<ata::Message>(&call.message).unwrap()),
+        [
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: TOKEN0,
-                recipient: pool_id(),
-                amount: 250
+                to: holding_address(pool_id(), TOKEN0),
+                amount: 250,
             },
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Create {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: TOKEN1,
-                recipient: HOLDER,
-                amount: 19
-            }
+                owner: HOLDER,
+            },
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                definition: TOKEN1,
+                to: holding_address(HOLDER, TOKEN1),
+                amount: 19,
+            },
         ]
     );
     assert!(
@@ -360,7 +376,7 @@ fn exact_input_sell_uses_live_collateral_fee_and_synchronous_token_transfers() {
             .last()
             .unwrap()
             .pda_seeds
-            .contains(&crate::compute_pool_pda_seed(NS, TOKEN0, TOKEN1, OWNER))
+            .contains(&crate::compute_pool_pda_seed(NS, TOKEN0, TOKEN1, owner()))
     );
     assert_eq!(response.validity.timestamps.start(), None);
     assert_eq!(response.validity.timestamps.end(), Some(42_000));
@@ -385,7 +401,7 @@ fn exact_output_buy_caps_full_collateral_input_including_live_fees() {
         [800, 100],
     )
     .unwrap();
-    let updated = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+    let updated = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(
         (
             updated.pool.real_reserve0,
@@ -394,22 +410,20 @@ fn exact_output_buy_caps_full_collateral_input_including_live_fees() {
         ),
         (600, 125, 3)
     );
-    let transfers: Vec<_> = response
-        .sync_messages
-        .iter()
-        .filter_map(|c| borsh::from_slice::<lez_compat_core::token::Message>(&c.message).ok())
-        .collect();
+    let transfers = ata_transfers(&response);
     assert_eq!(
         transfers,
         vec![
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: TOKEN1,
-                recipient: pool_id(),
+                to: holding_address(pool_id(), TOKEN1),
                 amount: 28
             },
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: TOKEN0,
-                recipient: HOLDER,
+                to: holding_address(HOLDER, TOKEN0),
                 amount: 200
             }
         ]

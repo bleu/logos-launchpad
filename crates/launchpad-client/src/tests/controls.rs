@@ -1,13 +1,9 @@
 use lee::AccountId;
 use lee_core::account::Actor;
 
-use crate::invocation::clock_actor;
-use crate::{
-    build_set_curve_paused_invocation, build_set_factory_paused_invocation,
-    build_set_lbp_paused_invocation,
-};
+use crate::{build_set_factory_paused_invocation, build_set_lbp_paused_invocation};
 
-use super::fixtures::{CURVE_PROGRAM_ID, lbp_sale, sale};
+use super::fixtures::{lbp_sale, sale};
 
 #[test]
 fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
@@ -73,33 +69,4 @@ fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
             );
         }
     }
-}
-
-#[test]
-fn direct_pause_builder_uses_owner_role_and_signed_curve_envelope() {
-    let owner = AccountId::new([9; 32]);
-    let pool = AccountId::new([10; 32]);
-    let call =
-        build_set_curve_paused_invocation(sale().namespace, CURVE_PROGRAM_ID, pool, owner, false);
-    assert_eq!(call.destination, Actor::new(owner, CURVE_PROGRAM_ID));
-    assert_eq!(
-        call.signer_grants(),
-        [
-            Actor::new(owner, CURVE_PROGRAM_ID),
-            Actor::new(owner, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
-        ]
-    );
-    assert_eq!(
-        call.instruction,
-        curve_core::Message::Execute {
-            pool,
-            instruction: Box::new(curve_core::Message::SetPaused { paused: false })
-        }
-    );
-    let role = curve_core::compute_pool_owner_role(sale().namespace, pool, CURVE_PROGRAM_ID);
-    assert!(call.account_mentions().iter().any(|mention| mention.actor()
-        == Actor::new(role, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
-        && !mention.authorizes
-        && matches!(mention.identity, wallet::AccountIdentity::PublicPda { .. })));
-    assert!(call.actors.contains(&clock_actor()));
 }

@@ -21,7 +21,7 @@ fn allocation_uses_saved_closure_instead_of_a_future_client_time() {
         let mut response = handle(&input).unwrap();
         for bytes in [
             borsh::to_vec(&saved).unwrap(),
-            holding(state.creator_escrow_id, state.token_definition_id, 100),
+            holding(state.token_definition_id, 100),
         ] {
             input = reply(&input, &response, bytes);
             response = handle(&input).unwrap();
@@ -50,7 +50,7 @@ fn creator_allocation_follows_the_role_to_its_current_holder_after_closure() {
     let mut response = handle(&input).unwrap();
     for bytes in [
         borsh::to_vec(&pool_state(&state, input.receiver, true)).unwrap(),
-        holding(state.creator_escrow_id, state.token_definition_id, 117),
+        holding(state.token_definition_id, 117),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
@@ -63,13 +63,14 @@ fn creator_allocation_follows_the_role_to_its_current_holder_after_closure() {
     let payout = response
         .sync_messages
         .iter()
-        .find(|m| m.to == Actor::new(state.creator_escrow_id, TOKEN_PROGRAM_ACCOUNT_ID))
+        .find(|m| m.to == ata_actor(state.creator_escrow_id))
         .unwrap();
     assert_eq!(
-        borsh::from_slice::<token::Message>(&payout.message).unwrap(),
-        token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&payout.message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: state.token_definition_id,
-            recipient: id(99),
+            to: holding_address(id(99), state.token_definition_id),
             amount: 100
         }
     );
@@ -109,11 +110,7 @@ fn curve_allocation_rejects_changed_inner_pool_policy() {
         let mut response = handle(&request).unwrap();
         request = reply(&request, &response, borsh::to_vec(&saved).unwrap());
         response = handle(&request).unwrap();
-        request = reply(
-            &request,
-            &response,
-            holding(state.creator_escrow_id, state.token_definition_id, 100),
-        );
+        request = reply(&request, &response, holding(state.token_definition_id, 100));
         assert_eq!(handle(&request).err(), Some(Error::InvalidCustody));
     }
 }
@@ -141,11 +138,7 @@ fn curve_allocation_read_emits_only_actual_allocation_payment() {
         let mut response = handle(&input).unwrap();
         let mut values = vec![borsh::to_vec(&pool).unwrap()];
         if amount != 0 {
-            values.push(holding(
-                state.creator_escrow_id,
-                state.token_definition_id,
-                amount,
-            ));
+            values.push(holding(state.token_definition_id, amount));
         }
         for bytes in values {
             input = reply(&input, &response, bytes);

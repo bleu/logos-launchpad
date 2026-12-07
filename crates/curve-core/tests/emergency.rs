@@ -1,10 +1,14 @@
-use curve_core::{Config, INITIAL_EMERGENCY_AUTHORITY, Message, compute_config_pda, handle};
+use curve_core::{Config, INITIAL_EMERGENCY_AUTHORITY, Message, compute_config_pda};
 use lee_core::{
     account::{AccountId, Actor, ActorState},
     program::ReceiveInput,
 };
 const PROGRAM: AccountId = AccountId::new([42; 32]);
 const NAMESPACE: AccountId = AccountId::new([1; 32]);
+fn handle(input: &ReceiveInput) -> Result<lee_core::program::Response, curve_core::Error> {
+    curve_core::handle(input, AccountId::new([17; 32]))
+}
+
 fn invoke(
     authority: AccountId,
     state: ActorState,

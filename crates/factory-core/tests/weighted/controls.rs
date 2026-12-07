@@ -25,9 +25,9 @@ fn weighted_pause_policy_survives_setup_and_rejects_substitution() {
                 &prepared,
                 vec![
                     borsh::to_vec(&pool).unwrap(),
-                    holding(state.pool_id, state.token_definition_id, 0),
-                    holding(state.pool_id, state.collateral_definition_id, 0),
-                    holding(id(42), state.collateral_definition_id, 100),
+                    holding(state.token_definition_id, 0),
+                    holding(state.collateral_definition_id, 0),
+                    holding(state.collateral_definition_id, 100),
                 ],
             );
             if control.policy() != policy {

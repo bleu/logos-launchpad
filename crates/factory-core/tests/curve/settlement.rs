@@ -96,16 +96,18 @@ fn manual_settlement_pays_both_assets_without_burning_or_paying_surplus() {
     assert_eq!(state.settlement_stage, SettlementStage::Complete);
     assert!(!state.creator_allocation_claimed);
     assert_eq!(
-        token_calls(&complete),
+        ata_transfers(&complete),
         vec![
-            token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: state.token_definition_id,
-                recipient: id(42),
+                to: holding_address(id(42), state.token_definition_id),
                 amount: 800
             },
-            token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: state.collateral_definition_id,
-                recipient: id(42),
+                to: holding_address(id(42), state.collateral_definition_id),
                 amount: 50
             },
         ]
@@ -156,7 +158,7 @@ fn traded_pool_settlement_checks_immutable_k_instead_of_initial_virtual_reserves
     let mut response = handle(&input).unwrap();
     for bytes in [
         borsh::to_vec(&saved).unwrap(),
-        holding(state.creator_escrow_id, state.token_definition_id, 100),
+        holding(state.token_definition_id, 100),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
@@ -184,8 +186,8 @@ fn expiry_is_proved_separately_from_the_supplied_zero_lower_bound() {
     let mut response = handle(&input).unwrap();
     for bytes in [
         borsh::to_vec(&saved).unwrap(),
-        holding(input.receiver.account_id, state.token_definition_id, 100),
-        holding(input.receiver.account_id, state.collateral_definition_id, 0),
+        holding(state.token_definition_id, 100),
+        holding(state.collateral_definition_id, 0),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
@@ -238,15 +240,11 @@ fn selected_ending_controls_allocation_proceeds_and_hook_payouts() {
                 response = handle(&input).unwrap();
                 let mut values = vec![borsh::to_vec(&saved).unwrap()];
                 if action == 0 {
-                    values.push(holding(
-                        state.creator_escrow_id,
-                        state.token_definition_id,
-                        100,
-                    ));
+                    values.push(holding(state.token_definition_id, 100));
                 } else {
                     values.extend([
-                        holding(input.receiver.account_id, state.token_definition_id, 100),
-                        holding(input.receiver.account_id, state.collateral_definition_id, 0),
+                        holding(state.token_definition_id, 100),
+                        holding(state.collateral_definition_id, 0),
                     ]);
                 }
                 let mut result = Ok(response);
@@ -354,8 +352,8 @@ fn curve_manual_self_recipient_reports_discharged_claim_without_token_movement()
     let mut response = handle(&input).unwrap();
     for bytes in [
         borsh::to_vec(&pool).unwrap(),
-        holding(input.receiver.account_id, state.token_definition_id, 800),
-        holding(input.receiver.account_id, state.collateral_definition_id, 0),
+        holding(state.token_definition_id, 800),
+        holding(state.collateral_definition_id, 0),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap();
@@ -456,24 +454,16 @@ fn retained_curve_invariant_binds_original_product_and_allows_checked_growth() {
             request = reply(&request, &response, borsh::to_vec(&forged).unwrap());
             if allocation {
                 response = handle(&request).unwrap();
-                request = reply(
-                    &request,
-                    &response,
-                    holding(state.creator_escrow_id, state.token_definition_id, 100),
-                );
+                request = reply(&request, &response, holding(state.token_definition_id, 100));
             }
             if !allocation {
                 response = handle(&request).unwrap();
-                request = reply(
-                    &request,
-                    &response,
-                    holding(input.receiver.account_id, state.token_definition_id, 100),
-                );
+                request = reply(&request, &response, holding(state.token_definition_id, 100));
                 response = handle(&request).unwrap();
                 request = reply(
                     &request,
                     &response,
-                    holding(input.receiver.account_id, state.collateral_definition_id, 0),
+                    holding(state.collateral_definition_id, 0),
                 );
             }
             assert!(handle(&request).is_err(), "case {case}");
@@ -551,7 +541,7 @@ fn curve_payouts_use_the_withdrawal_snapshot_for_no_buyers_partial_sale_and_depl
                 );
                 response = handle(&input).unwrap();
             }
-            let calls = token_calls(&response);
+            let calls = ata_transfers(&response);
             for (definition, eligible) in [
                 (state.token_definition_id, unsold),
                 (state.collateral_definition_id, collateral),
@@ -559,7 +549,7 @@ fn curve_payouts_use_the_withdrawal_snapshot_for_no_buyers_partial_sale_and_depl
                 let paid: u128 = calls
                     .iter()
                     .filter_map(|call| match call {
-                        token::Message::Transfer {
+                        ata::Message::Transfer {
                             definition: actual,
                             amount,
                             ..
@@ -572,7 +562,7 @@ fn curve_payouts_use_the_withdrawal_snapshot_for_no_buyers_partial_sale_and_depl
             assert!(
                 calls
                     .iter()
-                    .all(|call| matches!(call, token::Message::Transfer { .. }))
+                    .all(|call| matches!(call, ata::Message::Transfer { .. }))
             );
             assert!(
                 !FactoryState::decode(response.post_state.as_ref().unwrap())

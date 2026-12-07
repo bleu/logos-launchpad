@@ -26,4 +26,5 @@ for entry in "launchpad:$application" "compat:$compat"; do
 done
 cargo +"$ACTOR_RUST_VERSION" test --manifest-path packages/lez-compat/Cargo.toml -p lez-compat-core --test wire --locked
 cargo +"$ACTOR_RUST_VERSION" test --manifest-path packages/lez-compat/Cargo.toml -p lez-compat-tools --test source_idl --locked
+source verify/token-ata-fixtures.env
 cargo +"$ACTOR_RUST_VERSION" test -p launchpad-client --test idl_wire --locked

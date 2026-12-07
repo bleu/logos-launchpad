@@ -100,7 +100,11 @@ fn weighted_settlement_failures_roll_back_all_effects_and_retry_once() {
         .actor_state(TOKEN_PROGRAM_ACCOUNT_ID)
         .to_vec();
     let definition = TokenState::decode(&definition_bytes).unwrap();
-    let TokenState::Definition { supply, .. } = definition.clone() else {
+    let TokenState::Definition(TokenDefinition {
+        total_supply: supply,
+        ..
+    }) = definition
+    else {
         panic!("expected definition")
     };
 
@@ -118,14 +122,12 @@ fn weighted_settlement_failures_roll_back_all_effects_and_retry_once() {
             .data
             .actor_state(TOKEN_PROGRAM_ACCOUNT_ID)
             .to_vec();
-        let broken = borsh::to_vec(&TokenState::Holding {
-            owner,
-            definition: asset,
-            kind: TokenKind::Fungible,
+        let broken = TokenState::Holding(TokenHolding {
+            definition_id: asset,
             balance: u128::MAX,
         })
-        .unwrap();
-        let reason = "Overflow";
+        .encode();
+        let reason = "balance overflow";
         let mut rejected = state.clone().with_public_accounts([account(actor, broken)]);
         let before = rejected.clone();
         let nonce = rejected.get_account_by_id(creator).nonce;
@@ -200,10 +202,10 @@ fn weighted_settlement_failures_roll_back_all_effects_and_retry_once() {
                     .actor_state(TOKEN_PROGRAM_ACCOUNT_ID),
             )
             .unwrap();
-            let TokenState::Definition {
-                supply: current_supply,
+            let TokenState::Definition(TokenDefinition {
+                total_supply: current_supply,
                 ..
-            } = current
+            }) = current
             else {
                 panic!("expected definition")
             };
@@ -226,13 +228,11 @@ fn weighted_allocation_credit_failure_rolls_back_and_retry_pays_once() {
         .to_vec();
     let mut rejected = state.with_public_accounts([account(
         recipient,
-        borsh::to_vec(&TokenState::Holding {
-            owner: creator,
-            definition: launch,
-            kind: TokenKind::Fungible,
+        TokenState::Holding(TokenHolding {
+            definition_id: launch,
             balance: u128::MAX,
         })
-        .unwrap(),
+        .encode(),
     )]);
     let before = rejected.clone();
     let nonce = rejected.get_account_by_id(creator).nonce;
@@ -248,7 +248,7 @@ fn weighted_allocation_credit_failure_rolls_back_and_retry_pays_once() {
         300_000,
     );
     assert!(
-        matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("Overflow")),
+        matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("balance overflow")),
         "expected allocation credit overflow, got {result:?}"
     );
     assert!(
@@ -441,8 +441,8 @@ fn fixed_settlement_token_faults_restore_full_runtime_then_repair_and_pay_once()
             .to_vec();
         let mut broken = TokenState::decode(&original).unwrap();
         match &mut broken {
-            TokenState::Definition { supply, .. } => *supply = 0,
-            TokenState::Holding { balance, .. } => *balance = u128::MAX,
+            TokenState::Definition(definition) => definition.total_supply = 0,
+            TokenState::Holding(holding) => holding.balance = u128::MAX,
         }
         let mut state = env
             .state
@@ -466,7 +466,7 @@ fn fixed_settlement_token_faults_restore_full_runtime_then_repair_and_pay_once()
             operation.clone(),
             200_000,
         );
-        let reason = "Overflow";
+        let reason = "balance overflow";
         assert!(
             matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains(reason)),
             "{fault}: {result:?}"
@@ -499,11 +499,7 @@ fn fixed_settlement_token_faults_restore_full_runtime_then_repair_and_pay_once()
             if attempt == 0 {
                 if fault == "allocation" {
                     assert_eq!(
-                        sale_event_kinds(
-                            &events,
-                            LBP_FACTORY_PROGRAM,
-                            launch_subject(env.factory, env.pool)
-                        ),
+                        sale_event_kinds(&events, FACTORY, launch_subject(env.factory, env.pool)),
                         vec![SaleEventKindV1::AllocationReleased {
                             definition: *env.launch.value(),
                             recipient: *creator.value(),
@@ -555,7 +551,6 @@ fn reject_payout_roles(
     salt: [u8; 32],
     weighted: bool,
 ) {
-    const FACTORY: AccountId = AccountId::new([17; 32]);
     for (seed, role) in [
         (97, None),
         (
@@ -577,7 +572,7 @@ fn reject_payout_roles(
         }
         actors.extend([
             Actor::new(caller, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            Actor::new(caller, TOKEN_PROGRAM_ACCOUNT_ID),
+            ata_actor(caller),
             Actor::new(caller, FACTORY),
             holding(caller, launch),
             holding(caller, COLLATERAL),

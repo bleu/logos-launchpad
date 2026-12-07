@@ -4,7 +4,7 @@ Status: Accepted internally; public admission and optional per-block ceilings im
 
 ## Sale modes
 
-All factory engines require immutable `TradeMode::{BuyOnly, BuyAndSell}`. Both modes permit exact-input and exact-output buys with collateral. Only `BuyAndSell` permits exact-input and exact-output sells. Both sell forms use the same admission and lifecycle checks. UI defaults remain open. Direct curve pools have a separate `allowed_input_token` rule. If it permits a token0 exact-input sell, it also permits a token0 exact-output sell.
+All factory engines require immutable `TradeMode::{BuyOnly, BuyAndSell}`. Both modes permit exact-input and exact-output buys with collateral. Only `BuyAndSell` permits exact-input and exact-output sells. Both sell forms use the same admission and lifecycle checks. UI defaults remain open.
 
 Exact-input fixed-price buys spend the full input and round output down. Exact-output buys round payment up. Reject oversized buys in full, without partial fills or refunds for rounding differences. Exact-input fixed-price sells round gross collateral down at the saved price. Weighted sells use the authenticated pricing clock and cannot spend the saved seed, accrued fees or surplus. See [sell fees and backing](0015-fee-accounting.md#retained-sell-fees) and [trade limits](0017-quotes-and-slippage.md).
 

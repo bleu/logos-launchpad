@@ -1,8 +1,8 @@
 use super::fixture::{
-    activation, config, exact_in, funded, holding, id, operation, prepare, prepared, reply,
+    activation, config, exact_in, funded, handle, holding, id, operation, prepare, prepared, reply,
     sale_events, settle, state_of,
 };
-use lbp_core::{Message, handle};
+use lbp_core::Message;
 use lee_core::account::Actor;
 
 #[test]
@@ -285,8 +285,8 @@ fn guarded_settlement_emits_completion_only_after_exact_factory_finalization() {
     assert!(sale_events(&response).is_empty());
     for bytes in [
         config(100, id(43), false),
-        holding(input.receiver.account_id, id(42), 1000),
-        holding(input.receiver.account_id, id(41), 900),
+        holding(id(42), 1000),
+        holding(id(41), 900),
     ] {
         let source = response.sync_messages.last().unwrap().to;
         input = reply(&input, &response, source, bytes);

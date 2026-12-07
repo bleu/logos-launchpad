@@ -170,9 +170,7 @@ async fn resolve_curve_pool(
     deployments: &[TrustedDeployment],
 ) -> Result<ResolvedPool> {
     let pool = curve_core::PoolAccount::decode(bytes).map_err(ClientError::DecodeFactoryPool)?;
-    let (factory_program, seed) = pool
-        .owner_program
-        .ok_or(ClientError::PoolNotFactoryCreated)?;
+    let (factory_program, seed) = pool.owner_program;
     let deployment = trusted_deployment(
         deployments,
         factory_program,

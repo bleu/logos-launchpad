@@ -160,7 +160,6 @@ pub(super) fn weighted_factory_env_with_salt(
     [u8; 32],
 ) {
     use factory_core::{CreatorAllocationRelease, WeightedInputs};
-    const FACTORY: AccountId = AccountId::new([17; 32]);
     let key = PublicAccountSecret::new([23; 32]);
     let creator = public_account_id(&key);
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
@@ -172,6 +171,7 @@ pub(super) fn weighted_factory_env_with_salt(
     let authority = factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
     let mut state = V03State::new()
         .with_zone(TEST_ZONE)
+        .with_programs_at(token_ata_programs())
         .with_programs_at(
             [
                 (
@@ -187,10 +187,6 @@ pub(super) fn weighted_factory_env_with_salt(
                     Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap(),
                 ),
                 (
-                    TOKEN_PROGRAM_ACCOUNT_ID,
-                    Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_TOKEN_ELF)).unwrap(),
-                ),
-                (
                     authority,
                     Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_AUTHORITY_ELF)).unwrap(),
                 ),
@@ -199,46 +195,10 @@ pub(super) fn weighted_factory_env_with_salt(
             .map(|(address, program)| (address, program, true)),
         )
         .with_public_accounts([
-            account(
-                Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
-                borsh::to_vec(&TokenState::Definition {
-                    name: "Collateral".into(),
-                    kind: TokenKind::Fungible,
-                    supply: 10_000,
-                    metadata: None,
-                })
-                .unwrap(),
-            ),
-            account(
-                holding(creator, COLLATERAL),
-                borsh::to_vec(&TokenState::Holding {
-                    owner: creator,
-                    definition: COLLATERAL,
-                    kind: TokenKind::Fungible,
-                    balance: 1000,
-                })
-                .unwrap(),
-            ),
-            account(
-                holding(TREASURY, COLLATERAL),
-                borsh::to_vec(&TokenState::Holding {
-                    owner: TREASURY,
-                    definition: COLLATERAL,
-                    kind: TokenKind::Fungible,
-                    balance: 0,
-                })
-                .unwrap(),
-            ),
-            account(
-                holding(NEXT_TREASURY, COLLATERAL),
-                borsh::to_vec(&TokenState::Holding {
-                    owner: NEXT_TREASURY,
-                    definition: COLLATERAL,
-                    kind: TokenKind::Fungible,
-                    balance: 0,
-                })
-                .unwrap(),
-            ),
+            token_definition(COLLATERAL, "Collateral", 10_000),
+            token_holding(creator, COLLATERAL, 1000),
+            token_holding(TREASURY, COLLATERAL, 0),
+            token_holding(NEXT_TREASURY, COLLATERAL, 0),
         ]);
     state = fixed_config(clock_state(state, 100_000), 100, TREASURY, false);
     let mut actors = vec![
@@ -246,8 +206,10 @@ pub(super) fn weighted_factory_env_with_salt(
         Actor::new(pool, LBP),
         Actor::new(role, authority),
         Actor::new(creator, authority),
-        Actor::new(launch, TOKEN_PROGRAM_ACCOUNT_ID),
-        Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
+        token_actor(mint),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        token_actor(launch),
+        token_actor(COLLATERAL),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
         clock_core::clock_actor(),
         holding(TREASURY, launch),
@@ -257,7 +219,7 @@ pub(super) fn weighted_factory_env_with_salt(
     ];
     for owner in [factory, mint, escrow, pool, creator, role, launch] {
         actors.push(Actor::new(owner, FACTORY));
-        actors.push(Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID));
+        actors.push(ata_actor(owner));
         actors.push(holding(owner, launch));
         actors.push(holding(owner, COLLATERAL));
     }

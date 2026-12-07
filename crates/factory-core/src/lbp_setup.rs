@@ -1,5 +1,6 @@
 //! Shared token, allocation and authority setup for typed LBP sale inputs.
 use super::*;
+use curve_core::token_custody::{ata_actor, create_holding, token as fungible, transfer_from_pda};
 pub use lbp_core::{CreatorAllocationRelease, FixedPrice};
 
 mod fees;
@@ -321,7 +322,7 @@ pub(super) fn create_weighted(
         LbpCreationStage::PoolPrepared,
     ] {
         let role_actor = Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID);
-        let token_actor = Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID);
+        let spend_actor = ata_actor(creator);
         response = response.send(
             SyncMessage::new(
                 input.receiver,
@@ -334,7 +335,7 @@ pub(super) fn create_weighted(
             .with_grants(
                 input
                     .grants
-                    .get(&token_actor)
+                    .get(&spend_actor)
                     .copied()
                     .filter(|_| expected_stage == LbpCreationStage::PoolPrepared),
             ),
@@ -376,7 +377,7 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
     if inputs.namespace == AccountId::default()
         || inputs.creator == AccountId::default()
         || inputs.sale_inventory == 0
-        || inputs.name.is_empty()
+        || !(1..=fungible::MAX_NAME_LEN).contains(&inputs.name.len())
         || inputs.uri.is_empty()
         || (matches!(inputs.mode, LbpSetupMode::FixedPrice)
             && (inputs.price.collateral_units == 0 || inputs.price.token_units == 0))
@@ -477,10 +478,7 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
                         namespace: inputs.namespace,
                     },
                 ),
-                Read::new(
-                    Actor::new(inputs.collateral_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                    &token::Message::ReadState,
-                ),
+                token_read(inputs.collateral_definition_id),
             ],
             values: vec![],
         }),
@@ -565,16 +563,16 @@ pub(super) fn begin(
         },
         proof: true,
         reads: vec![
-            Read::new(
-                Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::ReadState,
-            ),
-            holding_read(mint, state.token_definition_id),
-            holding_read(input.receiver.account_id, state.token_definition_id),
-            holding_read(state.creator_escrow_id, state.token_definition_id),
+            token_read(state.token_definition_id),
+            ata_read(mint, state.token_definition_id),
+            ata_read(input.receiver.account_id, state.token_definition_id),
+            ata_read(state.creator_escrow_id, state.token_definition_id),
         ],
         values: vec![],
     });
+    if expected_stage == LbpCreationStage::Minted {
+        state.pending.as_mut().unwrap().reads.push(token_read(mint));
+    }
     if expected_stage == LbpCreationStage::PoolPrepared {
         let pending = state.pending.as_mut().unwrap();
         pending.reads.extend([
@@ -582,13 +580,13 @@ pub(super) fn begin(
                 Actor::new(state.pool_id, state.lbp_program_id),
                 &lbp_core::Message::ReadState,
             ),
-            holding_read(state.pool_id, state.token_definition_id),
-            holding_read(state.pool_id, state.collateral_definition_id),
+            ata_read(state.pool_id, state.token_definition_id),
+            ata_read(state.pool_id, state.collateral_definition_id),
         ]);
         if weighted {
             pending
                 .reads
-                .push(holding_read(creator, state.collateral_definition_id));
+                .push(ata_read(creator, state.collateral_definition_id));
         }
     }
     let mut response = state.response().send(
@@ -602,10 +600,10 @@ pub(super) fn begin(
         .with_lent_grant(input),
     );
     if weighted && expected_stage == LbpCreationStage::PoolPrepared {
-        let token_actor = Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID);
+        let spend_actor = ata_actor(creator);
         response = response.send(
             SyncMessage::new(input.receiver, &FUNDING_COMMIT)
-                .with_grants(input.grants.get(&token_actor).copied()),
+                .with_grants(input.grants.get(&spend_actor).copied()),
         );
     }
     Ok(response)
@@ -660,18 +658,14 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             state.pending = Some(pending);
             return Ok(state
                 .response()
-                .send_sync(
-                    Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                    &token::Message::Initialize {
-                        owner: input.receiver.account_id,
-                    },
-                )
-                .send_sync(
-                    Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                    &token::Message::Initialize {
-                        owner: state.creator_escrow_id,
-                    },
-                )
+                .send(create_holding(
+                    input.receiver.account_id,
+                    state.token_definition_id,
+                ))
+                .send(create_holding(
+                    state.creator_escrow_id,
+                    state.token_definition_id,
+                ))
                 .send(state.next().sync_messages.remove(0)));
         }
         if pending.values.len() == pending.reads.len() {
@@ -701,7 +695,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 return Err(Error::InvalidMessage);
             }
             return if marker == MINT_COMMIT {
-                Ok(funding::finish_mint(input, state, creator))
+                Ok(funding::request_mint(input, state, creator, pending))
             } else {
                 funding::complete(input, state, creator)
             };
@@ -712,6 +706,22 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             .ok_or(Error::InvalidState)?;
         if input.from != Some(expected.actor) {
             return Err(Error::Unauthorized);
+        }
+        if state.creation_stage == LbpCreationStage::Minted
+            && pending.values.len() == 2
+            && matches!(
+                pending.command,
+                Message::CreateFixedPriceLbp { .. } | Message::CreateWeightedLbp { .. }
+            )
+        {
+            return mint::issue(
+                input,
+                state.response(),
+                state.namespace,
+                state.launch_salt,
+                state.name,
+                state.total_supply,
+            );
         }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
@@ -770,17 +780,14 @@ fn finish_stage(
     pending: Pending,
 ) -> Result<Response, Error> {
     let values = &pending.values;
-    if TokenState::decode(&values[0])?
-        != (TokenState::Definition {
-            name: state.name.clone(),
-            kind: TokenKind::Fungible,
-            supply: state.total_supply,
-            metadata: Some(token::Metadata {
-                standard: token::MetadataStandard::Simple,
-                uri: state.uri.clone(),
-                creators: String::new(),
-            }),
-        })
+    if borsh::from_slice::<fungible::TokenState>(&values[0]).ok()
+        != Some(fungible::TokenState::Definition(
+            fungible::TokenDefinition {
+                name: state.name.clone(),
+                total_supply: state.total_supply,
+                authority: None,
+            },
+        ))
     {
         return Err(Error::InvalidDefinition);
     }
@@ -790,7 +797,7 @@ fn finish_stage(
         state.launch_salt,
     );
     if expected_stage == LbpCreationStage::PoolPrepared {
-        funding::validate_completion(input.receiver, &state, mint, creator, values)?;
+        funding::validate_completion(input.receiver, &state, values)?;
         if matches!(state.mode, LbpSetupMode::Weighted { .. }) {
             state.pending = Some(pending);
             return state.with_setup_deadline(input.receiver, state.response());
@@ -798,28 +805,21 @@ fn finish_stage(
         return funding::complete(input, state, creator);
     }
     if expected_stage == LbpCreationStage::Allocated {
-        return funding::prepare(input.receiver, state, mint, values);
+        return funding::prepare(input.receiver, state, values);
     }
     if expected_stage != LbpCreationStage::Minted {
         return Err(Error::StaleStage);
     }
-    if balance(&values[1], mint, state.token_definition_id)? != state.total_supply
-        || balance(
-            &values[2],
-            input.receiver.account_id,
-            state.token_definition_id,
-        )? != 0
-        || balance(
-            &values[3],
-            state.creator_escrow_id,
-            state.token_definition_id,
-        )? != 0
+    if ata_balance(&values[1], state.token_definition_id)? != state.total_supply
+        || ata_balance(&values[2], state.token_definition_id)? != 0
+        || ata_balance(&values[3], state.token_definition_id)? != 0
+        || ata_balance(&values[4], state.token_definition_id)? != 0
     {
         return Err(Error::InvalidCustody);
     }
     state.pending = None;
     state.creation_stage = LbpCreationStage::Allocated;
-    let response = transfer(
+    let response = transfer_from_pda(
         state.response(),
         mint,
         compute_mint_seed(state.namespace, state.launch_salt),
@@ -829,7 +829,7 @@ fn finish_stage(
     );
     state.with_setup_deadline(
         input.receiver,
-        transfer(
+        transfer_from_pda(
             response,
             mint,
             compute_mint_seed(state.namespace, state.launch_salt),

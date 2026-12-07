@@ -1,5 +1,6 @@
 //! Bonding-curve sale mint, allocation, pool preparation and funding.
 use super::*;
+use curve_core::token_custody::transfer as ata_transfer;
 
 pub(super) const MINT_COMMIT: [u8; 8] = *b"LZCVMINT";
 
@@ -43,6 +44,7 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
     if namespace == AccountId::default()
         || creator == AccountId::default()
         || name.is_empty()
+        || name.len() > fungible::MAX_NAME_LEN
         || uri.is_empty()
         || graduation_hook_program_id.is_none() && !graduation_hook_configuration.is_empty()
     {
@@ -122,10 +124,7 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
                     ),
                     &curve_core::Message::ReadNamespace { namespace },
                 ),
-                Read::new(
-                    Actor::new(collateral_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                    &token::Message::ReadState,
-                ),
+                token_read(collateral_definition_id),
             ],
             values: vec![],
         }),
@@ -186,23 +185,22 @@ pub(crate) fn begin(input: &ReceiveInput, command: Message) -> Result<Response, 
         command,
         proof: true,
         reads: vec![
-            Read::new(
-                Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::ReadState,
-            ),
-            holding_read(mint, state.token_definition_id),
-            holding_read(input.receiver.account_id, state.token_definition_id),
-            holding_read(state.creator_escrow_id, state.token_definition_id),
+            token_read(state.token_definition_id),
+            ata_read(mint, state.token_definition_id),
+            ata_read(input.receiver.account_id, state.token_definition_id),
+            ata_read(state.creator_escrow_id, state.token_definition_id),
         ],
         values: vec![],
     });
-    if state.creation_stage == CreationStage::PoolPrepared {
+    if state.creation_stage == CreationStage::Minted {
+        state.pending.as_mut().unwrap().reads.push(token_read(mint));
+    } else if state.creation_stage == CreationStage::PoolPrepared {
         state.pending.as_mut().unwrap().reads.extend([
             Read::new(
                 Actor::new(state.pool_id, state.curve_program_id),
                 &curve_core::Message::ReadState,
             ),
-            holding_read(state.pool_id, state.token_definition_id),
+            ata_read(state.pool_id, state.token_definition_id),
         ]);
     }
     Ok(state.response().send(
@@ -217,43 +215,36 @@ pub(crate) fn begin(input: &ReceiveInput, command: Message) -> Result<Response, 
     ))
 }
 
-pub(super) fn finish_mint(
+pub(super) fn holding_grant(factory: Actor, state: &FactoryState) -> Read {
+    let seed = compute_mint_seed(state.namespace, state.launch_salt);
+    let raw = AccountId::for_public_pda(&factory.program_account_id, &seed);
+    mint::holding_grant_request(raw, seed)
+}
+
+pub(super) fn request_mint(
     input: &ReceiveInput,
-    state: FactoryState,
+    mut state: FactoryState,
     creator: AccountId,
-    values: &[Vec<u8>],
+    mut pending: Pending,
 ) -> Result<Response, Error> {
-    let config = curve_core::Config::decode(&values[0]).map_err(|_| Error::InvalidState)?;
+    let config = curve_core::Config::decode(&pending.values[0]).map_err(|_| Error::InvalidState)?;
     if config.namespace != state.namespace {
         return Err(Error::WrongAccount);
     }
     if !matches!(
-        TokenState::decode(&values[1])?,
-        TokenState::Definition {
-            kind: TokenKind::Fungible,
-            ..
-        }
+        borsh::from_slice(&pending.values[1]),
+        Ok(fungible::TokenState::Definition(_))
     ) {
         return Err(Error::InvalidDefinition);
     }
-    let mint = token::Message::Create {
-        name: state.name.clone(),
-        kind: TokenKind::Fungible,
-        supply: state.total_supply,
-        recipient: compute_mint_pda(
-            state.namespace,
-            input.receiver.program_account_id,
-            state.launch_salt,
-        ),
-        metadata: Some(token::Metadata {
-            standard: token::MetadataStandard::Simple,
-            uri: state.uri.clone(),
-            creators: String::new(),
-        }),
-    };
-    let response = curve_core::with_time_bounds(state.response(), None, state.end_timestamp)
-        .map_err(|_| Error::InvalidTerms)?;
-    Ok(response
+    let grant = holding_grant(input.receiver, &state);
+    let seed = compute_mint_seed(state.namespace, state.launch_salt);
+    let mut request = SyncMessage::new(grant.actor, &()).with_pda_seeds([seed]);
+    request.message = grant.message.clone();
+    pending.reads.push(grant);
+    state.pending = Some(pending);
+    Ok(state
+        .response()
         .send(
             SyncMessage::new(
                 Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID),
@@ -270,13 +261,29 @@ pub(super) fn finish_mint(
                     .copied(),
             ),
         )
-        .send(
-            SyncMessage::new(
-                Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &mint,
-            )
-            .with_pda_seeds([compute_definition_seed(state.namespace, state.launch_salt)]),
-        ))
+        .send(request))
+}
+
+pub(super) fn issue_mint(input: &ReceiveInput, state: FactoryState) -> Result<Response, Error> {
+    if state.creation_stage != CreationStage::Minted {
+        return Err(Error::StaleStage);
+    }
+    Ok(mint::issue(
+        input,
+        state.response(),
+        state.namespace,
+        state.launch_salt,
+        state.name,
+        state.total_supply,
+    )?
+    .send(create_holding(
+        input.receiver.account_id,
+        state.token_definition_id,
+    ))
+    .send(create_holding(
+        state.creator_escrow_id,
+        state.token_definition_id,
+    )))
 }
 
 pub(super) fn finish_stage(
@@ -285,40 +292,27 @@ pub(super) fn finish_stage(
     now: u64,
     values: &[Vec<u8>],
 ) -> Result<Response, Error> {
-    if TokenState::decode(&values[0])?
-        != (TokenState::Definition {
-            name: state.name.clone(),
-            kind: TokenKind::Fungible,
-            supply: state.total_supply,
-            metadata: Some(token::Metadata {
-                standard: token::MetadataStandard::Simple,
-                uri: state.uri.clone(),
-                creators: String::new(),
-            }),
-        })
-    {
+    let definition = state.token_definition_id;
+    if !matches!(
+        borsh::from_slice(&values[0]),
+        Ok(fungible::TokenState::Definition(saved)) if saved.name == state.name
+            && saved.total_supply == state.total_supply && saved.authority.is_none()
+    ) {
         return Err(Error::InvalidDefinition);
     }
-    let mint = compute_mint_pda(
-        state.namespace,
-        input.receiver.program_account_id,
-        state.launch_salt,
-    );
+    let mint_balance = ata_balance(&values[1], definition)?;
+    let inventory = ata_balance(&values[2], definition)?;
+    let escrow = ata_balance(&values[3], definition)?;
+    if matches!(
+        state.creation_stage,
+        CreationStage::Allocated | CreationStage::PoolPrepared
+    ) && (mint_balance != state.graduation_reserve
+        || inventory != state.sale_reserve
+        || escrow != state.creator_allocation)
+    {
+        return Err(Error::InvalidCustody);
+    }
     if state.creation_stage == CreationStage::PoolPrepared {
-        if balance(&values[1], mint, state.token_definition_id)? != state.graduation_reserve
-            || balance(
-                &values[2],
-                input.receiver.account_id,
-                state.token_definition_id,
-            )? != state.sale_reserve
-            || balance(
-                &values[3],
-                state.creator_escrow_id,
-                state.token_definition_id,
-            )? != state.creator_allocation
-        {
-            return Err(Error::InvalidCustody);
-        }
         let saved = curve_core::PoolAccount::decode(&values[4]).map_err(|_| Error::InvalidState)?;
         validate_pool(&state, input.receiver, &saved)?;
         if saved.funded
@@ -327,40 +321,26 @@ pub(super) fn finish_stage(
             || saved.pool.virtual_reserve1 != state.virtual_collateral_reserve
             || saved.pool.real_reserve0 != state.sale_reserve
             || saved.pool.real_reserve1 != 0
-            || balance(&values[5], state.pool_id, state.token_definition_id)? != 0
+            || ata_balance(&values[5], definition)? != 0
         {
             return Err(Error::InvalidCustody);
         }
         state.creation_stage = CreationStage::Active;
-        return Ok(transfer(
-            state.response(),
+        let fund = ata_transfer(
             input.receiver.account_id,
-            compute_factory_seed(state.namespace, state.launch_salt),
-            state.token_definition_id,
+            definition,
             state.pool_id,
             state.sale_reserve,
         )
-        .send_sync(
+        .with_pda_seeds([compute_factory_seed(state.namespace, state.launch_salt)]);
+        return Ok(state.response().send(fund).send_sync(
             Actor::new(state.pool_id, state.curve_program_id),
             &curve_core::Message::ActivatePool { now },
         ));
     }
     if state.creation_stage == CreationStage::Allocated {
-        if balance(&values[1], mint, state.token_definition_id)? != state.graduation_reserve
-            || balance(
-                &values[2],
-                input.receiver.account_id,
-                state.token_definition_id,
-            )? != state.sale_reserve
-            || balance(
-                &values[3],
-                state.creator_escrow_id,
-                state.token_definition_id,
-            )? != state.creator_allocation
-        {
-            return Err(Error::InvalidCustody);
-        }
         state.creation_stage = CreationStage::PoolPrepared;
+        let factory_seed = compute_factory_seed(state.namespace, state.launch_salt);
         return Ok(state.response().send(
             SyncMessage::new(
                 Actor::new(input.receiver.account_id, state.curve_program_id),
@@ -377,7 +357,6 @@ pub(super) fn finish_stage(
                         TradeMode::BuyOnly => Some(1),
                         TradeMode::BuyAndSell => None,
                     },
-                    defer_funding: true,
                     token0_amount: state.sale_reserve,
                     token1_amount: 0,
                     virtual_reserve0: state.virtual_token_reserve,
@@ -387,50 +366,34 @@ pub(super) fn finish_stage(
                         EndingPolicy::Scheduled => None,
                         _ => Some(0),
                     },
-                    owner: input.receiver.account_id,
-                    owner_program_id: Some(input.receiver.program_account_id),
-                    owner_program_seed: Some(
-                        *compute_factory_seed(state.namespace, state.launch_salt).as_bytes(),
-                    ),
-                    curve_program_id: state.curve_program_id,
-                    now,
+                    factory_seed: *factory_seed.as_bytes(),
                 },
             )
-            .with_pda_seeds([compute_factory_seed(state.namespace, state.launch_salt)]),
+            .with_pda_seeds([factory_seed]),
         ));
     }
     if state.creation_stage != CreationStage::Minted {
         return Err(Error::StaleStage);
     }
-    if balance(&values[1], mint, state.token_definition_id)? != state.total_supply
-        || balance(
-            &values[2],
-            input.receiver.account_id,
-            state.token_definition_id,
-        )? != 0
-        || balance(
-            &values[3],
-            state.creator_escrow_id,
-            state.token_definition_id,
-        )? != 0
+    if mint_balance != state.total_supply
+        || inventory != 0
+        || escrow != 0
+        || ata_balance(&values[4], definition)? != 0
     {
         return Err(Error::InvalidCustody);
     }
     state.creation_stage = CreationStage::Allocated;
-    let response = transfer(
-        state.response(),
-        mint,
-        compute_mint_seed(state.namespace, state.launch_salt),
-        state.token_definition_id,
-        input.receiver.account_id,
-        state.sale_reserve,
-    );
-    Ok(transfer(
-        response,
-        mint,
-        compute_mint_seed(state.namespace, state.launch_salt),
-        state.token_definition_id,
-        state.creator_escrow_id,
-        state.creator_allocation,
-    ))
+    let seed = compute_mint_seed(state.namespace, state.launch_salt);
+    let mint = AccountId::for_public_pda(&input.receiver.program_account_id, &seed);
+    let mut response = state.response();
+    for (recipient, amount) in [
+        (input.receiver.account_id, state.sale_reserve),
+        (state.creator_escrow_id, state.creator_allocation),
+    ] {
+        if amount != 0 {
+            response = response
+                .send(ata_transfer(mint, definition, recipient, amount).with_pda_seeds([seed]));
+        }
+    }
+    Ok(response)
 }

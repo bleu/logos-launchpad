@@ -1,9 +1,9 @@
 use super::fixture::{
-    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, event_kinds, namespace,
-    pool_id, pool_state, start,
+    HOLDER, PROGRAM, TOKEN0, TOKEN1, answer_reads, event_kinds, handle, namespace, pool_id,
+    pool_state, start,
 };
-use crate::{Config, Message, PoolAccount, compute_pool_pda, handle};
-use lee_core::account::{AccountId, Actor, ActorState};
+use crate::{Config, Message, PoolAccount};
+use lee_core::account::{Actor, ActorState};
 use lee_core::program::ReceiveInput;
 
 #[test]
@@ -87,41 +87,7 @@ fn pause_controls_emit_only_authenticated_changes() {
     let mut state = pool_state();
     state.trade_control = crate::TradeControl::new(crate::PausePolicy::AuthorityControlled);
     for paused in [false, true, true, false, false] {
-        let message = Message::SetPaused { paused };
-        let request = start(&state, message).unwrap();
-        assert_eq!(
-            request.sync_messages[0].to,
-            Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID)
-        );
-        let pending = request.post_state.as_ref().unwrap().clone();
-        let role = crate::compute_pool_owner_role(NS, pool_id(), PROGRAM);
-        for (sender, authority) in [
-            (Actor::new(role, PROGRAM), HOLDER),
-            (Actor::new(role, crate::AUTHORITY_PROGRAM_ACCOUNT_ID), OWNER),
-            (
-                Actor::new(
-                    crate::compute_admin_role(NS, PROGRAM),
-                    crate::AUTHORITY_PROGRAM_ACCOUNT_ID,
-                ),
-                HOLDER,
-            ),
-        ] {
-            assert!(matches!(
-                handle(&ReceiveInput {
-                    receiver: Actor::new(pool_id(), PROGRAM),
-                    from: Some(sender),
-                    grants: Default::default(),
-                    pre_state: pending.clone(),
-                    message: borsh::to_vec(&lez_compat_core::authority::Authorized {
-                        role,
-                        authority
-                    })
-                    .unwrap(),
-                }),
-                Err(crate::Error::Unauthorized)
-            ));
-        }
-        let response = answer_reads(request, &state, namespace(), [800, 100]).unwrap();
+        let response = start(&state, Message::SetPaused { paused }).unwrap();
         assert!(response.sync_messages.is_empty());
         let changed = state.trade_control.is_paused() != paused;
         let expected_events = if changed {
@@ -145,12 +111,7 @@ fn pause_controls_reject_disabled_closed_withdrawn_and_unfunded_pools() {
     let mut state = pool_state();
     for paused in [true, false] {
         assert!(matches!(
-            answer_reads(
-                start(&state, Message::SetPaused { paused }).unwrap(),
-                &state,
-                namespace(),
-                [800, 100]
-            ),
+            start(&state, Message::SetPaused { paused }),
             Err(crate::Error::PauseDisabled)
         ));
     }
@@ -159,12 +120,7 @@ fn pause_controls_reject_disabled_closed_withdrawn_and_unfunded_pools() {
         state.pool.lifecycle = lifecycle;
         for paused in [true, false] {
             assert!(matches!(
-                answer_reads(
-                    start(&state, Message::SetPaused { paused }).unwrap(),
-                    &state,
-                    namespace(),
-                    [800, 100]
-                ),
+                start(&state, Message::SetPaused { paused }),
                 Err(crate::Error::Closed)
             ));
         }
@@ -193,19 +149,14 @@ fn pause_controls_bind_expiry_even_for_no_ops_and_check_conversion() {
             state.pool.ending_policy = if end.is_some() {
                 crate::EndingPolicy::Scheduled
             } else {
-                crate::EndingPolicy::Manual
+                crate::EndingPolicy::Depletion
             };
-            let result = answer_reads(
-                start(
-                    &state,
-                    Message::SetPaused {
-                        paused: control.is_paused(),
-                    },
-                )
-                .unwrap(),
+            state.pool.close_on_depletion = end.is_none().then_some(pool::TokenSide::Token0);
+            let result = start(
                 &state,
-                namespace(),
-                [800, 100],
+                Message::SetPaused {
+                    paused: control.is_paused(),
+                },
             );
             if end.is_some_and(|end| end > u64::MAX / 1000) {
                 assert!(matches!(result, Err(crate::Error::Arithmetic)));
@@ -273,15 +224,11 @@ fn paused_curve_blocks_both_swap_forms_and_directions_at_both_boundaries() {
 }
 
 #[test]
-fn paused_curve_keeps_fee_collection_close_and_expired_withdrawal_usable() {
+fn paused_curve_keeps_fee_collection_and_expired_withdrawal_usable() {
     let mut state = pool_state();
     state.trade_control = crate::TradeControl::Paused;
     state.pool.fees_accrued = 7;
-    for message in [
-        Message::CollectFees,
-        Message::ClosePool { now: 1 },
-        Message::WithdrawReserves { now: 42 },
-    ] {
+    for message in [Message::CollectFees, Message::WithdrawReserves { now: 42 }] {
         let response = answer_reads(
             start(&state, message).unwrap(),
             &state,
@@ -330,38 +277,4 @@ fn resume_does_not_clear_namespace_freeze_or_change_schedule() {
         ),
         Err(crate::Error::Frozen)
     ));
-}
-
-#[test]
-fn factory_pause_requires_the_exact_bound_owner_actor() {
-    let program = AccountId::new([61; 32]);
-    let seed = [62; 32];
-    let owner = AccountId::for_public_pda(&program, &lee_core::program::PdaSeed::new(seed));
-    let mut state = pool_state();
-    state.owner = owner;
-    state.owner_program = Some((program, seed));
-    state.trade_control = crate::TradeControl::Running;
-    let id = compute_pool_pda(NS, PROGRAM, TOKEN0, TOKEN1, owner);
-    for paused in [true, true, false, false] {
-        let request = call(
-            id,
-            borsh::to_vec(&state).unwrap().into(),
-            Some(Actor::new(owner, program)),
-            Message::SetPaused { paused },
-        );
-        for sender in [
-            Actor::new(owner, PROGRAM),
-            Actor::new(HOLDER, program),
-            Actor::new(NS, PROGRAM),
-        ] {
-            let mut wrong = request.clone();
-            wrong.from = Some(sender);
-            assert!(matches!(handle(&wrong), Err(crate::Error::Unauthorized)));
-        }
-        let response = handle(&request).unwrap();
-        assert!(response.sync_messages.is_empty());
-        assert_eq!(response.validity.timestamps.end(), Some(42_000));
-        state = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
-        assert_eq!(state.trade_control.is_paused(), paused);
-    }
 }

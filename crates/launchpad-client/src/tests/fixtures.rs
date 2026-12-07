@@ -41,6 +41,8 @@ pub(super) fn creation() -> CreateSaleRequest {
 }
 
 pub(super) fn pool_snapshot() -> (curve_core::PoolAccount, curve_core::Config) {
+    let sale = sale();
+    let addresses = factory_pool_addresses(sale);
     let pool = curve_core::PoolAccount {
         buy_policy: curve_core::BuyPolicy::Open,
         trade_control: curve_core::TradeControl::Unrestricted,
@@ -48,20 +50,23 @@ pub(super) fn pool_snapshot() -> (curve_core::PoolAccount, curve_core::Config) {
         funded: true,
         closure_observed: false,
         block_allocation: Default::default(),
-        namespace: AccountId::new([0xAD; 32]),
-        token0_definition_id: AccountId::new([2; 32]),
-        token1_definition_id: AccountId::new([5; 32]),
-        owner: AccountId::new([1; 32]),
-        owner_program: None,
+        namespace: sale.namespace,
+        token0_definition_id: addresses.token_definition,
+        token1_definition_id: sale.collateral_definition,
+        owner: addresses.factory,
+        owner_program: (
+            sale.factory_program_id,
+            *factory_core::compute_factory_seed(sale.namespace, sale.launch_salt).as_bytes(),
+        ),
         pool: pool::Pool::create(pool::PoolCreateParams {
             token0_amount: 800,
             token1_amount: 100,
             virtual_reserve0: 1_000,
             virtual_reserve1: 100,
-            ending_policy: curve_core::EndingPolicy::Manual,
+            ending_policy: curve_core::EndingPolicy::Depletion,
             sell_fee_bps: 0,
             close_timestamp: None,
-            close_on_depletion: None,
+            close_on_depletion: Some(pool::TokenSide::Token0),
         })
         .unwrap(),
     };
@@ -131,10 +136,10 @@ pub(super) fn matching_factory_pool(state: &FactoryState) -> curve_core::PoolAcc
     pool.token0_definition_id = state.token_definition_id;
     pool.token1_definition_id = state.collateral_definition_id;
     pool.owner = factory_pool_addresses(sale()).factory;
-    pool.owner_program = Some((
+    pool.owner_program = (
         sale().factory_program_id,
         *factory_core::compute_factory_seed(state.namespace, state.launch_salt).as_bytes(),
-    ));
+    );
     pool.pool.virtual_reserve0 = state.virtual_token_reserve;
     pool.pool.virtual_reserve1 = state.virtual_collateral_reserve;
     pool.pool.initial_k = state.virtual_token_reserve * state.virtual_collateral_reserve;

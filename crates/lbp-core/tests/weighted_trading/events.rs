@@ -1,8 +1,8 @@
 use super::fixture::{
-    checkpoint_events, config, definition, funded, holding, id, namespace_state, operation_at,
-    prepared, reply, sale_events, settle, state_of,
+    checkpoint_events, config, definition, funded, handle, holding, id, namespace_state,
+    operation_at, prepared, reply, sale_events, settle, state_of,
 };
-use lbp_core::{Message, handle};
+use lbp_core::Message;
 use lee_core::account::Actor;
 use lee_core::program::ReceiveInput;
 
@@ -295,9 +295,9 @@ fn weighted_setup_events_preserve_configured_seed_and_activated_accounting() {
         namespace_state(),
         definition(),
         definition(),
-        holding(state.factory_owner, id(41), 0),
-        holding(input.receiver.account_id, id(41), 1_000_000),
-        holding(input.receiver.account_id, id(42), 100),
+        holding(id(41), 0),
+        holding(id(41), 1_000_000),
+        holding(id(42), 100),
     ] {
         let source = response.sync_messages.last().unwrap().to;
         input = reply(&input, &response, source, bytes);

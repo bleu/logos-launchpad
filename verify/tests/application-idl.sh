@@ -16,8 +16,13 @@ messages = schema['modules']['curve']['Message']['variants']
 assert any(message['name'] == 'InitializeNamespace' for message in messages)
 assert 'Pool' in schema['modules']['pool']
 assert 'Error' not in schema['modules']['curve']
+assert {'token', 'ata'} <= set(schema['modules'])
+ata_messages = schema['modules']['ata']['Message']['variants']
+assert [(message['tag'], message['name']) for message in ata_messages] == [
+    (0, 'Create'), (1, 'Transfer'), (2, 'Burn'),
+]
 compat = json.loads((root / 'compat.json').read_text())
-assert 'token' in compat['modules']
+assert set(compat['modules']) == {'authority'}
 factory = schema['modules']['factory']
 creation = next(message for message in factory['Message']['variants'] if message['name'] == 'CreateFactoryPool')
 assert 'creator' in {field['name'] for field in creation['fields']}
@@ -29,8 +34,7 @@ authority_messages = compat['modules']['authority']['Message']['variants']
 bootstrap = next(message for message in authority_messages if message['name'] == 'BootstrapTransferOnly')
 assert bootstrap['tag'] == 12
 assert [field['name'] for field in bootstrap['fields']] == ['authority']
-resolve = authority_messages[-1]
-assert resolve['name'] == 'Resolve'
+resolve = next(message for message in authority_messages if message['name'] == 'Resolve')
 assert resolve['tag'] == 13
 assert resolve['fields'] == []
 assert not (root / 'private_buy.json').exists()

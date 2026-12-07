@@ -9,7 +9,8 @@ case "$output" in
 esac
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
-for file in Cargo.toml Cargo.lock rust-toolchain.toml methods/Cargo.toml methods/Cargo.lock methods/guest/Cargo.toml methods/guest/Cargo.lock verify/check-pins.sh verify/check-actor-pins.sh verify/actor-tools.env packages/lez-compat/Cargo.toml packages/lez-compat/Cargo.lock packages/lez-compat/rust-toolchain.toml packages/lez-compat/methods/Cargo.lock packages/lez-compat/methods/guest/Cargo.toml packages/lez-compat/methods/guest/Cargo.lock packages/lez-compat/execution/Cargo.toml packages/lez-compat/execution/Cargo.lock packages/weighted-math/zkvm/Cargo.lock packages/weighted-math/zkvm/methods/guest/Cargo.lock; do
+for file in Cargo.toml Cargo.lock rust-toolchain.toml methods/Cargo.toml methods/Cargo.lock methods/guest/Cargo.toml methods/guest/Cargo.lock verify/check-pins.sh verify/check-actor-pins.sh verify/actor-tools.env packages/lez-compat/Cargo.toml packages/lez-compat/Cargo.lock packages/lez-compat/rust-toolchain.toml packages/lez-compat/methods/Cargo.lock packages/lez-compat/methods/guest/Cargo.toml packages/lez-compat/methods/guest/Cargo.lock packages/weighted-math/zkvm/Cargo.lock packages/weighted-math/zkvm/methods/guest/Cargo.lock \
+  third-party/lez-programs/Cargo.lock third-party/lez-programs/programs/{token,ata}/{Cargo.toml,core/Cargo.toml,methods/guest/Cargo.toml,methods/guest/Cargo.lock}; do
   mkdir -p "$fixture/$(dirname "$file")"
   cp "$root/$file" "$fixture/$file"
 done
@@ -35,7 +36,24 @@ if bash "$fixture/verify/check-pins.sh" > "$fixture/output" 2>&1; then
 fi
 grep -q 'actor LEZ lock revision differs in methods/Cargo.lock' "$fixture/output"
 cp "$root/methods/Cargo.lock" "$fixture/methods/Cargo.lock"
-for entry in methods/Cargo.lock:risc0-zkvm methods/Cargo.lock:risc0-build packages/weighted-math/zkvm/Cargo.lock:risc0-zkvm packages/weighted-math/zkvm/methods/guest/Cargo.lock:risc0-zkvm; do
+for file in third-party/lez-programs/programs/{token,ata}/methods/guest/{Cargo.toml,Cargo.lock}; do
+  python3 - "$fixture/$file" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace('347821138182b9daf09b5a8472ef003d959f51b2', '0' * 40))
+PY
+  if bash "$fixture/verify/check-pins.sh" > "$fixture/output" 2>&1; then
+    printf 'actor-pins: accepted a different LEZ revision in %s\n' "$file" >&2; exit 1
+  fi
+  case "$file" in
+    *.toml) grep -Fq "actor LEZ revision differs in $file" "$fixture/output" ;;
+    *.lock) grep -Fq "actor LEZ lock revision differs in $file" "$fixture/output" ;;
+  esac
+  cp "$root/$file" "$fixture/$file"
+done
+for entry in methods/Cargo.lock:risc0-zkvm methods/Cargo.lock:risc0-build packages/weighted-math/zkvm/Cargo.lock:risc0-zkvm packages/weighted-math/zkvm/methods/guest/Cargo.lock:risc0-zkvm \
+  third-party/lez-programs/Cargo.lock:risc0-build third-party/lez-programs/programs/{token,ata}/methods/guest/Cargo.lock:risc0-zkvm; do
   lock="${entry%:*}"
   package="${entry#*:}"
   python3 - "$fixture/$lock" "$package" <<'PY'

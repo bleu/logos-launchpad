@@ -31,16 +31,7 @@ fn weighted_accuracy_and_vault_overflow_rejections_preserve_state_and_nonce() {
         "MathAccuracy",
     );
 
-    let mut overflow = state.with_public_accounts([account(
-        holding(pool, COLLATERAL),
-        borsh::to_vec(&TokenState::Holding {
-            definition: COLLATERAL,
-            owner: pool,
-            kind: TokenKind::Fungible,
-            balance: u128::MAX,
-        })
-        .unwrap(),
-    )]);
+    let mut overflow = state.with_public_accounts([token_holding(pool, COLLATERAL, u128::MAX)]);
     fixed_rejected(
         &mut overflow,
         pool,
@@ -59,16 +50,7 @@ fn weighted_output_credit_failure_rolls_back_input_records_and_nonce() {
     let key = PublicAccountSecret::new([23; 32]);
     let buyer = public_account_id(&key);
     let (state, pool) = weighted_state(buyer);
-    let mut state = state.with_public_accounts([account(
-        holding(buyer, LAUNCH),
-        borsh::to_vec(&TokenState::Holding {
-            definition: LAUNCH,
-            owner: buyer,
-            kind: TokenKind::Fungible,
-            balance: u128::MAX,
-        })
-        .unwrap(),
-    )]);
+    let mut state = state.with_public_accounts([token_holding(buyer, LAUNCH, u128::MAX)]);
     let before = fixed_pool(&state, pool);
     fixed_rejected(
         &mut state,
@@ -79,7 +61,7 @@ fn weighted_output_credit_failure_rolls_back_input_records_and_nonce() {
             amount_in: 50,
             min_amount_out: 324,
         },
-        "Overflow",
+        "balance overflow",
     );
     assert_eq!(balance(&state, buyer, COLLATERAL), 2_000);
     assert_eq!(balance(&state, buyer, LAUNCH), u128::MAX);
@@ -160,6 +142,66 @@ fn fixed_price_buys_deduct_live_fees_before_pricing_and_collect_to_current_treas
     let before = state.clone();
     fixed_execute_at(&mut state, pool, &key, CollectFees, 200_001).unwrap();
     assert!(state == before, "zero-fee retry changed runtime state");
+}
+
+#[test]
+fn fixed_price_first_buy_requires_a_declared_credit_destination() {
+    use lee::error::{InvalidProgramBehaviorError, LeeError};
+    use lee_core::execution_state::ExecutionError;
+
+    let mut env = fixed_factory_env(Some(200), factory_core::CreatorAllocationRelease::AfterEnd);
+    let buyer = env.creator();
+    let output = holding(buyer, env.launch);
+    assert!(env.state.get_account_by_id_ref(output.account_id).is_none());
+    let transaction = fixed_transaction(
+        &env.state,
+        env.pool,
+        &env.key,
+        lbp_core::Message::BuyExactInput {
+            membership: Some(env.path.clone()),
+            amount_in: 101,
+            min_amount_out: 64,
+            now: 100,
+        },
+    );
+    assert!(
+        transaction
+            .message
+            .admission_evidence
+            .contains(&holding_evidence(buyer, env.launch))
+    );
+    let mut incomplete = transaction.message.clone();
+    incomplete.public_context.actors.remove(&output).unwrap();
+    let witnesses = test_witnesses(&incomplete, &[&env.key]);
+    let before = env.state.clone();
+    let rejected = env.state.transition_from_public_transaction(
+        &PublicTransaction::new(incomplete, witnesses),
+        1,
+        100_000,
+    );
+    assert!(
+        matches!(rejected, Err(LeeError::InvalidProgramBehavior(InvalidProgramBehaviorError::Execution(
+            ExecutionError::UndeclaredActor { actor }
+        ))) if actor == output),
+        "{rejected:?}"
+    );
+    assert!(env.state == before);
+
+    env.state
+        .transition_from_public_transaction(&transaction, 1, 100_000)
+        .unwrap();
+    assert_eq!(balance(&env.state, buyer, env.launch), 64);
+    assert_eq!(balance(&env.state, buyer, COLLATERAL), 899);
+    let sale = fixed_pool(&env.state, env.pool);
+    assert_eq!(
+        (
+            sale.remaining_inventory,
+            sale.recorded_collateral,
+            sale.accrued_fees
+        ),
+        (736, 97, 4)
+    );
+    assert_eq!(env.state.publications_from(0).count(), 0);
 }
 
 #[test]
@@ -358,13 +400,11 @@ fn fixed_price_output_transfer_failure_rolls_back_input_and_nonce() {
     let (state, pool) = fixed_state(buyer, None);
     let mut state = state.with_public_accounts([account(
         holding(buyer, LAUNCH),
-        borsh::to_vec(&TokenState::Holding {
-            definition: COLLATERAL,
-            owner: buyer,
-            kind: TokenKind::Fungible,
+        TokenState::Holding(TokenHolding {
+            definition_id: COLLATERAL,
             balance: 0,
         })
-        .unwrap(),
+        .encode(),
     )]);
     fixed_rejected(
         &mut state,
@@ -376,7 +416,7 @@ fn fixed_price_output_transfer_failure_rolls_back_input_and_nonce() {
             min_amount_out: 2,
             now: 100,
         },
-        "WrongDefinition",
+        "account already holds another token state",
     );
     assert_eq!(balance(&state, buyer, COLLATERAL), 2_000);
     assert_eq!(balance(&state, pool, COLLATERAL), 41);
@@ -554,7 +594,7 @@ fn exact_output_buy_executes_real_curve_and_token_guests() {
     message
         .public_context
         .actors
-        .insert(Actor::new(alice, TOKEN_PROGRAM_ACCOUNT_ID), Authority::None);
+        .insert(ata_actor(alice), Authority::None);
     let witnesses = test_witnesses(&message, &[&alice_key]);
     let transaction = PublicTransaction::new(message, witnesses);
     let rejected = state.transition_from_public_transaction(&transaction, 1, 1_000);
@@ -563,7 +603,7 @@ fn exact_output_buy_executes_real_curve_and_token_guests() {
     );
     assert!(
         state == before,
-        "buy without the token grant changed runtime state"
+        "buy without the ATA signer grant changed runtime state"
     );
 
     buy(&mut state, pool, &alice_key, 200).unwrap();

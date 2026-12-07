@@ -28,7 +28,7 @@ fn fixture() -> (PoolAccount, Config) {
         .unwrap(),
     };
     let config = Config::decode(
-        curve_core::handle(&namespace_input)
+        curve_core::handle(&namespace_input, id(8))
             .unwrap()
             .post_state
             .as_ref()
@@ -248,7 +248,10 @@ fn saved_trade_and_settlement_replies_reject_malformed_policies_before_effects()
                         pre_state: borsh::to_vec(&pending).unwrap().into(),
                         message: vec![],
                     };
-                    assert_eq!(crate::handle(&input).err(), Some(expected));
+                    assert_eq!(
+                        crate::handle(&input, state.factory_program_id).err(),
+                        Some(expected)
+                    );
                     assert_eq!(pending.finish(receiver, None).err(), Some(expected));
                 }
             }

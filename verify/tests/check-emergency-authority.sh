@@ -3,6 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
+source verify/token-ata-fixtures.env
 
 missing_authority() {
   local output status=0
@@ -67,6 +68,9 @@ valid_authority() {
 
 authority_cache() {
   local authority fixture output first_id='' current_id status=0
+  local LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT
+  LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$(< verify/fixtures/factory-program-account.hex)"
+  export LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT
   fixture="$(< "$root/crates/curve-core/tests/fixtures/emergency-authority.hex")"
   for authority in "$fixture" "${fixture:0:62}01"; do
     output="$(CURVE_EMERGENCY_AUTHORITY="$authority" RISC0_BUILD_LOCKED=1 cargo build --manifest-path methods/Cargo.toml --release --locked 2>&1)" || {

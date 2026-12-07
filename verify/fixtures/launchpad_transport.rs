@@ -161,31 +161,13 @@ impl FixtureTransport {
 
 #[allow(dead_code)]
 pub fn creator_role_state(role: Actor, factory: Actor, holder: AccountId) -> Vec<u8> {
-    let bootstrap = authority::handle(&ReceiveInput {
+    authority::handle(&ReceiveInput {
         receiver: role,
         from: Some(factory),
-        grants: [role].into(),
+        grants: [role, Actor::new(holder, role.program_account_id)].into(),
         pre_state: ActorState::empty(),
         message: borsh::to_vec(&authority::Message::BootstrapTransferOnly { authority: holder })
             .unwrap(),
-    })
-    .unwrap();
-    let consent = &bootstrap.sync_messages[0];
-    let accepted = authority::handle(&ReceiveInput {
-        receiver: consent.to,
-        from: Some(role),
-        grants: [consent.to].into(),
-        pre_state: ActorState::empty(),
-        message: consent.message.clone(),
-    })
-    .unwrap();
-    let install = &accepted.sync_messages[0];
-    authority::handle(&ReceiveInput {
-        receiver: install.to,
-        from: Some(consent.to),
-        grants: Default::default(),
-        pre_state: bootstrap.post_state.unwrap(),
-        message: install.message.clone(),
     })
     .unwrap()
     .post_state

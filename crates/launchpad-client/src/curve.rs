@@ -1,4 +1,6 @@
-use curve_core::{Config, Message as CurveInstruction, compute_config_pda, compute_pool_pda};
+use curve_core::{
+    Config, Message as CurveInstruction, compute_config_pda, compute_pool_pda, token_custody,
+};
 use factory_core::{
     FactoryState, Message as FactoryInstruction, compute_definition_pda, compute_escrow_pda,
     compute_factory_pda,
@@ -7,17 +9,14 @@ use lee::AccountId;
 use lee_core::account::Actor;
 use wallet::{WalletCore, WalletSequencerClient};
 
-use crate::invocation::{
-    FactoryPoolAddresses, associated_token_account, authority_actor, clock_actor, invocation,
-    token_actor,
-};
+use crate::invocation::{FactoryPoolAddresses, authority_actor, clock_actor, invocation};
 use crate::wallet_ops::read_actor_with_client;
 use crate::{
     BuyPolicy, ClientError, EndingPolicy, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale,
     GraduationHook, GraduationPolicy, MembershipPath, PausePolicy, PublicInvocation, Result,
-    TOKEN_PROGRAM_ACCOUNT_ID, TradeMode, quote_buy, quote_buy_with_collateral, quote_sell,
-    sale_buy_policy,
+    TradeMode, quote_buy, quote_buy_with_collateral, quote_sell, sale_buy_policy,
 };
+use token_custody::{ATA_PROGRAM_ACCOUNT_ID, ata_actor, token_actor};
 
 /// All creation terms are immutable. `now` is a clock lower bound, not a saved sale term.
 #[derive(Debug, Clone)]
@@ -76,11 +75,12 @@ pub(super) fn factory_pool_addresses(sale: FactorySale) -> FactoryPoolAddresses 
     }
 }
 
-pub(super) fn factory_actors(
+pub(super) fn curve_factory_invocation(
     sale: FactorySale,
     creator: AccountId,
-    treasury: Option<AccountId>,
-) -> Vec<Actor> {
+    signer_grants: Vec<Actor>,
+    instruction: FactoryInstruction,
+) -> PublicInvocation<FactoryInstruction> {
     let a = factory_pool_addresses(sale);
     let mint =
         factory_core::compute_mint_pda(sale.namespace, sale.factory_program_id, sale.launch_salt);
@@ -93,10 +93,7 @@ pub(super) fn factory_actors(
             ),
             curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
         ),
-        Actor::new(creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-        token_actor(mint),
-        token_actor(a.creator_escrow),
-        Actor::new(a.factory, sale.factory_program_id),
+        authority_actor(creator),
         Actor::new(creator, sale.factory_program_id),
         Actor::new(a.pool, sale.curve_program_id),
         Actor::new(a.factory, sale.curve_program_id),
@@ -107,26 +104,21 @@ pub(super) fn factory_actors(
         clock_actor(),
         token_actor(a.token_definition),
         token_actor(sale.collateral_definition),
-        token_actor(a.factory),
-        token_actor(a.pool),
-        token_actor(creator),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        ata_actor(mint),
+        ata_actor(a.creator_escrow),
+        ata_actor(a.factory),
+        ata_actor(a.pool),
     ];
-    for owner in [a.factory, a.pool, a.creator_escrow, mint, creator]
-        .into_iter()
-        .chain(treasury)
-    {
-        for definition in [a.token_definition, sale.collateral_definition] {
-            actors.push(token_actor(associated_token_account(owner, definition)));
-        }
+    if matches!(instruction, FactoryInstruction::CreateFactoryPool { .. }) {
+        actors.push(token_actor(mint));
     }
-    actors
-}
-
-pub(super) fn admit_factory_accounts<I>(
-    mut call: PublicInvocation<I>,
-    sale: FactorySale,
-) -> PublicInvocation<I> {
-    let a = factory_pool_addresses(sale);
+    let mut call = invocation(
+        Actor::new(a.factory, sale.factory_program_id),
+        actors,
+        signer_grants,
+        instruction,
+    );
     for seed in [
         factory_core::compute_factory_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_curve_creator_role_seed(sale.namespace, sale.launch_salt),
@@ -149,26 +141,12 @@ pub(super) fn admit_factory_accounts<I>(
                 sale.collateral_definition,
                 a.factory,
             ),
-        );
-    for actor in call.actors.clone() {
-        if actor.program_account_id != TOKEN_PROGRAM_ACCOUNT_ID {
-            continue;
-        }
-        for owner in [
-            a.factory,
-            a.pool,
-            a.creator_escrow,
-            factory_core::compute_mint_pda(
-                sale.namespace,
-                sale.factory_program_id,
-                sale.launch_salt,
-            ),
-        ] {
-            for definition in [a.token_definition, sale.collateral_definition] {
-                if actor.account_id == associated_token_account(owner, definition) {
-                    call = call.with_holding(owner, definition);
-                }
-            }
+        )
+        .with_ata_holding(mint, a.token_definition)
+        .with_ata_holding(a.creator_escrow, a.token_definition);
+    for owner in [a.factory, a.pool, creator] {
+        for definition in [a.token_definition, sale.collateral_definition] {
+            call = call.with_ata_holding(owner, definition);
         }
     }
     call
@@ -187,7 +165,9 @@ pub fn build_create_sale_invocation(
     request: CreateSaleRequest,
 ) -> Result<PublicInvocation<FactoryInstruction>> {
     request.total_supply()?;
-    if request.per_block_token_limit == Some(0) {
+    if request.per_block_token_limit == Some(0)
+        || !(1..=token_custody::token::MAX_NAME_LEN).contains(&request.name.len())
+    {
         return Err(factory_core::Error::InvalidTerms.into());
     }
     factory_core::validate_curve_parameters(
@@ -208,43 +188,38 @@ pub fn build_create_sale_invocation(
         .buy_policy
         .validate_binding(sale.namespace.value(), a.pool.value())
         .map_err(|_| ClientError::FactoryPolicy(factory_core::Error::InvalidTerms))?;
-    Ok(admit_factory_accounts(
-        invocation(
-            Actor::new(a.factory, sale.factory_program_id),
-            factory_actors(sale, creator, None),
-            vec![authority_actor(creator)],
-            FactoryInstruction::CreateFactoryPool {
-                buy_policy: request.buy_policy,
-                pause_policy: request.pause_policy,
-                ending_policy: request.ending_policy,
-                trade_mode: request.trade_mode as u8,
-                sell_fee_bps: request.sell_fee_bps,
-                per_block_token_limit: request.per_block_token_limit,
-                graduation_hook_program_id: request.graduation_hook.as_ref().map(|h| h.program_id),
-                graduation_hook_configuration: request
-                    .graduation_hook
-                    .map_or_else(Vec::new, |h| h.configuration),
-                namespace: sale.namespace,
-                launch_salt: sale.launch_salt,
-                name: request.name,
-                uri: request.uri,
-                sale_reserve: request.sale_reserve,
-                graduation_reserve: request.graduation_reserve,
-                graduation_policy: request.graduation_policy,
-                creator_allocation: request.creator_allocation,
-                virtual_token_reserve: request.virtual_token_reserve,
-                virtual_collateral_reserve: request.virtual_collateral_reserve,
-                end_timestamp: request.end_timestamp,
-                curve_program_id: sale.curve_program_id,
-                collateral_definition_id: sale.collateral_definition,
-                creator,
-                now: request.now,
-            },
-        ),
+    Ok(curve_factory_invocation(
         sale,
-    )
-    .with_holding(creator, a.token_definition)
-    .with_holding(creator, sale.collateral_definition))
+        creator,
+        vec![authority_actor(creator)],
+        FactoryInstruction::CreateFactoryPool {
+            buy_policy: request.buy_policy,
+            pause_policy: request.pause_policy,
+            ending_policy: request.ending_policy,
+            trade_mode: request.trade_mode as u8,
+            sell_fee_bps: request.sell_fee_bps,
+            per_block_token_limit: request.per_block_token_limit,
+            graduation_hook_program_id: request.graduation_hook.as_ref().map(|h| h.program_id),
+            graduation_hook_configuration: request
+                .graduation_hook
+                .map_or_else(Vec::new, |h| h.configuration),
+            namespace: sale.namespace,
+            launch_salt: sale.launch_salt,
+            name: request.name,
+            uri: request.uri,
+            sale_reserve: request.sale_reserve,
+            graduation_reserve: request.graduation_reserve,
+            graduation_policy: request.graduation_policy,
+            creator_allocation: request.creator_allocation,
+            virtual_token_reserve: request.virtual_token_reserve,
+            virtual_collateral_reserve: request.virtual_collateral_reserve,
+            end_timestamp: request.end_timestamp,
+            curve_program_id: sale.curve_program_id,
+            collateral_definition_id: sale.collateral_definition,
+            creator,
+            now: request.now,
+        },
+    ))
 }
 
 pub fn build_set_factory_paused_invocation(
@@ -252,45 +227,11 @@ pub fn build_set_factory_paused_invocation(
     creator: AccountId,
     paused: bool,
 ) -> PublicInvocation<FactoryInstruction> {
-    let a = factory_pool_addresses(sale);
-    admit_factory_accounts(
-        invocation(
-            Actor::new(a.factory, sale.factory_program_id),
-            factory_actors(sale, creator, None),
-            vec![authority_actor(creator)],
-            FactoryInstruction::SetPaused { creator, paused },
-        ),
+    curve_factory_invocation(
         sale,
-    )
-}
-
-pub fn build_set_curve_paused_invocation(
-    namespace: AccountId,
-    curve: AccountId,
-    pool: AccountId,
-    owner: AccountId,
-    paused: bool,
-) -> PublicInvocation<CurveInstruction> {
-    invocation(
-        Actor::new(owner, curve),
-        vec![
-            Actor::new(pool, curve),
-            Actor::new(
-                curve_core::compute_pool_owner_role(namespace, pool, curve),
-                curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-            ),
-            Actor::new(owner, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            clock_actor(),
-        ],
-        vec![Actor::new(owner, curve), authority_actor(owner)],
-        CurveInstruction::Execute {
-            pool,
-            instruction: Box::new(CurveInstruction::SetPaused { paused }),
-        },
-    )
-    .with_pda(
-        curve,
-        curve_core::compute_pool_owner_role_seed(namespace, pool),
+        creator,
+        vec![authority_actor(creator)],
+        FactoryInstruction::SetPaused { creator, paused },
     )
 }
 
@@ -300,38 +241,26 @@ pub fn build_withdraw_factory_proceeds_invocation(
     treasury: AccountId,
     now: u64,
 ) -> PublicInvocation<FactoryInstruction> {
-    let a = factory_pool_addresses(sale);
-    admit_factory_accounts(
-        invocation(
-            Actor::new(a.factory, sale.factory_program_id),
-            factory_actors(sale, creator, Some(treasury)),
-            vec![authority_actor(creator)],
-            FactoryInstruction::WithdrawFactoryProceeds { creator, now },
-        ),
+    curve_factory_invocation(
         sale,
+        creator,
+        vec![authority_actor(creator)],
+        FactoryInstruction::WithdrawFactoryProceeds { creator, now },
     )
-    .with_holding(creator, a.token_definition)
-    .with_holding(creator, sale.collateral_definition)
-    .with_holding(treasury, a.token_definition)
-    .with_holding(treasury, sale.collateral_definition)
+    .with_ata_holding(treasury, sale.collateral_definition)
 }
+
 pub fn build_claim_creator_allocation_invocation(
     sale: FactorySale,
     creator: AccountId,
     now: u64,
 ) -> PublicInvocation<FactoryInstruction> {
-    let a = factory_pool_addresses(sale);
-    admit_factory_accounts(
-        invocation(
-            Actor::new(a.factory, sale.factory_program_id),
-            factory_actors(sale, creator, None),
-            vec![authority_actor(creator)],
-            FactoryInstruction::ClaimCreatorAllocation { creator, now },
-        ),
+    curve_factory_invocation(
         sale,
+        creator,
+        vec![authority_actor(creator)],
+        FactoryInstruction::ClaimCreatorAllocation { creator, now },
     )
-    .with_holding(creator, a.token_definition)
-    .with_holding(creator, sale.collateral_definition)
 }
 
 fn trade_invocation(
@@ -340,27 +269,24 @@ fn trade_invocation(
     instruction: CurveInstruction,
 ) -> PublicInvocation<CurveInstruction> {
     let a = factory_pool_addresses(sale);
-    let mut actors = vec![
-        Actor::new(a.pool, sale.curve_program_id),
-        Actor::new(
-            compute_config_pda(sale.namespace, sale.curve_program_id),
-            sale.curve_program_id,
-        ),
-        token_actor(participant),
-        token_actor(a.pool),
-        clock_actor(),
-    ];
-    for owner in [participant, a.pool] {
-        for definition in [a.token_definition, sale.collateral_definition] {
-            actors.push(token_actor(associated_token_account(owner, definition)));
-        }
-    }
     let mut call = invocation(
         Actor::new(participant, sale.curve_program_id),
-        actors,
+        vec![
+            Actor::new(a.pool, sale.curve_program_id),
+            Actor::new(
+                compute_config_pda(sale.namespace, sale.curve_program_id),
+                sale.curve_program_id,
+            ),
+            ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+            ata_actor(participant),
+            ata_actor(a.pool),
+            token_actor(a.token_definition),
+            token_actor(sale.collateral_definition),
+            clock_actor(),
+        ],
         vec![
             Actor::new(participant, sale.curve_program_id),
-            token_actor(participant),
+            ata_actor(participant),
         ],
         CurveInstruction::Execute {
             pool: a.pool,
@@ -369,7 +295,7 @@ fn trade_invocation(
     );
     for owner in [participant, a.pool] {
         for definition in [a.token_definition, sale.collateral_definition] {
-            call = call.with_holding(owner, definition);
+            call = call.with_ata_holding(owner, definition);
         }
     }
     call
@@ -590,10 +516,10 @@ pub(crate) fn validate_factory_pool(
         || state.token1_definition_id != sale.collateral_definition
         || state.owner != a.factory
         || state.owner_program
-            != Some((
+            != (
                 sale.factory_program_id,
                 *factory_core::compute_factory_seed(sale.namespace, sale.launch_salt).as_bytes(),
-            ))
+            )
         || state.buy_policy != factory.buy_policy
         || state.trade_control.policy() != factory.pause_policy
         || state.pool.ending_policy != factory.ending_policy
@@ -656,14 +582,13 @@ pub fn build_collect_fees_invocation(
         Actor::new(pool, curve),
         vec![
             Actor::new(compute_config_pda(namespace, curve), curve),
-            token_actor(pool),
+            ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+            ata_actor(pool),
             token_actor(collateral),
-            token_actor(associated_token_account(pool, collateral)),
-            token_actor(associated_token_account(treasury, collateral)),
         ],
         vec![],
         CurveInstruction::CollectFees,
     )
-    .with_holding(pool, collateral)
-    .with_holding(treasury, collateral)
+    .with_ata_holding(pool, collateral)
+    .with_ata_holding(treasury, collateral)
 }

@@ -2,10 +2,7 @@ use factory_core::{FactoryState, Message as FactoryInstruction};
 use lee::AccountId;
 use lee_core::account::Actor;
 
-use crate::curve::{
-    admit_factory_accounts, factory_actors, factory_pool_addresses, validate_factory_state,
-};
-use crate::invocation::{associated_token_account, invocation, token_actor};
+use crate::curve::{curve_factory_invocation, factory_pool_addresses, validate_factory_state};
 use crate::lbp::{lbp_addresses, lbp_setup_invocation, validate_lbp_factory_state};
 use crate::{ClientError, FactorySale, LbpSale, PublicInvocation, Result};
 
@@ -41,19 +38,14 @@ pub fn build_graduation_invocation(
                 .as_ref()
                 .ok_or(ClientError::GraduationNotConfigured)?;
             let a = factory_pool_addresses(sale);
-            let call = admit_factory_accounts(
-                invocation(
-                    Actor::new(a.factory, sale.factory_program_id),
-                    factory_actors(sale, creator_hint, Some(treasury)),
-                    vec![],
-                    FactoryInstruction::ExecuteGraduationHook {
-                        creator_hint: Some(creator_hint),
-                    },
-                ),
+            let call = curve_factory_invocation(
                 sale,
-            )
-            .with_holding(creator_hint, a.token_definition)
-            .with_holding(creator_hint, sale.collateral_definition);
+                creator_hint,
+                vec![],
+                FactoryInstruction::ExecuteGraduationHook {
+                    creator_hint: Some(creator_hint),
+                },
+            );
             (
                 call,
                 a.factory,
@@ -91,17 +83,12 @@ pub fn build_graduation_invocation(
         }
     };
     let custody = factory_core::compute_graduation_pda(hook.program_id, factory);
-    call.actors.push(Actor::new(custody, hook.program_id));
-    call.actors.push(token_actor(custody));
-    for owner in [custody, treasury] {
-        for token in [definition, collateral] {
-            call.actors
-                .push(token_actor(associated_token_account(owner, token)));
-            call = call.with_holding(owner, token);
-        }
+    call = call
+        .with_actor(Actor::new(custody, hook.program_id))
+        .with_ata_holding(treasury, collateral);
+    for asset in [definition, collateral] {
+        call = call.with_ata_holding(custody, asset);
     }
-    let mut seen = std::collections::HashSet::new();
-    call.actors.retain(|actor| seen.insert(*actor));
     Ok(call.with_pda(
         hook.program_id,
         factory_core::compute_graduation_seed(factory),

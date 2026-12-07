@@ -1,9 +1,13 @@
+use curve_core::token_custody::{
+    ata_actor, holding_address,
+    token::{InitialHoldingGrant, TokenDefinition, TokenHolding, TokenState},
+    token_actor,
+};
 use factory_core::*;
 use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, StateReply},
 };
-use lez_compat_core::token::{TokenKind, TokenState};
 fn id(n: u8) -> AccountId {
     AccountId::new([n; 32])
 }
@@ -125,24 +129,36 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
     let mut input = ReceiveInput {
         receiver: Actor::new(compute_factory_pda(id(40), id(7), [3; 32]), id(7)),
         from: None,
-        grants: [Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID)].into(),
+        grants: [
+            Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID),
+            ata_actor(id(42)),
+        ]
+        .into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&message).unwrap(),
     };
     let mut response = handle(&input).unwrap();
-    let mint = response.sync_messages[1].clone();
-    let config = curve_core::handle(&ReceiveInput {
-        receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
-        from: Some(Actor::new(id(40), id(6))),
-        grants: Default::default(),
-        pre_state: vec![].into(),
-        message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
-            namespace: id(40),
-            protocol_fee_bps: 100,
-            treasury: id(44),
-        })
-        .unwrap(),
-    })
+    let mint = response
+        .sync_messages
+        .iter()
+        .find(|call| call.to == input.receiver)
+        .unwrap()
+        .clone();
+    let config = curve_core::handle(
+        &ReceiveInput {
+            receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
+            from: Some(Actor::new(id(40), id(6))),
+            grants: Default::default(),
+            pre_state: vec![].into(),
+            message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
+                namespace: id(40),
+                protocol_fee_bps: 100,
+                treasury: id(44),
+            })
+            .unwrap(),
+        },
+        input.receiver.program_account_id,
+    )
     .unwrap()
     .post_state
     .unwrap()
@@ -172,13 +188,24 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
         })
         .unwrap();
     }
-    assert!(response.sync_messages.is_empty());
-    let state = handle(&ReceiveInput {
+    let prepared = handle(&ReceiveInput {
         receiver: mint.to,
         from: Some(input.receiver),
         grants: mint.grants,
         pre_state: response.post_state.unwrap(),
         message: mint.message,
+    })
+    .unwrap();
+    let raw = prepared.sync_messages.last().unwrap().to;
+    let state = handle(&ReceiveInput {
+        receiver: input.receiver,
+        from: Some(raw),
+        grants: [raw].into(),
+        pre_state: prepared.post_state.unwrap(),
+        message: borsh::to_vec(&InitialHoldingGrant {
+            holding: raw.account_id,
+        })
+        .unwrap(),
     })
     .unwrap()
     .post_state
@@ -252,7 +279,7 @@ fn callback_accepts_only_the_saved_factory_and_canonical_custody() {
     let response = handle_adapter(&input).unwrap();
     assert_eq!(
         response.sync_messages.last().unwrap().to,
-        Actor::new(request().token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID)
+        token_actor(request().token_definition_id)
     );
 }
 #[test]
@@ -265,30 +292,12 @@ fn adapter_authenticates_token_reads_and_acknowledges_only_credited_canonical_cu
     input.from = Some(factory);
     input.message = borsh::to_vec(&AdapterMessage::Graduate { request: request() }).unwrap();
     let mut response = handle_adapter(&input).unwrap();
-    let definition = borsh::to_vec(&TokenState::Definition {
-        name: "Token".into(),
-        kind: TokenKind::Fungible,
-        supply: 1000,
-        metadata: None,
-    })
-    .unwrap();
+    let definition = definition().encode();
     for bytes in [
         definition.clone(),
         definition,
-        borsh::to_vec(&TokenState::Holding {
-            owner: input.receiver.account_id,
-            definition: request().token_definition_id,
-            kind: TokenKind::Fungible,
-            balance: 117,
-        })
-        .unwrap(),
-        borsh::to_vec(&TokenState::Holding {
-            owner: input.receiver.account_id,
-            definition: id(41),
-            kind: TokenKind::Fungible,
-            balance: 67,
-        })
-        .unwrap(),
+        holding(request().token_definition_id, 117).encode(),
+        holding(id(41), 67).encode(),
     ] {
         let source = response.sync_messages.last().unwrap().to;
         input.pre_state = response.post_state.unwrap();
@@ -373,12 +382,18 @@ fn token_reply(
 }
 
 fn definition() -> TokenState {
-    TokenState::Definition {
+    TokenState::Definition(TokenDefinition {
         name: "Token".into(),
-        kind: TokenKind::Fungible,
-        supply: 1000,
-        metadata: None,
-    }
+        total_supply: 1000,
+        authority: None,
+    })
+}
+
+fn holding(definition_id: AccountId, balance: u128) -> TokenState {
+    TokenState::Holding(TokenHolding {
+        definition_id,
+        balance,
+    })
 }
 
 #[test]
@@ -597,27 +612,9 @@ fn every_intent_checks_both_canonical_holdings_and_returns_its_exact_request_has
         ] {
             assert_eq!(
                 response.sync_messages[0].to,
-                Actor::new(
-                    lez_compat_core::token::holding_address(
-                        TOKEN_PROGRAM_ACCOUNT_ID,
-                        input.receiver.account_id,
-                        definition
-                    ),
-                    TOKEN_PROGRAM_ACCOUNT_ID
-                )
+                token_actor(holding_address(input.receiver.account_id, definition))
             );
-            let owner = input.receiver.account_id;
-            response = token_reply(
-                &mut input,
-                response,
-                TokenState::Holding {
-                    owner,
-                    definition,
-                    kind: TokenKind::Fungible,
-                    balance,
-                },
-            )
-            .unwrap();
+            response = token_reply(&mut input, response, holding(definition, balance)).unwrap();
         }
         let state = AdapterState::decode(response.post_state.as_ref().unwrap()).unwrap();
         assert_eq!(state.receipt, Some(request.clone()));
@@ -682,16 +679,10 @@ fn malformed_or_underfunded_holdings_fail_for_each_intent_without_a_receipt() {
             response = token_reply(&mut input, response, definition()).unwrap();
             response = token_reply(&mut input, response, definition()).unwrap();
             if side == 1 {
-                let owner = input.receiver.account_id;
                 response = token_reply(
                     &mut input,
                     response,
-                    TokenState::Holding {
-                        owner,
-                        definition: request.token_definition_id,
-                        kind: TokenKind::Fungible,
-                        balance: intent.amounts().0,
-                    },
+                    holding(request.token_definition_id, intent.amounts().0),
                 )
                 .unwrap();
             }
@@ -707,38 +698,32 @@ fn malformed_or_underfunded_holdings_fail_for_each_intent_without_a_receipt() {
             };
             let saved = response.post_state.clone().unwrap();
             let source = response.sync_messages[0].to;
-            for fault in 0..4 {
-                if fault == 3 && amount == 0 {
-                    continue;
-                }
-                let value = TokenState::Holding {
-                    owner: if fault == 0 {
-                        id(99)
-                    } else {
-                        input.receiver.account_id
-                    },
-                    definition: if fault == 1 { id(99) } else { definition },
-                    kind: TokenKind::Fungible,
-                    balance: if fault == 3 { amount - 1 } else { amount },
-                };
+            let wrong_actors = [
+                token_actor(holding_address(id(99), definition)),
+                Actor::new(source.account_id, id(99)),
+            ];
+            for actor in wrong_actors {
                 input.pre_state = saved.clone();
-                input.from = Some(if fault == 2 {
-                    Actor::new(id(99), TOKEN_PROGRAM_ACCOUNT_ID)
-                } else {
-                    source
-                });
+                input.from = Some(actor);
                 input.message = borsh::to_vec(&StateReply {
-                    state: borsh::to_vec(&value).unwrap().into(),
+                    state: holding(definition, amount).encode().into(),
                 })
                 .unwrap();
-                let Err(error) = handle_adapter(&input) else {
-                    panic!("invalid holding accepted");
-                };
-                if fault == 2 {
-                    assert_eq!(error, Error::Unauthorized);
-                } else {
-                    assert_eq!(error, Error::InvalidCustody);
-                }
+                assert!(matches!(handle_adapter(&input), Err(Error::Unauthorized)));
+            }
+            for bytes in [
+                holding(id(99), amount).encode(),
+                holding(definition, amount - 1).encode(),
+                self::definition().encode(),
+                vec![u8::MAX],
+            ] {
+                input.pre_state = saved.clone();
+                input.from = Some(source);
+                input.message = borsh::to_vec(&StateReply {
+                    state: bytes.into(),
+                })
+                .unwrap();
+                assert!(matches!(handle_adapter(&input), Err(Error::InvalidCustody)));
                 assert!(AdapterState::decode(&saved).unwrap().receipt.is_none());
             }
         }

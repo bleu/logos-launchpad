@@ -47,14 +47,16 @@ fn curve_payouts(
             ),
         ] {
             if amount != 0 {
-                response = transfer(
-                    response,
-                    factory.account_id,
-                    compute_factory_seed(state.namespace, state.launch_salt),
-                    definition,
-                    recipient,
-                    amount,
-                );
+                if recipient != factory.account_id {
+                    response = transfer_from_pda(
+                        response,
+                        factory.account_id,
+                        compute_factory_seed(state.namespace, state.launch_salt),
+                        definition,
+                        recipient,
+                        amount,
+                    );
+                }
                 effects.push(SettlementEffectV1::Payout {
                     definition: *definition.value(),
                     recipient: *recipient.value(),
@@ -100,10 +102,7 @@ pub(crate) fn begin_claim(input: &ReceiveInput, command: Message) -> Result<Resp
         &curve_core::Message::ReadState,
     )];
     if state.creator_allocation != 0 {
-        reads.push(holding_read(
-            state.creator_escrow_id,
-            state.token_definition_id,
-        ))
+        reads.push(ata_read(state.creator_escrow_id, state.token_definition_id));
     }
     state.pending = Some(Pending {
         command,
@@ -159,8 +158,8 @@ pub(crate) fn begin_settlement(input: &ReceiveInput, command: Message) -> Result
                 Actor::new(state.pool_id, state.curve_program_id),
                 &curve_core::Message::ReadState,
             ),
-            holding_read(input.receiver.account_id, state.token_definition_id),
-            holding_read(input.receiver.account_id, state.collateral_definition_id),
+            ata_read(input.receiver.account_id, state.token_definition_id),
+            ata_read(input.receiver.account_id, state.collateral_definition_id),
         ],
         values: vec![],
     });
@@ -179,22 +178,10 @@ pub(crate) fn begin_settlement(input: &ReceiveInput, command: Message) -> Result
             &AdapterMessage::ReadState,
         ));
     }
-    let response = state
-        .response()
-        .send_sync(
-            Actor::new(state.collateral_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-            &token::Message::Initialize {
-                owner: input.receiver.account_id,
-            },
-        )
-        .send_sync(
-            Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-            &token::Message::Initialize { owner: creator },
-        )
-        .send_sync(
-            Actor::new(state.collateral_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-            &token::Message::Initialize { owner: creator },
-        );
+    let response = state.response().send(create_holding(
+        input.receiver.account_id,
+        state.collateral_definition_id,
+    ));
     if is_hook {
         Ok(response.send_sync(
             Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID),
@@ -232,28 +219,26 @@ pub(super) fn finish_claim(
         .inclusion_bounds()
         .at_least;
     if state.creator_allocation != 0
-        && balance(
-            &values[1],
-            state.creator_escrow_id,
-            state.token_definition_id,
-        )? < state.creator_allocation
+        && ata_balance(&values[1], state.token_definition_id)? < state.creator_allocation
     {
         return Err(Error::InvalidCustody);
     }
     state.creator_allocation_claimed = true;
-    Ok(state.allocation_event(
-        transfer(
-            curve_core::with_time_bounds(state.response(), expiry, None)
-                .map_err(|_| Error::InvalidTerms)?,
+    let response = curve_core::with_time_bounds(state.response(), expiry, None)
+        .map_err(|_| Error::InvalidTerms)?;
+    let response = if creator == state.creator_escrow_id {
+        response
+    } else {
+        transfer_from_pda(
+            response,
             state.creator_escrow_id,
             compute_escrow_seed(state.namespace, state.launch_salt),
             state.token_definition_id,
             creator,
             state.creator_allocation,
-        ),
-        input.receiver.account_id,
-        creator,
-    ))
+        )
+    };
+    Ok(state.allocation_event(response, input.receiver.account_id, creator))
 }
 
 pub(super) fn finish_payout(
@@ -287,16 +272,8 @@ pub(super) fn finish_payout(
         .map_err(|_| Error::NotClosed)?
         .inclusion_bounds()
         .at_least;
-    let launch_balance = balance(
-        &values[1],
-        input.receiver.account_id,
-        state.token_definition_id,
-    )?;
-    let collateral_balance = balance(
-        &values[2],
-        input.receiver.account_id,
-        state.collateral_definition_id,
-    )?;
+    let launch_balance = ata_balance(&values[1], state.token_definition_id)?;
+    let collateral_balance = ata_balance(&values[2], state.collateral_definition_id)?;
     let (unsold, collateral_due) = match state.settlement_stage {
         SettlementStage::Unstarted => {
             state.settlement_stage = SettlementStage::Ready;
@@ -405,14 +382,8 @@ pub(super) fn finish_payout(
                     effects: vec![],
                 },
             ))
-            .send_sync(
-                Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::Initialize { owner: custody },
-            )
-            .send_sync(
-                Actor::new(state.collateral_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::Initialize { owner: custody },
-            ));
+            .send(create_holding(custody, state.token_definition_id))
+            .send(create_holding(custody, state.collateral_definition_id)));
     }
     let request = GraduationRequest {
         factory_program_id: input.receiver.program_account_id,

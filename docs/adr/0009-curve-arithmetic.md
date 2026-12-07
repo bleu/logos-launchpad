@@ -10,7 +10,7 @@ Virtual reserves set prices but cannot back withdrawals. Cap output by the match
 
 Factory curve sales can set a retained sell fee at creation. It defaults to zero. It retains collateral inside the pool and can increase `k`. This changes the fixed invariant specified in the curve proposal and needs Logos review. Namespace fees remain separate from reserves.
 
-Factory and direct pool quotes use current `k`. Retained sell collateral `r` increases it by `k_after = k_before + virtual_token_after * r`, with checked arithmetic. Namespace fees do not increase `k`. At zero retained sell-fee rate, `k == initial_k`. The virtual-reserve product stays at least current `k`; rounding can make that product decrease between trades.
+Curve pool quotes use current `k`. Retained sell collateral `r` increases it by `k_after = k_before + virtual_token_after * r`, with checked arithmetic. Namespace fees do not increase `k`. At zero retained sell-fee rate, `k == initial_k`. The virtual-reserve product stays at least current `k`; rounding can make that product decrease between trades.
 
 ## Reason and limits
 

@@ -268,7 +268,9 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
 mod tests {
     use super::*;
     use crate::{BuyPolicy, CreatorAllocationRelease, EndingPolicy, FixedPrice, TradeControl};
-    use lez_compat_core::token;
+    use curve_core::token_custody::{
+        ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address,
+    };
 
     fn id(n: u8) -> AccountId {
         AccountId::new([n; 32])
@@ -355,13 +357,10 @@ mod tests {
             .unwrap(),
         }
     }
-    fn token_calls(response: &Response) -> Vec<token::Message> {
-        response
-            .sync_messages
-            .iter()
-            .filter(|call| call.to.program_account_id == curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
-            .map(|call| borsh::from_slice(&call.message).unwrap())
-            .collect()
+    fn custody_calls(response: &Response) -> &[lee_core::program::SyncMessage] {
+        let (callback, calls) = response.sync_messages.split_last().unwrap();
+        assert_eq!(callback.to, applied(response).factory);
+        calls
     }
 
     #[test]
@@ -408,11 +407,7 @@ mod tests {
                     let receipt = applied(&response);
                     assert_eq!(receipt.eligible, eligible);
                     assert_eq!(receipt.payouts, payouts);
-                    let mut expected = vec![token::Message::Transfer {
-                        definition: id(42),
-                        recipient: id(43),
-                        amount: 2,
-                    }];
+                    let mut expected = vec![(id(43), id(42), 2)];
                     for (recipient, amounts) in [
                         (id(50), payouts.creator),
                         (
@@ -425,22 +420,60 @@ mod tests {
                             (id(42), amounts.collateral),
                         ] {
                             if amount != 0 {
-                                expected.push(token::Message::Transfer {
-                                    definition,
-                                    recipient,
-                                    amount,
-                                });
+                                expected.push((recipient, definition, amount));
                             }
                         }
                     }
-                    assert_eq!(token_calls(&response), expected);
+                    let (pairs, remainder) = custody_calls(&response).as_chunks::<2>();
+                    assert!(remainder.is_empty());
+                    assert_eq!(pairs.len(), expected.len());
+                    for ([create, transfer], (recipient, definition, amount)) in
+                        pairs.iter().zip(expected)
+                    {
+                        assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+                        assert_eq!(transfer.to, ata_actor(receiver.account_id));
+                        assert!(create.grants.is_empty());
+                        assert!(create.pda_seeds.is_empty());
+                        assert!(transfer.grants.is_empty());
+                        assert_eq!(
+                            transfer.pda_seeds,
+                            [compute_pool_pda_seed(
+                                state.namespace,
+                                state.token_definition_id,
+                                state.collateral_definition_id,
+                                state.factory_owner,
+                            )]
+                            .into()
+                        );
+                        assert_eq!(
+                            borsh::from_slice::<ata::Message>(&create.message).unwrap(),
+                            ata::Message::Create {
+                                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                                owner: recipient,
+                                definition,
+                            }
+                        );
+                        assert_eq!(
+                            borsh::from_slice::<ata::Message>(&transfer.message).unwrap(),
+                            ata::Message::Transfer {
+                                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                                definition,
+                                to: holding_address(recipient, definition),
+                                amount,
+                            }
+                        );
+                    }
                     let pending: AwaitFactoryFinalize =
                         borsh::from_slice(response.post_state.as_ref().unwrap()).unwrap();
                     assert_eq!(
                         pending.state.settlement_progress,
                         SettlementProgress::Unselected
                     );
-                    let done = crate::handle(&finalize(&response, receiver, &receipt)).unwrap();
+                    let done = crate::handle(
+                        &finalize(&response, receiver, &receipt),
+                        state.factory_program_id,
+                    )
+                    .unwrap();
                     let final_state =
                         PoolAccount::decode(done.post_state.as_ref().unwrap()).unwrap();
                     assert_eq!(final_state.remaining_inventory, 790);
@@ -493,7 +526,7 @@ mod tests {
             let mut input = finalize(&response, receiver, &pending.receipt);
             input.pre_state = borsh::to_vec(&pending).unwrap().into();
             assert_eq!(
-                crate::handle(&input).err(),
+                crate::handle(&input, state.factory_program_id).err(),
                 Some(if case == 1 {
                     Error::Unauthorized
                 } else {
@@ -509,7 +542,10 @@ mod tests {
         ] {
             let mut input = finalize(&response, receiver, &receipt);
             input.from = from;
-            assert_eq!(crate::handle(&input).err(), Some(Error::Unauthorized));
+            assert_eq!(
+                crate::handle(&input, state.factory_program_id).err(),
+                Some(Error::Unauthorized)
+            );
         }
     }
 
@@ -533,9 +569,13 @@ mod tests {
                 state.close_time_bound().unwrap(),
             )
             .unwrap();
-            assert!(token_calls(&response).is_empty());
+            assert!(custody_calls(&response).is_empty());
             let receipt = applied(&response);
-            let done = crate::handle(&finalize(&response, receiver, &receipt)).unwrap();
+            let done = crate::handle(
+                &finalize(&response, receiver, &receipt),
+                state.factory_program_id,
+            )
+            .unwrap();
             let state = PoolAccount::decode(done.post_state.as_ref().unwrap()).unwrap();
             assert_eq!(state.settlement_progress, SettlementProgress::Graduated);
             assert_eq!(
@@ -571,7 +611,10 @@ mod tests {
                     continue;
                 }
                 input.message = borsh::to_vec(&message).unwrap();
-                assert_eq!(crate::handle(&input).err(), Some(Error::InvalidTerms));
+                assert_eq!(
+                    crate::handle(&input, state.factory_program_id).err(),
+                    Some(Error::InvalidTerms)
+                );
             }
         }
     }
@@ -657,7 +700,10 @@ mod tests {
                             pre_state: borsh::to_vec(&state).unwrap().into(),
                             message: borsh::to_vec(&message).unwrap(),
                         };
-                        assert_eq!(crate::handle(&input).err(), Some(Error::InvalidTerms));
+                        assert_eq!(
+                            crate::handle(&input, state.factory_program_id).err(),
+                            Some(Error::InvalidTerms)
+                        );
                     }
                     assert_eq!(
                         plan(&state, SettlementRoute::Manual).err(),

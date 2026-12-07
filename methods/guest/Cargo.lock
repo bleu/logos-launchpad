@@ -256,6 +256,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d3fb67a6e08acf24fdeccbac2cb6ac4305825bd1f117462e0e6f2f193345ad56"
 
 [[package]]
+name = "ata_core"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "lee_core",
+ "risc0-zkvm",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -580,6 +589,7 @@ dependencies = [
 name = "curve-core"
 version = "0.1.0"
 dependencies = [
+ "ata_core",
  "borsh",
  "clock_core",
  "eligibility-policy",
@@ -588,6 +598,7 @@ dependencies = [
  "pool",
  "risc0-zkvm",
  "sale-policy",
+ "token_core",
 ]
 
 [[package]]
@@ -742,10 +753,10 @@ name = "distribution-adapter"
 version = "0.1.0"
 dependencies = [
  "borsh",
+ "curve-core",
  "factory-core",
  "integer-math",
  "lee_core",
- "lez-compat-core",
  "risc0-zkvm",
  "serde",
 ]
@@ -1178,9 +1189,9 @@ dependencies = [
  "factory-core",
  "lbp-core",
  "lee_core",
- "lez-compat-core",
  "private-flow-core",
  "risc0-zkvm",
+ "token_program",
 ]
 
 [[package]]
@@ -1225,12 +1236,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "lez-authority-core"
+version = "0.2.0"
+dependencies = [
+ "borsh",
+ "lee_core",
+]
+
+[[package]]
 name = "lez-compat-core"
 version = "0.1.0"
 dependencies = [
  "borsh",
  "clock_core",
  "lee_core",
+ "lez-authority-core",
  "risc0-zkvm",
 ]
 
@@ -2124,6 +2144,25 @@ name = "tinyvec_macros"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1f3ccbac311fea05f86f61904b462b55fb3df8837a366dfc601a0161d0532f20"
+
+[[package]]
+name = "token_core"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "lee_core",
+ "risc0-zkvm",
+ "serde",
+]
+
+[[package]]
+name = "token_program"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "lee_core",
+ "token_core",
+]
 
 [[package]]
 name = "toml_datetime"

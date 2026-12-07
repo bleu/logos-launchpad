@@ -2,7 +2,6 @@
 
 pub mod authority;
 pub mod clock;
-pub mod token;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
@@ -12,9 +11,6 @@ pub enum Error {
     Unauthorized,
     AlreadyInitialized,
     WrongAccount,
-    WrongDefinition,
-    InsufficientBalance,
     Overflow,
-    InvalidNft,
     Renounced,
 }

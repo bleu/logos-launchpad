@@ -1,14 +1,15 @@
 use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
 use curve_core::Message;
 use launchpad_client::{
-    ClientError, NamespaceAction, ProgramHandle, WriteTransport, load_curve_config,
-    submit_namespace_action,
+    AdminHandover, ClientError, NamespaceAction, NamespaceHandoverAction, ProgramHandle,
+    WriteTransport, load_curve_config, submit_namespace_action, submit_namespace_handover,
 };
 use lee::{
     AccountId, SignedTransaction as _, V03State, authenticate_transaction_at_head,
-    signature::{PublicAccountSecret, initial_key, public_account_id},
+    signature::{PublicAccountSecret, public_account_id},
 };
-use lee_core::account::Actor;
+use lee_core::{account::Actor, execution_state::Authority};
+use lez_compat_core::authority::Message as RoleInstruction;
 use wallet::WalletSequencerClient;
 
 #[allow(dead_code)]
@@ -232,7 +233,7 @@ async fn renunciation_sends_the_selected_namespace_with_the_admin_signature() {
     .unwrap();
 
     assert_eq!(receipt.transaction_hash, hash);
-    assert_eq!(receipt.new_admin, None);
+    assert_eq!(receipt.admin_handover, None);
     let LeeTransaction::Public(tx) = submitted(&transport, hash).await else {
         panic!("expected a public transaction");
     };
@@ -246,78 +247,120 @@ async fn renunciation_sends_the_selected_namespace_with_the_admin_signature() {
 }
 
 #[tokio::test]
-async fn admin_transfer_rejects_a_mismatched_initial_key_without_sending() {
+async fn each_handover_step_uses_only_its_own_signer_and_reports_its_outcome() {
+    let program = curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
+    let image = programs::clock();
+    let namespace = AccountId::new([5; 32]);
+    let curve = AccountId::new([7; 32]);
+    let role = curve_core::compute_admin_role(namespace, curve);
+    let role_actor = Actor::new(role, program);
     let mut transport = FixtureTransport::default();
-    let curve = deployment(&mut transport);
-    transport.acknowledge(HashType([19; 32]), Some(TransactionReceipt::EXEMPT));
+    transport.deploy(program, image.id());
+    transport.save(role_actor, vec![1]);
     let home = tempfile::tempdir().unwrap();
-    let (wallet, admin) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
-    let key = PublicAccountSecret::new([2; 32]);
-    let initial_key = borsh::to_vec(&initial_key(&key))
-        .unwrap()
-        .try_into()
-        .unwrap();
+    let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let other = public_account_id(&PublicAccountSecret::new([2; 32]));
+    assert!(wallet.get_account_initial_key(other).is_none());
+    let head = V03State::new().with_zone(TEST_ZONE);
+    let other_head = head.clone().with_zone([8; 32]);
+    let zero = AccountId::default();
 
-    let result = submit_namespace_action(
+    for (index, action, outcome, message) in [
+        (
+            1,
+            NamespaceHandoverAction::Nominate {
+                admin: signer,
+                next: other,
+            },
+            AdminHandover::Nominated { nominee: other },
+            RoleInstruction::Nominate { role, next: other },
+        ),
+        (
+            2,
+            NamespaceHandoverAction::Nominate {
+                admin: signer,
+                next: zero,
+            },
+            AdminHandover::Cancelled,
+            RoleInstruction::Nominate { role, next: zero },
+        ),
+        (
+            3,
+            NamespaceHandoverAction::Accept { nominee: signer },
+            AdminHandover::Accepted { admin: signer },
+            RoleInstruction::Accept {
+                role,
+                pda_seed: None,
+            },
+        ),
+    ] {
+        let hash = HashType([index; 32]);
+        transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+        let receipt = submit_namespace_handover(&wallet, &image, namespace, curve, action)
+            .await
+            .unwrap();
+        assert_eq!(receipt.transaction_hash, hash);
+        assert_eq!(receipt.admin_handover, Some(outcome));
+
+        let LeeTransaction::Public(tx) = submitted(&transport, hash).await else {
+            panic!("expected a public transaction");
+        };
+        assert_eq!(tx.check_stateless().unwrap(), [signer]);
+        authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
+        assert!(authenticate_transaction_at_head(&tx, &other_head, |_, _| None).is_err());
+        let seat = Actor::new(signer, program);
+        assert_eq!(tx.message().execution.root.to, seat);
+        assert_eq!(
+            tx.message().public_context.actors,
+            [(seat, Authority::Signer), (role_actor, Authority::None)].into(),
+        );
+        assert_eq!(
+            borsh::from_slice::<RoleInstruction>(&tx.message().execution.root.message).unwrap(),
+            message,
+        );
+    }
+    assert_eq!(transport.sent_count(), 3);
+}
+
+#[tokio::test]
+async fn acceptance_requires_the_nominees_key_before_it_can_send() {
+    let image = programs::clock();
+    let mut transport = FixtureTransport::default();
+    transport.deploy(curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID, image.id());
+    let home = tempfile::tempdir().unwrap();
+    let (wallet, _) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let nominee = public_account_id(&PublicAccountSecret::new([2; 32]));
+    let result = submit_namespace_handover(
         &wallet,
-        &curve,
+        &image,
         AccountId::new([5; 32]),
-        NamespaceAction::TransferAdmin {
-            admin,
-            new_admin: AccountId::new([6; 32]),
-            initial_key,
-        },
+        AccountId::new([7; 32]),
+        NamespaceHandoverAction::Accept { nominee },
     )
     .await;
 
-    assert!(
-        matches!(result, Err(ClientError::InvalidAdminInitialKey)),
-        "{result:?}"
-    );
+    assert!(matches!(result, Err(ClientError::PublicSigningKeyUnavailable(id)) if id == nominee));
     assert_eq!(transport.sent_count(), 0);
 }
 
 #[tokio::test]
-async fn admin_transfer_signs_only_with_current_admin_in_selected_zone() {
+async fn handover_rejects_an_unexpected_image_at_the_pinned_role_authority_account() {
+    let image = programs::clock();
+    let curve = AccountId::new([7; 32]);
     let mut transport = FixtureTransport::default();
-    let curve = deployment(&mut transport);
-    let hash = HashType([15; 32]);
-    transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+    transport.deploy(curve, image.id());
+    transport.deploy(curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID, [0; 8]);
     let home = tempfile::tempdir().unwrap();
-    let (wallet, admin) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
-    let namespace = AccountId::new([5; 32]);
-    let key = PublicAccountSecret::new([2; 32]);
-    let new_admin = public_account_id(&key);
-    let initial_key = borsh::to_vec(&initial_key(&key))
-        .unwrap()
-        .try_into()
-        .unwrap();
-    let action = NamespaceAction::TransferAdmin {
-        admin,
-        new_admin,
-        initial_key,
-    };
-    let receipt = submit_namespace_action(&wallet, &curve, namespace, action)
-        .await
-        .unwrap();
-    assert_eq!(receipt.transaction_hash, hash);
-    assert_eq!(receipt.new_admin, Some(new_admin));
-    assert_eq!(transport.sent_count(), 1);
+    let (wallet, nominee) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+    let result = submit_namespace_handover(
+        &wallet,
+        &image,
+        AccountId::new([5; 32]),
+        curve,
+        NamespaceHandoverAction::Accept { nominee },
+    )
+    .await;
 
-    let LeeTransaction::Public(tx) = submitted(&transport, hash).await else {
-        panic!("expected a public transaction");
-    };
-    assert_eq!(tx.check_stateless().unwrap(), [admin]);
-    let head = V03State::new().with_zone(TEST_ZONE);
-    authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
-    let other_head = head.with_zone([8; 32]);
-    assert!(authenticate_transaction_at_head(&tx, &other_head, |_, _| None).is_err());
-    assert!(matches!(
-        borsh::from_slice::<Message>(&tx.message().execution.root.message).unwrap(),
-        Message::TransferAdmin {
-            namespace: selected,
-            new_admin: successor,
-            candidate: curve_core::AdminCandidate::Signer { initial_key: key },
-        } if selected == namespace && successor == new_admin && key == initial_key
-    ));
+    assert!(matches!(result, Err(ClientError::InvocationImageMismatch)));
+    assert_eq!(transport.sent_count(), 0);
 }

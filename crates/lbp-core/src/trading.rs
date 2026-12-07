@@ -2,13 +2,15 @@ use crate::QuoteRequest;
 use crate::quote::quote_trade;
 use crate::{Error, Message, PoolAccount, PoolMode, compute_pool_pda_seed};
 use borsh::{BorshDeserialize, BorshSerialize};
+use curve_core::Config;
 use curve_core::events::{SaleEventKindV1, SettlementStepV1, TradeFormV1};
-use curve_core::{Config, TOKEN_PROGRAM_ACCOUNT_ID};
+use curve_core::token_custody::{
+    ata_actor, holding_address, holding_balance, token, token_actor, transfer, transfer_from_pda,
+};
 use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, StateReply, SyncMessage},
 };
-use lez_compat_core::token::{self, TokenKind, TokenState};
 
 const TRADE_COMMIT: [u8; 8] = *b"LZLBPSWP";
 const TRADE_READY: u8 = 6;
@@ -55,10 +57,7 @@ impl Pending {
             );
         }
         let (owner, definition) = self.holding(receiver);
-        Actor::new(
-            token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition),
-            TOKEN_PROGRAM_ACCOUNT_ID,
-        )
+        token_actor(holding_address(owner, definition))
     }
     fn advance(self, receiver: Actor) -> Result<Response, Error> {
         if self.step == 4
@@ -381,22 +380,20 @@ impl Pending {
         } else {
             response
         };
-        let token_owner = Actor::new(self.buyer, TOKEN_PROGRAM_ACCOUNT_ID);
+        let token_owner = ata_actor(self.buyer);
         if token_grant != Some(token_owner) {
             return Err(Error::Unauthorized);
         }
         let response = response.send(
-            SyncMessage::new(
-                token_owner,
-                &token::Message::Transfer {
-                    definition: if sell {
-                        self.state.token_definition_id
-                    } else {
-                        self.state.collateral_definition_id
-                    },
-                    recipient: receiver.account_id,
-                    amount: amount_in,
+            transfer(
+                self.buyer,
+                if sell {
+                    self.state.token_definition_id
+                } else {
+                    self.state.collateral_definition_id
                 },
+                receiver.account_id,
+                amount_in,
             )
             .with_grants(token_grant),
         );
@@ -505,7 +502,7 @@ pub(super) fn execute(
     {
         return Err(Error::Unauthorized);
     }
-    let token_owner = Actor::new(input.receiver.account_id, TOKEN_PROGRAM_ACCOUNT_ID);
+    let token_owner = ata_actor(input.receiver.account_id);
     Ok(Response::keep_state().send(
         SyncMessage::new(
             Actor::new(pool, input.receiver.program_account_id),
@@ -615,7 +612,7 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
     }
     .advance(input.receiver)?;
     if trade {
-        let token_owner = Actor::new(buyer, TOKEN_PROGRAM_ACCOUNT_ID);
+        let token_owner = ata_actor(buyer);
         // The read subtree finishes before this grant-bearing self-call.
         response = response.send(
             SyncMessage::new(input.receiver, &TRADE_COMMIT)
@@ -655,7 +652,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             if input.message != TRADE_COMMIT {
                 return Err(Error::InvalidMessage);
             }
-            let token_owner = Actor::new(pending.buyer, TOKEN_PROGRAM_ACCOUNT_ID);
+            let token_owner = ata_actor(pending.buyer);
             return pending.finish(input.receiver, input.grants.get(&token_owner).copied());
         }
         if pending.step > 3 {
@@ -665,9 +662,9 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         if input.from != Some(expected) {
             return Err(Error::Unauthorized);
         }
+        let reply: StateReply =
+            borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
         if pending.step == 0 {
-            let reply: StateReply =
-                borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
             let config = Config::decode(&reply.state).map_err(|_| Error::InvalidState)?;
             if config.namespace != pending.state.namespace {
                 return Err(Error::WrongAccount);
@@ -677,19 +674,9 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             }
             pending.config = Some(config);
         } else {
-            let (expected_owner, expected_definition) = pending.holding(input.receiver);
-            let TokenState::Holding {
-                owner,
-                definition,
-                kind: TokenKind::Fungible,
-                balance,
-            } = token::read_reply(input, expected).map_err(|_| Error::InvalidDefinition)?
-            else {
-                return Err(Error::InvalidDefinition);
-            };
-            if owner != expected_owner || definition != expected_definition {
-                return Err(Error::InvalidDefinition);
-            }
+            let (_, definition) = pending.holding(input.receiver);
+            let balance =
+                holding_balance(&reply.state, definition).ok_or(Error::InvalidDefinition)?;
             pending.balances[usize::from(pending.step - 1)] = balance;
         }
         pending.step += 1;
@@ -712,21 +699,18 @@ fn payout(
     if amount == 0 || recipient == receiver.account_id {
         return response;
     }
-    response.send(
-        SyncMessage::new(
-            Actor::new(receiver.account_id, TOKEN_PROGRAM_ACCOUNT_ID),
-            &token::Message::Transfer {
-                definition,
-                recipient,
-                amount,
-            },
-        )
-        .with_pda_seeds([compute_pool_pda_seed(
+    transfer_from_pda(
+        response,
+        receiver.account_id,
+        compute_pool_pda_seed(
             state.namespace,
             state.token_definition_id,
             state.collateral_definition_id,
             state.factory_owner,
-        )]),
+        ),
+        definition,
+        recipient,
+        amount,
     )
 }
 

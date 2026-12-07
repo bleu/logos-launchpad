@@ -15,22 +15,50 @@ fn curve_creation_bootstraps_a_transfer_only_creator_role_with_the_mint() {
         authority::Message::BootstrapTransferOnly { authority: id(42) }
     );
     assert_eq!(call.pda_seeds.len(), 1);
-    let (_, response, _) = minted();
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(state.total_supply, 900);
+    assert_eq!(state.uri, "uri");
+    let raw = compute_mint_pda(id(40), id(7), [3; 32]);
     let call = response
         .sync_messages
         .iter()
-        .find(|m| m.to.account_id == state.token_definition_id)
+        .find(|m| m.to == token_actor(state.token_definition_id))
         .unwrap();
-    let token::Message::Create {
-        supply, recipient, ..
-    } = borsh::from_slice(&call.message).unwrap()
-    else {
-        panic!("mint")
+    assert_eq!(
+        borsh::from_slice::<token::Message>(&call.message).unwrap(),
+        token::Message::NewDefinition {
+            name: "Launch".into(),
+            total_supply: 900,
+            mint_authority: None,
+            holding: raw,
+        }
+    );
+    assert_eq!(call.grants, [token_actor(raw)].into());
+    assert_eq!(
+        call.pda_seeds,
+        [compute_definition_seed(id(40), [3; 32])].into()
+    );
+    let [create, drain] = &response.sync_messages[3..5] else {
+        unreachable!()
     };
-    assert_eq!(supply, 900);
-    assert_eq!(recipient, compute_mint_pda(id(40), id(7), [3; 32]));
+    assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+    assert_eq!(
+        borsh::from_slice::<ata::Message>(&create.message).unwrap(),
+        ata::Message::Create {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            owner: raw,
+            definition: state.token_definition_id
+        },
+    );
+    assert_eq!(drain.to, token_actor(raw));
+    assert_eq!(drain.pda_seeds, [compute_mint_seed(id(40), [3; 32])].into());
+    assert_eq!(
+        borsh::from_slice::<token::Message>(&drain.message).unwrap(),
+        token::Message::Transfer {
+            to: holding_address(raw, state.token_definition_id),
+            amount: 900
+        },
+    );
 }
 
 #[test]
@@ -67,7 +95,7 @@ fn continuation_checks_the_creator_before_any_custody_call() {
 fn role_route(
     role: Actor,
     state: &mut Vec<u8>,
-    mut sender: Actor,
+    mut sender: Option<Actor>,
     mut call: lee_core::program::SyncMessage,
     signers: &[AccountId],
     callback: Option<Actor>,
@@ -80,18 +108,20 @@ fn role_route(
     loop {
         if Some(call.to) == callback {
             assert!(call.grants.is_empty());
-            return Ok(Some((sender, call.message.to_vec())));
+            return Ok(Some((sender.unwrap(), call.message.to_vec())));
         }
         let receiver = call.to;
         let mut grants = call.grants;
-        if call.pda_seeds.iter().any(|seed| {
-            AccountId::for_public_pda(&sender.program_account_id, seed) == receiver.account_id
+        if sender.is_some_and(|sender| {
+            call.pda_seeds.iter().any(|seed| {
+                AccountId::for_public_pda(&sender.program_account_id, seed) == receiver.account_id
+            })
         }) {
             grants.insert(receiver);
         }
         let response = authority::handle(&ReceiveInput {
             receiver,
-            from: Some(sender),
+            from: sender,
             grants,
             pre_state: if receiver == role {
                 state.clone().into()
@@ -108,7 +138,7 @@ fn role_route(
         let Some(next) = response.sync_messages.into_iter().next() else {
             return Ok(None);
         };
-        sender = receiver;
+        sender = Some(receiver);
         call = next;
     }
 }
@@ -131,28 +161,9 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
         role_route(
             role,
             &mut vec![],
-            input.receiver,
+            Some(input.receiver),
             unsigned_bootstrap,
             &[],
-            None
-        ),
-        Err(lez_compat_core::Error::Unauthorized)
-    ));
-    role_route(role, &mut role_state, input.receiver, bootstrap, &[], None).unwrap();
-    let transfer = lee_core::program::SyncMessage::new(
-        Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID),
-        &authority::Message::Transfer {
-            role: role.account_id,
-            successor: id(99),
-        },
-    );
-    assert!(matches!(
-        role_route(
-            role,
-            &mut role_state.clone(),
-            input.receiver,
-            transfer.clone(),
-            &[id(42)],
             None
         ),
         Err(lez_compat_core::Error::Unauthorized)
@@ -160,12 +171,30 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
     role_route(
         role,
         &mut role_state,
-        input.receiver,
-        transfer,
-        &[id(42), id(99)],
+        Some(input.receiver),
+        bootstrap,
+        &[],
         None,
     )
     .unwrap();
+    let nominate = lee_core::program::SyncMessage::new(
+        Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID),
+        &authority::Message::Nominate {
+            role: role.account_id,
+            next: id(99),
+        },
+    );
+    role_route(role, &mut role_state, None, nominate, &[id(42)], None).unwrap();
+    assert_eq!(authority::current_holder(&role_state), Ok(id(42)));
+    let accept = lee_core::program::SyncMessage::new(
+        Actor::new(id(99), AUTHORITY_PROGRAM_ACCOUNT_ID),
+        &authority::Message::Accept {
+            role: role.account_id,
+            pda_seed: None,
+        },
+    );
+    role_route(role, &mut role_state, None, accept, &[id(99)], None).unwrap();
+    assert_eq!(authority::current_holder(&role_state), Ok(id(99)));
 
     for (settlement_stage, command) in [
         (
@@ -205,7 +234,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
         let (sender, message) = role_route(
             role,
             &mut role_state,
-            request.receiver,
+            Some(request.receiver),
             check.clone(),
             &[id(99)],
             Some(request.receiver),
@@ -261,21 +290,18 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
             let mut response = resumed;
             for bytes in [
                 borsh::to_vec(&saved).unwrap(),
-                holding(input.receiver.account_id, state.token_definition_id, 100),
-                holding(
-                    input.receiver.account_id,
-                    state.collateral_definition_id,
-                    50,
-                ),
+                holding(state.token_definition_id, 100),
+                holding(state.collateral_definition_id, 50),
             ] {
                 callback = reply(&callback, &response, bytes);
                 response = handle(&callback).unwrap();
             }
             assert_eq!(
-                borsh::from_slice::<token::Message>(&response.sync_messages[0].message).unwrap(),
-                token::Message::Transfer {
+                ata_transfers(&response)[0],
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition: state.token_definition_id,
-                    recipient: id(99),
+                    to: holding_address(id(99), state.token_definition_id),
                     amount: 100
                 }
             );
@@ -302,7 +328,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
             role_route(
                 role,
                 &mut role_state.clone(),
-                request.receiver,
+                Some(request.receiver),
                 rejected.sync_messages.last().unwrap().clone(),
                 &[id(42)],
                 Some(request.receiver)
@@ -330,7 +356,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
             role_route(
                 role,
                 &mut role_state.clone(),
-                request.receiver,
+                Some(request.receiver),
                 admin.sync_messages.last().unwrap().clone(),
                 &[id(40)],
                 Some(request.receiver)
@@ -341,7 +367,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
 }
 
 #[test]
-fn creator_callbacks_reject_wrong_program_role_holder_and_legacy_nft_proofs() {
+fn creator_callbacks_reject_wrong_program_role_and_holder() {
     let (input, minted, setup) = minted();
     for command in [
         Message::SetPaused {
@@ -404,17 +430,6 @@ fn creator_callbacks_reject_wrong_program_role_holder_and_legacy_nft_proofs() {
             .unwrap();
             assert!(matches!(handle(&forged), Err(Error::Unauthorized)));
         }
-        let mut legacy = valid.clone();
-        legacy.from = Some(Actor::new(
-            token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, id(42), id(43)),
-            TOKEN_PROGRAM_ACCOUNT_ID,
-        ));
-        legacy.message = borsh::to_vec(&token::NftHolder {
-            definition: id(43),
-            owner: id(42),
-        })
-        .unwrap();
-        assert!(matches!(handle(&legacy), Err(Error::Unauthorized)));
         let _ = handle(&valid).unwrap();
     }
 }

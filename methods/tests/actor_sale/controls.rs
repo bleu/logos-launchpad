@@ -239,7 +239,7 @@ fn weighted_unauthorized_factory_controls_rejected() {
         wrong_caller,
         factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
     ));
-    actors_with_wrong.push(Actor::new(wrong_caller, TOKEN_PROGRAM_ACCOUNT_ID));
+    actors_with_wrong.push(ata_actor(wrong_caller));
     actors_with_wrong.push(holding(wrong_caller, launch));
     actors_with_wrong.push(holding(wrong_caller, COLLATERAL));
 
@@ -480,7 +480,6 @@ fn fixed_shared_controls_reject_disabled_policy_and_no_end_sellout() {
 
 #[test]
 fn shared_lbp_controls_authenticate_no_ops_and_reject_direct_pool_bypass() {
-    const FACTORY: AccountId = AccountId::new([17; 32]);
     for weighted in [false, true] {
         let (mut state, factory, pool, launch, _escrow, key, actors, salt) = if weighted {
             weighted_factory_env()

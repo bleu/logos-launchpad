@@ -2,95 +2,17 @@ use clap::error::ErrorKind;
 use clap::{CommandFactory, Parser};
 use launchpad_client::{AccountLocation, ClientError};
 
-use super::{
-    BuyArgs, Cli, Command, parse_account_location, parse_private_account_id,
-    parse_public_account_id,
-};
+use super::{BuyArgs, Cli, Command, parse_account_location, parse_private_account_id};
 
 const PUBLIC: &str = "11111111111111111111111111111111";
 const PRIVATE: &str = "Private/11111111111111111111111111111111";
 
 #[test]
-fn create_authority_requires_a_public_fee_payer() {
-    let command = [
-        "launchpad",
-        "create-authority",
-        "--token-program-path",
-        "token.bin",
-        "--name",
-        "Creator",
-        "--uri",
-        "https://example.invalid/creator",
-    ];
-    let error = Cli::try_parse_from(command).unwrap_err();
-    assert_eq!(
-        error.kind(),
-        clap::error::ErrorKind::MissingRequiredArgument
-    );
-    assert!(error.to_string().contains("--fee-payer"));
-    for payer in [
-        "11111111111111111111111111111111",
-        "Public/11111111111111111111111111111111",
-    ] {
-        let cli = Cli::try_parse_from(command.into_iter().chain(["--fee-payer", payer])).unwrap();
-        let Command::CreateAuthority(args) = cli.command else {
-            panic!("expected create-authority");
-        };
-        assert_eq!(args.fee_payer, parse_public_account_id(payer).unwrap());
+fn legacy_nft_authority_commands_are_not_available() {
+    for command in ["create-authority", "transfer-authority"] {
+        let error = Cli::try_parse_from(["launchpad", command]).unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::InvalidSubcommand);
     }
-    assert!(
-        Cli::try_parse_from(
-            command
-                .into_iter()
-                .chain(["--fee-payer", "Private/11111111111111111111111111111111",])
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn legacy_authority_command_cannot_claim_to_create_a_launch_role() {
-    let cli = Cli::try_parse_from([
-        "launchpad",
-        "create-authority",
-        "--token-program-path",
-        "token.bin",
-        "--fee-payer",
-        "11111111111111111111111111111111",
-        "--name",
-        "Creator",
-        "--uri",
-        "https://example.invalid/creator",
-    ])
-    .unwrap();
-    assert!(
-        cli.validate_route()
-            .unwrap_err()
-            .to_string()
-            .contains("role authority")
-    );
-}
-
-#[test]
-fn private_nft_transfer_is_rejected_before_wallet_access() {
-    let cli = Cli::try_parse_from([
-        "launchpad",
-        "transfer-authority",
-        "--token-program-path",
-        "token.bin",
-        "--definition",
-        "11111111111111111111111111111111",
-        "--from",
-        "Public/11111111111111111111111111111111",
-        "--to",
-        "Private/11111111111111111111111111111111",
-    ])
-    .unwrap();
-    let error = cli.validate_route().unwrap_err();
-    assert!(matches!(
-        error.downcast_ref::<launchpad_client::ClientError>(),
-        Some(launchpad_client::ClientError::UnsupportedPrivateAuthority)
-    ));
 }
 
 #[test]

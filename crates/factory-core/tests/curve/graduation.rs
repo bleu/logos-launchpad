@@ -26,9 +26,9 @@ fn hook_preparation_saves_both_liabilities_and_forbids_manual_override() {
         }
     );
     assert!(
-        token_calls(&response)
+        ata_calls(&response)
             .iter()
-            .all(|call| matches!(call, token::Message::Initialize { .. }))
+            .all(|call| matches!(call, ata::Message::Create { .. }))
     );
     input.pre_state = response.post_state.unwrap();
     input.from = None;
@@ -59,19 +59,21 @@ fn hook_finalization_conserves_both_assets_and_binds_the_callback_hash() {
         }
     );
     let custody = compute_graduation_pda(id(9), input.receiver.account_id);
-    let calls = token_calls(&response);
+    let calls = ata_transfers(&response);
     for (definition, adapter, creator, eligible) in [
         (state.token_definition_id, 200, 600, 800),
         (state.collateral_definition_id, 17, 36, 53),
     ] {
-        assert!(calls.contains(&token::Message::Transfer {
+        assert!(calls.contains(&ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition,
-            recipient: custody,
+            to: holding_address(custody, definition),
             amount: adapter
         }));
-        assert!(calls.contains(&token::Message::Transfer {
+        assert!(calls.contains(&ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition,
-            recipient: id(42),
+            to: holding_address(id(42), definition),
             amount: creator
         }));
         assert_eq!(adapter + creator, eligible);
@@ -81,7 +83,7 @@ fn hook_finalization_conserves_both_assets_and_binds_the_callback_hash() {
         response
             .sync_messages
             .iter()
-            .filter(|m| m.to.program_account_id == TOKEN_PROGRAM_ACCOUNT_ID)
+            .filter(|m| m.to == ata_actor(input.receiver.account_id))
             .all(|m| m.pda_seeds.contains(&compute_factory_seed(id(40), [3; 32])))
     );
     let effects: Vec<_> = launch_events(&response)
@@ -317,19 +319,21 @@ fn graduation_resolves_and_binds_the_current_creator_hint_before_custody_reads()
     );
     let response = handle(&input).unwrap();
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
-    let transfers = token_calls(&response);
-    assert!(transfers.contains(&token::Message::Transfer {
+    let transfers = ata_transfers(&response);
+    assert!(transfers.contains(&ata::Message::Transfer {
+        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
         definition: state.token_definition_id,
-        recipient: id(99),
+        to: holding_address(id(99), state.token_definition_id),
         amount: 600
     }));
-    assert!(transfers.contains(&token::Message::Transfer {
+    assert!(transfers.contains(&ata::Message::Transfer {
+        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
         definition: state.collateral_definition_id,
-        recipient: id(99),
+        to: holding_address(id(99), state.collateral_definition_id),
         amount: 36
     }));
     assert!(!transfers.iter().any(
-        |call| matches!(call, token::Message::Transfer { recipient, .. } if *recipient == id(42))
+        |call| matches!(call, ata::Message::Transfer { definition, to, .. } if *to == holding_address(id(42), *definition))
     ));
 }
 
@@ -362,7 +366,7 @@ fn curve_zero_balances_finalize_once_on_the_configured_route() {
                 adapter_state(next.receiver, pending.post_state.as_ref().unwrap()),
             );
             response = handle(&input).unwrap();
-            assert!(token_calls(&response).is_empty());
+            assert!(ata_transfers(&response).is_empty());
             let callback = response.sync_messages.last().unwrap();
             let AdapterMessage::Graduate { request } =
                 borsh::from_slice(&callback.message).unwrap()
@@ -385,7 +389,7 @@ fn curve_zero_balances_finalize_once_on_the_configured_route() {
             input.pre_state = response.post_state.unwrap();
             response = handle(&input).unwrap();
         }
-        assert!(token_calls(&response).is_empty());
+        assert!(ata_transfers(&response).is_empty());
         let stage = FactoryState::decode(response.post_state.as_ref().unwrap())
             .unwrap()
             .settlement_stage;

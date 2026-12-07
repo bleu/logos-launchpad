@@ -42,13 +42,11 @@ fn lbp_graduation_late_faults_roll_back_every_effect_and_repaired_retry_pays_onc
                     };
                     let actor = holding(owner, asset);
                     let original = if matches!(fault, "adapter" | "adapter_launch") {
-                        borsh::to_vec(&TokenState::Holding {
-                            owner,
-                            definition: asset,
-                            kind: TokenKind::Fungible,
+                        TokenState::Holding(TokenHolding {
+                            definition_id: asset,
                             balance: 0,
                         })
-                        .unwrap()
+                        .encode()
                     } else {
                         env.state
                             .get_account_by_id(actor.account_id)
@@ -60,7 +58,7 @@ fn lbp_graduation_late_faults_roll_back_every_effect_and_repaired_retry_pays_onc
                     env.state =
                         env.state
                             .with_public_accounts([token_holding(owner, asset, u128::MAX)]);
-                    "Overflow"
+                    "balance overflow"
                 }
                 "completed" => {
                     env.state = env.state.with_programs_at(
@@ -198,8 +196,8 @@ fn lbp_nested_configuration(target: Actor, instruction: impl borsh::BorshSeriali
 fn lbp_nested_adapter_calls_cannot_reenter_pending_factory_or_pool_and_retry_pays_once() {
     for weighted in [false, true] {
         let salt = [24; 32];
-        let factory = factory_core::compute_factory_pda(NAMESPACE, LBP_FACTORY_PROGRAM, salt);
-        let launch = factory_core::compute_definition_pda(NAMESPACE, LBP_FACTORY_PROGRAM, salt);
+        let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
+        let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
         let pool = lbp_core::compute_pool_pda(NAMESPACE, LBP, launch, COLLATERAL, factory);
         let creator = public_account_id(&PublicAccountSecret::new([23; 32]));
         let mut attempts = vec![];
@@ -214,13 +212,13 @@ fn lbp_nested_adapter_calls_cannot_reenter_pending_factory_or_pool_and_retry_pay
             },
         ] {
             attempts.push((
-                lbp_nested_configuration(Actor::new(factory, LBP_FACTORY_PROGRAM), instruction),
+                lbp_nested_configuration(Actor::new(factory, FACTORY), instruction),
                 "InvalidMessage",
             ));
         }
         attempts.push((
             lbp_nested_configuration(
-                Actor::new(factory, LBP_FACTORY_PROGRAM),
+                Actor::new(factory, FACTORY),
                 factory_core::GraduationResult {
                     factory,
                     request_hash: [0; 32],
@@ -230,7 +228,7 @@ fn lbp_nested_adapter_calls_cannot_reenter_pending_factory_or_pool_and_retry_pay
         ));
         attempts.push((
             lbp_nested_configuration(
-                Actor::new(factory, LBP_FACTORY_PROGRAM),
+                Actor::new(factory, FACTORY),
                 lbp_core::SettlementReply::Completed {
                     receipt_hash: [0; 32],
                     progress: lbp_core::SettlementProgress::Graduated,
@@ -240,10 +238,10 @@ fn lbp_nested_adapter_calls_cannot_reenter_pending_factory_or_pool_and_retry_pay
         ));
         attempts.push((
             lbp_nested_configuration(
-                Actor::new(factory, LBP_FACTORY_PROGRAM),
+                Actor::new(factory, FACTORY),
                 lbp_core::SettlementReply::Applied {
                     receipt: lbp_core::SettlementReceipt {
-                        factory: Actor::new(factory, LBP_FACTORY_PROGRAM),
+                        factory: Actor::new(factory, FACTORY),
                         pool: Actor::new(pool, LBP),
                         route: lbp_core::SettlementRoute::Graduation,
                         creator,
@@ -355,22 +353,46 @@ fn signed_curve_failed_callback_restores_both_payouts_and_retry_uses_the_current
     let role = saved_curve_factory(&env).creator_role_id;
     env.actors.extend([
         Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-        Actor::new(next_creator, TOKEN_PROGRAM_ACCOUNT_ID),
+        ata_actor(next_creator),
         holding(next_creator, env.launch),
         holding(next_creator, COLLATERAL),
     ]);
+    let custody_accounts = [
+        env.pool,
+        env.factory,
+        holding(env.pool, env.launch).account_id,
+        holding(env.pool, COLLATERAL).account_id,
+        holding(env.factory, env.launch).account_id,
+        holding(env.factory, COLLATERAL).account_id,
+    ];
+    let before_transfer = custody_accounts.map(|id| env.state.get_account_by_id(id));
     let old_key = PublicAccountSecret::new([23; 32]);
     lbp_signed_call(
         &mut env,
         Actor::new(old_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-        authority::Message::Transfer {
+        authority::Message::Nominate {
             role,
-            successor: next_creator,
+            next: next_creator,
         },
-        &[&old_key, &next_key],
+        &[&old_key],
         vec![],
     )
     .unwrap();
+    lbp_signed_call(
+        &mut env,
+        Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+        authority::Message::Accept {
+            role,
+            pda_seed: None,
+        },
+        &[&next_key],
+        vec![],
+    )
+    .unwrap();
+    assert_eq!(
+        custody_accounts.map(|id| env.state.get_account_by_id(id)),
+        before_transfer
+    );
     reject_lbp_factory(
         &mut env,
         lbp_hook_message(old_creator),

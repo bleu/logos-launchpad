@@ -7,16 +7,14 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{PdaSeed, ReceiveInput, Response, StateReply, SyncMessage},
 };
-use lez_compat_core::{
-    authority,
-    token::{self, TokenKind, TokenState},
-};
+use lez_compat_core::authority;
 use serde::{Deserialize, Serialize};
 
 mod curve;
 mod fee_collection;
 mod hook;
 mod lbp_setup;
+mod mint;
 pub use curve_core::{
     AUTHORITY_PROGRAM_ACCOUNT_ID, EndingPolicy, PausePolicy, SettlementAmounts, SettlementError,
     SettlementProgress, SettlementRoute, TOKEN_PROGRAM_ACCOUNT_ID,
@@ -480,48 +478,19 @@ impl Read {
     }
 }
 
-fn holding_read(owner: AccountId, definition: AccountId) -> Read {
-    Read::new(
-        Actor::new(
-            token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition),
-            TOKEN_PROGRAM_ACCOUNT_ID,
-        ),
-        &token::Message::ReadState,
-    )
+fn token_read(address: AccountId) -> Read {
+    use curve_core::token_custody::{token, token_actor};
+    Read::new(token_actor(address), &token::Message::ReadState)
 }
-fn balance(bytes: &[u8], owner: AccountId, definition: AccountId) -> Result<u128, Error> {
-    match TokenState::decode(bytes)? {
-        TokenState::Holding {
-            owner: stored,
-            definition: stored_definition,
-            kind: TokenKind::Fungible,
-            balance,
-        } if stored == owner && stored_definition == definition => Ok(balance),
-        _ => Err(Error::InvalidCustody),
-    }
+
+fn ata_read(owner: AccountId, definition: AccountId) -> Read {
+    token_read(curve_core::token_custody::holding_address(
+        owner, definition,
+    ))
 }
-fn transfer(
-    response: Response,
-    owner: AccountId,
-    seed: PdaSeed,
-    definition: AccountId,
-    recipient: AccountId,
-    amount: u128,
-) -> Response {
-    if amount == 0 {
-        return response;
-    }
-    response.send(
-        SyncMessage::new(
-            Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID),
-            &token::Message::Transfer {
-                definition,
-                recipient,
-                amount,
-            },
-        )
-        .with_pda_seeds([seed]),
-    )
+
+fn ata_balance(bytes: &[u8], definition: AccountId) -> Result<u128, Error> {
+    curve_core::token_custody::holding_balance(bytes, definition).ok_or(Error::InvalidCustody)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -546,7 +515,10 @@ fn reserve_payout(
         liability_discharged: amount,
         tokens_transferred: if recipient == custody { 0 } else { amount },
     });
-    transfer(
+    if recipient == custody {
+        return response;
+    }
+    curve_core::token_custody::transfer_from_pda(
         response,
         custody,
         compute_mint_seed(namespace, salt),

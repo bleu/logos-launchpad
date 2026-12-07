@@ -414,7 +414,7 @@ fn signed_common_sells_controls_and_late_credit_rollback() {
         let collateral = balance(&state, trader, COLLATERAL);
         let mut overflow =
             state.with_public_accounts([token_holding(trader, COLLATERAL, u128::MAX)]);
-        fixed_rejected(&mut overflow, pool, &key, sell.clone(), "Overflow");
+        fixed_rejected(&mut overflow, pool, &key, sell.clone(), "balance overflow");
         overflow = overflow.with_public_accounts([token_holding(trader, COLLATERAL, collateral)]);
         let events = fixed_execute_events_at(&mut overflow, pool, &key, sell, 100_000).unwrap();
         assert_eq!(sale_event_kinds(&events, LBP, pool_subject(pool)).len(), 1);
@@ -523,7 +523,7 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
         let saved = overflow.clone();
         assert!(
             matches!(fixed_execute_events_at(&mut overflow, pool, &key, sell.clone(), now * 1_000),
-            Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("Overflow"))
+            Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("balance overflow"))
         );
         assert!(overflow == saved);
         let events = fixed_execute_events_at(&mut state, pool, &key, sell, now * 1_000).unwrap();
@@ -693,18 +693,18 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
 
 #[test]
 fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
-    let (mut state, pool, key) = curve_event_env_with_sell_fee(Some(200), 777);
-    let trader = public_account_id(&key);
+    let mut env = curve_event_env_with_terms(curve_core::EndingPolicy::Either, Some(200), 777);
+    let (pool, launch, trader) = (env.pool, env.launch, env.creator());
     let read = |state: &V03State| {
         PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE)).unwrap()
     };
-    let initial = read(&state);
+    let initial = read(&env.state);
     assert_eq!(initial.pool.sell_fee_bps, 777);
     assert_eq!(initial.pool.initial_k, initial.pool.k);
     curve_execute_events_at(
-        &mut state,
+        &mut env.state,
         pool,
-        &key,
+        &env.key,
         CurveMessage::SwapExactInput {
             membership: None,
             token_in: COLLATERAL,
@@ -715,7 +715,7 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         1_000,
     )
     .unwrap();
-    let before = read(&state);
+    let before = read(&env.state);
     let mut without_retention = before.pool.clone();
     without_retention.sell_fee_bps = 0;
     let baseline = without_retention
@@ -732,29 +732,29 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
     let retained = (baseline.raw_amount_out * 777).div_ceil(10_000);
     let net = baseline.raw_amount_out - namespace - retained;
     assert!(retained > 0);
-    let collateral = balance(&state, trader, COLLATERAL);
-    let tokens = balance(&state, trader, LAUNCH);
-    let vault_collateral = balance(&state, pool, COLLATERAL);
-    let vault_tokens = balance(&state, pool, LAUNCH);
+    let collateral = balance(&env.state, trader, COLLATERAL);
+    let tokens = balance(&env.state, trader, launch);
+    let vault_collateral = balance(&env.state, pool, COLLATERAL);
+    let vault_tokens = balance(&env.state, pool, launch);
     let sell = CurveMessage::SwapExactInput {
         membership: None,
-        token_in: LAUNCH,
+        token_in: launch,
         amount_in: 300,
         min_amount_out: net,
         now: 1,
     };
     let mut overflow =
-        state
+        env.state
             .clone()
             .with_public_accounts([token_holding(trader, COLLATERAL, u128::MAX)]);
     let saved = overflow.clone();
     assert!(
-        matches!(curve_execute_events_at(&mut overflow, pool, &key, sell.clone(), 1_000),
-        Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("Overflow"))
+        matches!(curve_execute_events_at(&mut overflow, pool, &env.key, sell.clone(), 1_000),
+        Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("balance overflow"))
     );
     assert!(overflow == saved);
-    let events = curve_execute_events_at(&mut state, pool, &key, sell, 1_000).unwrap();
-    let after = read(&state);
+    let events = curve_execute_events_at(&mut env.state, pool, &env.key, sell, 1_000).unwrap();
+    let after = read(&env.state);
     assert_eq!(after.pool.initial_k, initial.pool.initial_k);
     assert_eq!(
         after.pool.k,
@@ -774,10 +774,13 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         after.pool.fees_accrued,
         before.pool.fees_accrued + namespace
     );
-    assert_eq!(balance(&state, trader, COLLATERAL), collateral + net);
-    assert_eq!(balance(&state, pool, COLLATERAL), vault_collateral - net);
-    assert_eq!(balance(&state, trader, LAUNCH), tokens - 300);
-    assert_eq!(balance(&state, pool, LAUNCH), vault_tokens + 300);
+    assert_eq!(balance(&env.state, trader, COLLATERAL), collateral + net);
+    assert_eq!(
+        balance(&env.state, pool, COLLATERAL),
+        vault_collateral - net
+    );
+    assert_eq!(balance(&env.state, trader, launch), tokens - 300);
+    assert_eq!(balance(&env.state, pool, launch), vault_tokens + 300);
     let decoded = sale_events(&events, CURVE, pool_subject(pool));
     assert_eq!(decoded.len(), 1);
     assert_eq!(decoded[0].engine, PricingEngineV1::Curve);
@@ -786,7 +789,7 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         SaleEventKindV1::Trade {
             trader: trader.to_bytes(),
             form: TradeFormV1::ExactInput,
-            token_in: LAUNCH.to_bytes(),
+            token_in: launch.to_bytes(),
             token_out: COLLATERAL.to_bytes(),
             amount_in: 300,
             pricing_input: 300,
@@ -800,15 +803,15 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
             pricing_time: None,
         }
     );
-    let saved = state.clone();
+    let saved = env.state.clone();
     assert!(
         curve_execute_events_at(
-            &mut state,
+            &mut env.state,
             pool,
-            &key,
+            &env.key,
             CurveMessage::SwapExactInput {
                 membership: None,
-                token_in: LAUNCH,
+                token_in: launch,
                 amount_in: 1,
                 min_amount_out: 0,
                 now: 1,
@@ -817,17 +820,17 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         )
         .is_err()
     );
-    assert!(state == saved);
-    state = fixed_config(state, 9_223, TREASURY, false);
-    let saved = state.clone();
+    assert!(env.state == saved);
+    env.state = fixed_config(env.state, 9_223, TREASURY, false);
+    let saved = env.state.clone();
     assert!(
         curve_execute_events_at(
-            &mut state,
+            &mut env.state,
             pool,
-            &key,
+            &env.key,
             CurveMessage::SwapExactInput {
                 membership: None,
-                token_in: LAUNCH,
+                token_in: launch,
                 amount_in: 100,
                 min_amount_out: 0,
                 now: 1,
@@ -836,11 +839,11 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         )
         .is_err()
     );
-    assert!(state == saved);
+    assert!(env.state == saved);
     curve_execute_events_at(
-        &mut state,
+        &mut env.state,
         pool,
-        &key,
+        &env.key,
         CurveMessage::SwapExactInput {
             membership: None,
             token_in: COLLATERAL,
@@ -851,39 +854,45 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         1_000,
     )
     .unwrap();
-    curve_execute_events_at(&mut state, pool, &key, CurveMessage::CollectFees, 1_000).unwrap();
+    curve_execute_events_at(
+        &mut env.state,
+        pool,
+        &env.key,
+        CurveMessage::CollectFees,
+        1_000,
+    )
+    .unwrap();
     for paused in [true, false] {
-        curve_execute_events_at(
-            &mut state,
-            pool,
-            &key,
-            CurveMessage::SetPaused { paused },
+        env.execute(
+            factory_core::Message::SetPaused {
+                creator: trader,
+                paused,
+            },
             1_000,
         )
         .unwrap();
     }
-    let final_state = read(&state);
+    let final_state = read(&env.state);
     assert_eq!(final_state.pool.sell_fee_bps, 777);
     assert_eq!(final_state.pool.initial_k, initial.pool.initial_k);
-    let collateral = balance(&state, trader, COLLATERAL);
-    let tokens = balance(&state, trader, LAUNCH);
-    curve_execute_events_at(
-        &mut state,
-        pool,
-        &key,
-        CurveMessage::WithdrawReserves { now: 200 },
-        200_000,
-    )
-    .unwrap();
+    let collateral = balance(&env.state, trader, COLLATERAL);
+    let tokens = balance(&env.state, trader, launch);
+    let withdraw = factory_core::Message::WithdrawFactoryProceeds {
+        creator: trader,
+        now: 200,
+    };
+    for _ in 0..3 {
+        env.execute(withdraw.clone(), 200_000).unwrap();
+    }
     assert_eq!(
-        balance(&state, trader, COLLATERAL),
+        balance(&env.state, trader, COLLATERAL),
         collateral + final_state.pool.real_reserve1
     );
     assert_eq!(
-        balance(&state, trader, LAUNCH),
+        balance(&env.state, trader, launch),
         tokens + final_state.pool.real_reserve0
     );
-    assert_eq!(balance(&state, pool, COLLATERAL), 0);
-    assert_eq!(balance(&state, pool, LAUNCH), 0);
-    assert_eq!(read(&state).pool.initial_k, initial.pool.initial_k);
+    assert_eq!(balance(&env.state, pool, COLLATERAL), 0);
+    assert_eq!(balance(&env.state, pool, launch), 0);
+    assert_eq!(read(&env.state).pool.initial_k, initial.pool.initial_k);
 }

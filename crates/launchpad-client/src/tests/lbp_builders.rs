@@ -1,7 +1,6 @@
 use lee::AccountId;
 use lee_core::account::Actor;
 
-use crate::invocation::{associated_token_account, token_actor};
 use crate::lbp::lbp_addresses;
 use crate::{
     BuyPolicy, ExactInputTradeTerms, ExactOutputTradeTerms, build_create_fixed_price_invocation,
@@ -9,6 +8,9 @@ use crate::{
     build_fixed_price_buy_with_collateral_invocation, build_fixed_price_sell_invocation,
     build_weighted_buy_invocation, build_weighted_buy_with_collateral_invocation,
     build_weighted_sell_invocation, lbp_buy_policy,
+};
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, ata_actor, holding_address, holding_seed, token_actor,
 };
 
 use super::fixtures::{fixed_creation, lbp_sale, weighted_creation};
@@ -57,7 +59,7 @@ fn fixed_price_exact_input_builder_keeps_membership_and_trader_authority() {
         call.signer_grants(),
         [
             Actor::new(trader, selected.lbp_program_id),
-            Actor::new(trader, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+            ata_actor(trader)
         ]
     );
     assert_eq!(
@@ -76,7 +78,7 @@ fn fixed_price_exact_input_builder_keeps_membership_and_trader_authority() {
         curve_core::compute_config_pda(selected.namespace, selected.namespace_program_id),
         selected.namespace_program_id
     )));
-    let output = associated_token_account(trader, definition);
+    let output = holding_address(trader, definition);
     assert!(
         call.account_mentions()
             .iter()
@@ -202,7 +204,7 @@ fn weighted_exact_input_builder_keeps_membership_limits_and_pricing_clock() {
         call.signer_grants(),
         [
             Actor::new(trader, lbp_sale().lbp_program_id),
-            Actor::new(trader, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+            ata_actor(trader)
         ]
     );
     assert!(call.actors.contains(&lbp_core::pricing_clock::actor()));
@@ -271,7 +273,7 @@ fn weighted_creation_builder_preserves_policy_weights_and_setup_admission() {
         call.signer_grants(),
         [
             Actor::new(inputs.creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            Actor::new(inputs.creator, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+            ata_actor(inputs.creator)
         ]
     );
     assert_eq!(call.actors, fixed.actors);
@@ -301,7 +303,7 @@ fn lbp_sell_builders_keep_participant_authority_reverse_holdings_and_clock() {
             call.signer_grants(),
             [
                 Actor::new(participant, sale.lbp_program_id),
-                Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+                ata_actor(participant)
             ]
         );
         let lbp_core::Message::Execute { pool, instruction } = &call.instruction else {
@@ -334,12 +336,12 @@ fn lbp_sell_builders_keep_participant_authority_reverse_holdings_and_clock() {
             for definition in [a.token_definition, sale.collateral_definition] {
                 assert!(
                     call.actors
-                        .contains(&token_actor(associated_token_account(owner, definition)))
+                        .contains(&token_actor(holding_address(owner, definition)))
                 );
-                assert!(call.pda_accounts.contains(&(
-                    curve_core::TOKEN_PROGRAM_ACCOUNT_ID,
-                    lez_compat_core::token::holding_seed(owner, definition)
-                )));
+                assert!(
+                    call.pda_accounts
+                        .contains(&(ATA_PROGRAM_ACCOUNT_ID, holding_seed(owner, definition)))
+                );
             }
         }
         assert!(

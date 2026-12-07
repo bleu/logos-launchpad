@@ -79,7 +79,7 @@ fn loaded_factory_pool_checks_all_immutable_policy_and_pricing_terms() {
     let state = valid_factory_state(sale());
     let pool = matching_factory_pool(&state);
     validate_factory_pool(sale(), &state, &pool).unwrap();
-    for change in 1..10 {
+    for change in 1..=10 {
         let mut changed = pool.clone();
         match change {
             1 => changed.pool.ending_policy = curve_core::EndingPolicy::Manual,
@@ -88,9 +88,10 @@ fn loaded_factory_pool_checks_all_immutable_policy_and_pricing_terms() {
             4 => changed.allowed_input_token = Some(pool::TokenSide::Token1),
             5 => changed.trade_control = curve_core::TradeControl::Running,
             6 => changed.pool.initial_k += 1,
-            7 => changed.owner_program = None,
+            7 => changed.owner_program.0 = AccountId::new([98; 32]),
             8 => changed.token0_definition_id = AccountId::new([99; 32]),
             9 => changed.buy_policy = fixed_creation().buy_policy,
+            10 => changed.owner_program.1[0] ^= 1,
             _ => unreachable!(),
         }
         assert!(

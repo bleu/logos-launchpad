@@ -3,11 +3,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use clap::Parser;
+use clap::{Parser, ValueEnum};
 use eyre::{Result, WrapErr, ensure, eyre};
-use lee::{AccountId, ProgramId};
+use launchpad_client::{ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID};
+use lee::{AccountId, Actor, ProgramId};
+use lee_core::program::{PROGRAM_LOADER_ACCOUNT_ID, ProgramHeader};
 use program_loader_core::{
-    MAX_LOAD_SEGMENTS, MAX_LOADABLE_MEMORY, MAX_PROGRAM_SEGMENTS, loadable_memory, segment_count,
+    LoaderActorState, MAX_LOAD_SEGMENTS, MAX_LOADABLE_MEMORY, MAX_PROGRAM_SEGMENTS,
+    loadable_memory, segment_count,
 };
 use risc0_binfmt::ProgramBinary;
 use sequencer_service_rpc::{RpcClient, SequencerClient};
@@ -28,6 +31,18 @@ struct Args {
     /// Funded public test account in the wallet (base58).
     #[arg(long)]
     payer: AccountId,
+    /// Unused public header account in the wallet (base58). Omit to create one.
+    #[arg(long)]
+    header: Option<AccountId>,
+    /// Guest role. Token and ATA use the build-selected header accounts.
+    #[arg(long, value_enum, default_value = "other")]
+    kind: GuestKind,
+    /// Trusted Token guest binary used to verify the deployed Token header.
+    #[arg(long, required_if_eq("kind", "launchpad"))]
+    token_guest: Option<PathBuf>,
+    /// Trusted ATA guest binary used to verify the deployed ATA header.
+    #[arg(long, required_if_eq("kind", "launchpad"))]
+    ata_guest: Option<PathBuf>,
     /// HTTPS endpoint for public testnet deployment.
     #[arg(long, requires_all = ["expected_zone", "test_wallet_home"])]
     public_endpoint: Option<String>,
@@ -37,6 +52,61 @@ struct Args {
     /// Dedicated funded test wallet directory for public deployment.
     #[arg(long, requires = "public_endpoint")]
     test_wallet_home: Option<PathBuf>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+enum GuestKind {
+    Other,
+    Token,
+    Ata,
+    Launchpad,
+}
+
+impl Args {
+    fn selected_header(&self) -> Result<Option<AccountId>> {
+        let pinned = match self.kind {
+            GuestKind::Token => Some(TOKEN_PROGRAM_ACCOUNT_ID),
+            GuestKind::Ata => Some(ATA_PROGRAM_ACCOUNT_ID),
+            GuestKind::Other | GuestKind::Launchpad => None,
+        };
+        if let Some(header) = pinned {
+            ensure!(
+                self.header.is_none(),
+                "omit --header for Token or ATA deployment"
+            );
+            return Ok(Some(header));
+        }
+        ensure!(
+            ![Some(TOKEN_PROGRAM_ACCOUNT_ID), Some(ATA_PROGRAM_ACCOUNT_ID)].contains(&self.header),
+            "use --kind token or --kind ata to deploy to a selected custody header"
+        );
+        Ok(self.header)
+    }
+
+    fn expected_custody_images(&self) -> Result<Option<[ProgramId; 2]>> {
+        if self.kind != GuestKind::Launchpad {
+            ensure!(
+                self.token_guest.is_none() && self.ata_guest.is_none(),
+                "--token-guest and --ata-guest require --kind launchpad"
+            );
+            return Ok(None);
+        }
+        let token = self
+            .token_guest
+            .as_deref()
+            .ok_or_else(|| eyre!("missing --token-guest"))?;
+        let ata = self
+            .ata_guest
+            .as_deref()
+            .ok_or_else(|| eyre!("missing --ata-guest"))?;
+        let token = inspect_guest(&read_guest(token)?)?.1;
+        let ata = inspect_guest(&read_guest(ata)?)?.1;
+        ensure!(
+            token != ata,
+            "Token and ATA must have different guest images"
+        );
+        Ok(Some([token, ata]))
+    }
 }
 
 fn parse_zone(value: &str) -> Result<[u8; 32], hex::FromHexError> {
@@ -141,6 +211,53 @@ async fn open_deploy_wallet(args: &Args) -> Result<WalletCore<SequencerClient>> 
     Ok(wallet)
 }
 
+async fn preflight_header(
+    header: AccountId,
+    wallet_controls: impl FnOnce(AccountId) -> bool,
+    account_exists: impl AsyncFnOnce(AccountId) -> Result<bool>,
+) -> Result<()> {
+    ensure!(
+        wallet_controls(header),
+        "--header must be a public account in the deployment wallet"
+    );
+    ensure!(
+        !account_exists(header).await?,
+        "--header account {header} is already in use"
+    );
+    Ok(())
+}
+
+async fn check_custody_headers(
+    [token, ata]: [ProgramId; 2],
+    mut read_header: impl AsyncFnMut(Actor) -> Result<Option<Vec<u8>>>,
+) -> Result<()> {
+    for (name, account, expected) in [
+        ("Token", TOKEN_PROGRAM_ACCOUNT_ID, token),
+        ("ATA", ATA_PROGRAM_ACCOUNT_ID, ata),
+    ] {
+        let actor = Actor::new(account, PROGRAM_LOADER_ACCOUNT_ID);
+        let bytes = read_header(actor)
+            .await
+            .wrap_err_with(|| format!("read {name} header at {account}"))?
+            .ok_or_else(|| eyre!("missing {name} header at {account}"))?;
+        let header = ProgramHeader::from_loader_actor_state(&bytes)
+            .ok_or_else(|| eyre!("invalid {name} header at {account}"))?;
+        ensure!(
+            header.image_id == expected,
+            "{name} image ID mismatch at {account}"
+        );
+        ensure!(
+            header.immutable,
+            "{name} header at {account} must be immutable"
+        );
+    }
+    Ok(())
+}
+
+fn read_guest(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).wrap_err_with(|| format!("read guest binary {}", path.display()))
+}
+
 fn inspect_guest(bytecode: &[u8]) -> Result<(usize, ProgramId)> {
     let binary =
         ProgramBinary::decode(bytecode).map_err(|err| eyre!(err.into_boxed_dyn_error()))?;
@@ -173,12 +290,46 @@ async fn main() -> Result<()> {
         env::var_os(SUPPRESS_VERBOSE_PRINTS).is_some(),
         "set {SUPPRESS_VERBOSE_PRINTS}=1 for the disposable LEZ test"
     );
-    let bytecode = fs::read(&args.guest)
-        .wrap_err_with(|| format!("read guest binary {}", args.guest.display()))?;
+    let selected_header = args.selected_header()?;
+    let expected_custody_images = args.expected_custody_images()?;
+    let bytecode = read_guest(&args.guest)?;
     let (count, image_id) = inspect_guest(&bytecode)?;
 
     let mut wallet = open_deploy_wallet(&args).await?;
-    let (header, _) = wallet.create_new_account_public(None);
+    if let Some(images) = expected_custody_images {
+        check_custody_headers(images, async |actor| {
+            let account = wallet
+                .get_account_view(actor)
+                .await
+                .map_err(|err| eyre!(err.into_boxed_dyn_error()))?;
+            Ok(account.map(|account| {
+                account
+                    .data
+                    .actor_state(actor.program_account_id)
+                    .as_ref()
+                    .to_vec()
+            }))
+        })
+        .await?;
+    }
+    let header = if let Some(header) = selected_header {
+        preflight_header(
+            header,
+            |account| wallet.get_account_initial_key(account).is_some(),
+            async |account| {
+                Ok(wallet
+                    .get_account_view(Actor::new(account, PROGRAM_LOADER_ACCOUNT_ID))
+                    .await
+                    .map_err(|err| eyre!(err.into_boxed_dyn_error()))
+                    .wrap_err("read preselected header account")?
+                    .is_some())
+            },
+        )
+        .await?;
+        header
+    } else {
+        wallet.create_new_account_public(None).0
+    };
     let segments: Vec<_> = (0..count)
         .map(|_| wallet.create_new_account_public(None).0)
         .collect();
@@ -191,6 +342,7 @@ async fn main() -> Result<()> {
         .deploy(header, &segments, bytecode, true, Some(args.payer))
         .await
         .map_err(|err| eyre!(err.into_boxed_dyn_error()))?;
+    ensure!(account == header, "unexpected deployed header {account}");
     let installed = loader
         .program(account)
         .await
@@ -206,6 +358,123 @@ async fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn custody_guest_kinds_select_only_the_build_pins() {
+        let base = [
+            "deploy_local_guest",
+            "guest.bin",
+            "--payer",
+            "6iArKUXxhUJqS7kCaPNhwMWt3ro71PDyBj7jwAyE2VQV",
+        ];
+        for (kind, expected) in [
+            ("token", TOKEN_PROGRAM_ACCOUNT_ID),
+            ("ata", ATA_PROGRAM_ACCOUNT_ID),
+        ] {
+            let args = Args::try_parse_from(base.into_iter().chain(["--kind", kind])).unwrap();
+            assert_eq!(args.selected_header().unwrap(), Some(expected));
+            let address = expected.to_string();
+            let header = ["--header", address.as_str()];
+            for flags in [
+                header.to_vec(),
+                ["--kind", kind].into_iter().chain(header).collect(),
+            ] {
+                let args = Args::try_parse_from(base.into_iter().chain(flags)).unwrap();
+                assert!(args.selected_header().is_err());
+            }
+        }
+        let token = ["--token-guest", "trusted-token.bin"];
+        let ata = ["--ata-guest", "trusted-ata.bin"];
+        let app = base.into_iter().chain(["--kind", "launchpad"]);
+        for extra in [token, ata] {
+            assert!(Args::try_parse_from(app.clone().chain(extra)).is_err());
+        }
+        assert!(Args::try_parse_from(app.chain(token).chain(ata)).is_ok());
+    }
+
+    #[tokio::test]
+    async fn launchpad_dependencies_must_match_both_trusted_images_at_the_selected_headers() {
+        let expected = [[1; 8], [2; 8]];
+        let header = |image_id, immutable| {
+            ProgramHeader {
+                image_id,
+                program_first_segment: AccountId::new([3; 32]),
+                immutable,
+            }
+            .to_loader_actor_state()
+        };
+        let valid_token = Some(header(expected[0], true));
+        let valid_ata = Some(header(expected[1], true));
+        for (token, ata, error) in [
+            (valid_token.clone(), valid_ata.clone(), None),
+            (
+                valid_ata.clone(),
+                valid_token.clone(),
+                Some("Token image ID mismatch"),
+            ),
+            (
+                valid_token.clone(),
+                valid_token.clone(),
+                Some("ATA image ID mismatch"),
+            ),
+            (valid_token.clone(), None, Some("missing ATA header")),
+            (
+                valid_token.clone(),
+                Some(vec![255]),
+                Some("invalid ATA header"),
+            ),
+            (
+                Some(header(expected[0], false)),
+                valid_ata,
+                Some("must be immutable"),
+            ),
+        ] {
+            let result = check_custody_headers(expected, async |actor| {
+                assert_eq!(actor.program_account_id, PROGRAM_LOADER_ACCOUNT_ID);
+                match actor.account_id {
+                    TOKEN_PROGRAM_ACCOUNT_ID => Ok(token.clone()),
+                    ATA_PROGRAM_ACCOUNT_ID => Ok(ata.clone()),
+                    _ => panic!("unexpected header read"),
+                }
+            })
+            .await;
+            match error {
+                Some(expected) => assert!(result.unwrap_err().to_string().contains(expected)),
+                None => result.unwrap(),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn preselected_header_must_belong_to_the_wallet() {
+        let header = AccountId::new([1; 32]);
+        let result = preflight_header(
+            header,
+            |_| false,
+            async |_| panic!("must reject an unknown header before looking it up"),
+        )
+        .await;
+        assert!(
+            matches!(result, Err(err) if err.to_string().contains("public account in the deployment wallet"))
+        );
+    }
+
+    #[tokio::test]
+    async fn preselected_header_must_be_unused_in_the_checked_zone() {
+        let header = AccountId::new([1; 32]);
+        let result = preflight_header(
+            header,
+            |account| account == header,
+            async |account| Ok(account == header),
+        )
+        .await;
+        assert!(matches!(result, Err(err) if err.to_string().contains("already in use")));
+        preflight_header(header, |account| account == header, async |_| Ok(false))
+            .await
+            .unwrap();
+        let result = preflight_header(header, |_| true, async |_| Err(eyre!("offline RPC"))).await;
+        assert!(matches!(result, Err(err) if err.to_string().contains("offline RPC")));
+    }
 
     #[test]
     fn public_wallet_requires_an_existing_config_for_the_exact_https_target() {
@@ -317,9 +586,15 @@ mod tests {
             "--test-wallet-home",
             "disposable-wallet",
         ];
-        assert!(Args::try_parse_from(base).is_ok());
-        let result = Args::try_parse_from(base.into_iter().chain(public));
-        assert!(result.is_ok(), "{}", result.err().unwrap());
+        assert!(Args::try_parse_from(base).unwrap().header.is_none());
+        let header = AccountId::new([1; 32]);
+        let address = header.to_string();
+        let header_flag = ["--header", address.as_str()];
+        let local = Args::try_parse_from(base.into_iter().chain(header_flag)).unwrap();
+        assert_eq!(local.header, Some(header));
+        let public_args =
+            Args::try_parse_from(base.into_iter().chain(public).chain(header_flag)).unwrap();
+        assert_eq!(public_args.header, Some(header));
         for missing in [0, 2, 4] {
             let partial = public
                 .chunks_exact(2)

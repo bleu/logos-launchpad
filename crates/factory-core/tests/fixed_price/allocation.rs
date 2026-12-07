@@ -1,4 +1,7 @@
 use super::*;
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address, token_actor,
+};
 
 #[test]
 fn after_end_allocation_claim_at_expiry_does_not_settle_proceeds() {
@@ -11,22 +14,29 @@ fn after_end_allocation_claim_at_expiry_does_not_settle_proceeds() {
     let claimed =
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert!(claimed.creator_allocation_released);
-    assert_eq!(response.sync_messages.len(), 1);
+    assert_eq!(response.sync_messages.len(), 2);
     assert_eq!(response.validity.timestamps.start(), Some(200_000));
     assert_eq!(response.validity.timestamps.end(), None);
-    let payout = &response.sync_messages[0];
+    let create = &response.sync_messages[0];
+    assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+    assert!(create.grants.is_empty());
+    assert!(create.pda_seeds.is_empty());
     assert_eq!(
-        payout.to,
-        Actor::new(
-            state.creator_escrow_id,
-            factory_core::TOKEN_PROGRAM_ACCOUNT_ID
-        )
-    );
-    assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(&payout.message).unwrap(),
-        lez_compat_core::token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&create.message).unwrap(),
+        ata::Message::Create {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            owner: id(42),
             definition: state.token_definition_id,
-            recipient: id(42),
+        }
+    );
+    let payout = &response.sync_messages[1];
+    assert_eq!(payout.to, ata_actor(state.creator_escrow_id));
+    assert_eq!(
+        borsh::from_slice::<ata::Message>(&payout.message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            definition: state.token_definition_id,
+            to: holding_address(id(42), state.token_definition_id),
             amount: 200,
         }
     );
@@ -117,17 +127,15 @@ fn sellout_releases_after_end_allocation_before_or_after_proceeds_settlement() {
                 lbp_core::SettlementProgress::Unselected
             };
             let response = claim_allocation(&input, &state, &pool, 100, 217).unwrap();
-            assert_eq!(response.sync_messages.len(), 1);
+            assert_eq!(response.sync_messages.len(), 2);
             assert_eq!(response.validity.timestamps.start(), None);
             assert_eq!(response.validity.timestamps.end(), None);
             assert_eq!(
-                borsh::from_slice::<lez_compat_core::token::Message>(
-                    &response.sync_messages[0].message
-                )
-                .unwrap(),
-                lez_compat_core::token::Message::Transfer {
+                borsh::from_slice::<ata::Message>(&response.sync_messages[1].message).unwrap(),
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition: state.token_definition_id,
-                    recipient: id(42),
+                    to: holding_address(id(42), state.token_definition_id),
                     amount: 200,
                 }
             );
@@ -173,7 +181,7 @@ fn inventory_payout_keeps_the_allocation_inclusion_bound_until_expiry() {
     assert!(!before_end.validity.timestamps.is_valid_for(199_999));
     assert!(before_end.validity.timestamps.is_valid_for(200_000));
     let response = claim_allocation(&input, &state, &pool, 200, 200).unwrap();
-    assert_eq!(response.sync_messages.len(), 1);
+    assert_eq!(response.sync_messages.len(), 2);
     assert_eq!(response.validity.timestamps.start(), Some(200_000));
     assert_eq!(response.validity.timestamps.end(), None);
 }
@@ -223,7 +231,7 @@ fn allocation_callbacks_reject_substituted_pool_and_escrow_actors_or_holdings() 
     );
     for bytes in [
         borsh::to_vec(&pool).unwrap(),
-        holding(state.creator_escrow_id, state.token_definition_id, 200),
+        holding(state.token_definition_id, 200),
     ] {
         input = reply(&input, &response, bytes);
         let source = input.from.unwrap();
@@ -242,21 +250,15 @@ fn allocation_callbacks_reject_substituted_pool_and_escrow_actors_or_holdings() 
         if source != Actor::new(state.pool_id, state.lbp_program_id) {
             assert_eq!(
                 source,
-                Actor::new(
-                    lez_compat_core::token::holding_address(
-                        factory_core::TOKEN_PROGRAM_ACCOUNT_ID,
-                        state.creator_escrow_id,
-                        state.token_definition_id
-                    ),
-                    factory_core::TOKEN_PROGRAM_ACCOUNT_ID
-                )
+                token_actor(holding_address(
+                    state.creator_escrow_id,
+                    state.token_definition_id
+                ))
             );
-            let wrong_holding = reply(
-                &input,
-                &response,
-                holding(id(99), state.token_definition_id, 200),
-            );
-            assert_eq!(handle(&wrong_holding).err(), Some(Error::InvalidCustody));
+            for invalid in [holding(id(99), 200), vec![0xff]] {
+                let wrong_holding = reply(&input, &response, invalid);
+                assert_eq!(handle(&wrong_holding).err(), Some(Error::InvalidCustody));
+            }
         }
         response = handle(&input).unwrap();
     }
@@ -360,7 +362,7 @@ fn fixed_allocation_and_retries_keep_the_selected_ending_bound() {
                     None
                 }
             );
-            assert_eq!(response.sync_messages.len(), usize::from(!released));
+            assert_eq!(response.sync_messages.len(), 2 * usize::from(!released));
         }
     }
 }

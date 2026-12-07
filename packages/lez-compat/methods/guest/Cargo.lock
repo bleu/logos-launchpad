@@ -1138,12 +1138,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "lez-authority-core"
+version = "0.2.0"
+dependencies = [
+ "borsh",
+ "lee_core",
+]
+
+[[package]]
 name = "lez-compat-core"
 version = "0.1.0"
 dependencies = [
  "borsh",
  "clock_core",
  "lee_core",
+ "lez-authority-core",
  "risc0-zkvm",
 ]
 

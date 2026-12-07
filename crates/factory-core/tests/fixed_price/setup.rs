@@ -1,4 +1,5 @@
 use super::*;
+use curve_core::token_custody::{TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address};
 
 #[test]
 fn allocation_checks_creator_role_and_splits_the_exact_mint() {
@@ -22,22 +23,12 @@ fn allocation_checks_creator_role_and_splits_the_exact_mint() {
     })
     .unwrap();
     response = handle(&input).unwrap();
-    let definition = lez_compat_core::token::TokenState::Definition {
-        name: state.name.clone(),
-        kind: lez_compat_core::token::TokenKind::Fungible,
-        supply: 1000,
-        metadata: Some(lez_compat_core::token::Metadata {
-            standard: lez_compat_core::token::MetadataStandard::Simple,
-            uri: state.uri.clone(),
-            creators: String::new(),
-        }),
-    };
-    let mint_owner = factory_core::compute_mint_pda(id(40), id(7), [3; 32]);
     for bytes in [
-        borsh::to_vec(&definition).unwrap(),
-        holding(mint_owner, state.token_definition_id, 1000),
-        holding(input.receiver.account_id, state.token_definition_id, 0),
-        holding(state.creator_escrow_id, state.token_definition_id, 0),
+        definition(state.name.clone(), state.total_supply),
+        holding(state.token_definition_id, 1000),
+        holding(state.token_definition_id, 0),
+        holding(state.token_definition_id, 0),
+        holding(state.token_definition_id, 0),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
@@ -51,20 +42,22 @@ fn allocation_checks_creator_role_and_splits_the_exact_mint() {
     let transfers: Vec<_> = response
         .sync_messages
         .iter()
-        .filter_map(|m| borsh::from_slice::<lez_compat_core::token::Message>(&m.message).ok())
-        .filter(|m| matches!(m, lez_compat_core::token::Message::Transfer { .. }))
+        .filter_map(|m| borsh::from_slice::<ata::Message>(&m.message).ok())
+        .filter(|m| matches!(m, ata::Message::Transfer { .. }))
         .collect();
     assert_eq!(
         transfers,
         vec![
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: state.token_definition_id,
-                recipient: input.receiver.account_id,
+                to: holding_address(input.receiver.account_id, state.token_definition_id),
                 amount: 800
             },
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: state.token_definition_id,
-                recipient: state.creator_escrow_id,
+                to: holding_address(state.creator_escrow_id, state.token_definition_id),
                 amount: 200
             }
         ]
@@ -145,8 +138,8 @@ fn final_setup_funds_inventory_and_keeps_after_end_allocation_locked() {
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     for bytes in [
         prepared_pool(&state, input.receiver),
-        holding(state.pool_id, state.token_definition_id, 0),
-        holding(state.pool_id, state.collateral_definition_id, 17),
+        holding(state.token_definition_id, 0),
+        holding(state.collateral_definition_id, 17),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
@@ -162,21 +155,14 @@ fn final_setup_funds_inventory_and_keeps_after_end_allocation_locked() {
     let funding = response
         .sync_messages
         .iter()
-        .position(|m| {
-            m.to == Actor::new(
-                input.receiver.account_id,
-                factory_core::TOKEN_PROGRAM_ACCOUNT_ID,
-            )
-        })
+        .position(|m| m.to == ata_actor(input.receiver.account_id))
         .unwrap();
     assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(
-            &response.sync_messages[funding].message
-        )
-        .unwrap(),
-        lez_compat_core::token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&response.sync_messages[funding].message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: state.token_definition_id,
-            recipient: state.pool_id,
+            to: holding_address(state.pool_id, state.token_definition_id),
             amount: 800
         }
     );
@@ -227,8 +213,8 @@ fn final_setup_releases_after_setup_allocation_to_the_current_creator() {
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     for bytes in [
         prepared_pool(&state, input.receiver),
-        holding(state.pool_id, state.token_definition_id, 0),
-        holding(state.pool_id, state.collateral_definition_id, 0),
+        holding(state.token_definition_id, 0),
+        holding(state.collateral_definition_id, 0),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
@@ -244,18 +230,14 @@ fn final_setup_releases_after_setup_allocation_to_the_current_creator() {
     let payout = response
         .sync_messages
         .iter()
-        .find(|m| {
-            m.to == Actor::new(
-                state.creator_escrow_id,
-                factory_core::TOKEN_PROGRAM_ACCOUNT_ID,
-            )
-        })
+        .find(|m| m.to == ata_actor(state.creator_escrow_id))
         .unwrap();
     assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(&payout.message).unwrap(),
-        lez_compat_core::token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&payout.message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: state.token_definition_id,
-            recipient: id(42),
+            to: holding_address(id(42), state.token_definition_id),
             amount: 200
         }
     );
@@ -315,16 +297,8 @@ fn setup_checks_optional_expiry_at_every_stage_and_callback() {
         );
         for bytes in [
             prepared_pool(&prepared_state, input.receiver),
-            holding(
-                prepared_state.pool_id,
-                prepared_state.token_definition_id,
-                0,
-            ),
-            holding(
-                prepared_state.pool_id,
-                prepared_state.collateral_definition_id,
-                17,
-            ),
+            holding(prepared_state.token_definition_id, 0),
+            holding(prepared_state.collateral_definition_id, 17),
         ] {
             input = reply(&input, &complete, bytes);
             complete = handle(&input).unwrap();
@@ -412,8 +386,8 @@ fn continuation_rejects_forged_creator_role_proofs_and_stale_stage_requests() {
 }
 
 #[test]
-fn allocation_rejects_changed_supply_metadata_or_credited_setup_balances() {
-    for case in 0..5 {
+fn allocation_rejects_changed_definition_or_credited_setup_balances() {
+    for case in 0..6 {
         let (_, mint, setup) = minted();
         let mut input = setup.continuation(&mint, factory_core::FixedPriceCreationStage::Minted);
         let response = handle(&input).unwrap();
@@ -431,44 +405,28 @@ fn allocation_rejects_changed_supply_metadata_or_credited_setup_balances() {
         })
         .unwrap();
         let mut response = handle(&input).unwrap();
-        let definition = lez_compat_core::token::TokenState::Definition {
+        use curve_core::token_custody::token::{TokenDefinition, TokenState};
+        let definition = TokenState::Definition(TokenDefinition {
             name: state.name.clone(),
-            kind: lez_compat_core::token::TokenKind::Fungible,
-            supply: if case == 0 { 1001 } else { 1000 },
-            metadata: Some(lez_compat_core::token::Metadata {
-                standard: lez_compat_core::token::MetadataStandard::Simple,
-                uri: if case == 1 {
-                    "changed".into()
-                } else {
-                    state.uri.clone()
-                },
-                creators: String::new(),
-            }),
-        };
+            total_supply: if case == 0 { 1001 } else { 1000 },
+            authority: (case == 1).then(|| id(99)),
+        });
         for (index, bytes) in [
-            borsh::to_vec(&definition).unwrap(),
+            definition.encode(),
             holding(
-                factory_core::compute_mint_pda(id(40), id(7), [3; 32]),
                 state.token_definition_id,
                 if case == 2 { 999 } else { 1000 },
             ),
-            holding(
-                input.receiver.account_id,
-                state.token_definition_id,
-                if case == 3 { 1 } else { 0 },
-            ),
-            holding(
-                state.creator_escrow_id,
-                state.token_definition_id,
-                if case == 4 { 1 } else { 0 },
-            ),
+            holding(state.token_definition_id, if case == 3 { 1 } else { 0 }),
+            holding(state.token_definition_id, if case == 4 { 1 } else { 0 }),
+            holding(state.token_definition_id, if case == 5 { 1 } else { 0 }),
         ]
         .into_iter()
         .enumerate()
         {
             input = reply(&input, &response, bytes);
             let result = handle(&input);
-            if index == 3 {
+            if index == 4 {
                 assert!(result.is_err(), "case {case}");
                 break;
             }

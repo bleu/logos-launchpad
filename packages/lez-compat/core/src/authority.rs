@@ -3,20 +3,21 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use lee_core::{
     account::{AccountId, Actor},
     program::{PdaSeed, ReceiveInput, Response, SyncMessage},
-    signing_key::SigningKeyState,
 };
+use lez_authority_core::{AuthoritySlot, Holder};
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum Message {
     Bootstrap {
         authority: AccountId,
     },
-    Consent {
+    Nominate {
         role: AccountId,
-        epoch: u64,
+        next: AccountId,
     },
-    Install {
-        epoch: u64,
+    Accept {
+        role: AccountId,
+        pda_seed: Option<PdaSeed>,
     },
     Check {
         role: AccountId,
@@ -26,35 +27,19 @@ pub enum Message {
         authority: AccountId,
         callback: Actor,
     },
-    Transfer {
-        role: AccountId,
-        successor: AccountId,
+    RecordNomination {
+        next: AccountId,
+        via: Option<AccountId>,
     },
-    Propose {
-        authority: AccountId,
-        successor: AccountId,
+    RecordAcceptance {
+        via: Option<AccountId>,
+        pda_seed: Option<PdaSeed>,
     },
     Renounce {
         role: AccountId,
     },
     Revoke {
         authority: AccountId,
-    },
-    TransferPda {
-        role: AccountId,
-        program: AccountId,
-        seed: PdaSeed,
-    },
-    ProposePda {
-        authority: AccountId,
-        program: AccountId,
-        seed: PdaSeed,
-    },
-    AcceptPda {
-        role: AccountId,
-        epoch: u64,
-        program: AccountId,
-        seed: PdaSeed,
     },
     BootstrapTransferOnly {
         authority: AccountId,
@@ -69,51 +54,6 @@ pub enum Message {
         co_signer: AccountId,
         message: Vec<u8>,
     },
-    BootstrapNamespaceAdmin {
-        authority: AccountId,
-    },
-    TransferKey {
-        role: AccountId,
-        successor: AccountId,
-        initial_key: [u8; 33],
-    },
-    AssignKey {
-        authority: AccountId,
-        successor: AccountId,
-        initial_key: [u8; 33],
-    },
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct PdaRequest {
-    pub role: Actor,
-    pub epoch: u64,
-    pub seed: PdaSeed,
-}
-
-/// The successor's owner program calls this helper to approve a role transfer.
-pub fn approve_pda(input: &ReceiveInput, authority_program: AccountId) -> Result<Response, Error> {
-    let request: PdaRequest =
-        borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
-    let program = input.receiver.program_account_id;
-    if request.role.program_account_id != authority_program
-        || input.from != Some(request.role)
-        || input.receiver.account_id != AccountId::for_public_pda(&program, &request.seed)
-    {
-        return Err(Error::Unauthorized);
-    }
-    Ok(Response::keep_state().send(
-        SyncMessage::new(
-            Actor::new(input.receiver.account_id, request.role.program_account_id),
-            &Message::AcceptPda {
-                role: request.role.account_id,
-                epoch: request.epoch,
-                program,
-                seed: request.seed,
-            },
-        )
-        .with_pda_seeds([request.seed]),
-    ))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -157,36 +97,42 @@ pub fn verify_resolved(input: &ReceiveInput, expected_role: Actor) -> Result<Acc
     Ok(reply.authority)
 }
 
-#[derive(Clone, BorshSerialize, BorshDeserialize)]
+#[derive(BorshSerialize, BorshDeserialize)]
 struct Role {
-    holder: Option<AccountId>,
-    pending: Option<AccountId>,
-    epoch: u64,
+    slot: AuthoritySlot,
     can_renounce: bool,
-    can_assign_key: bool,
 }
 
 impl Role {
+    fn decode(state: &[u8]) -> Result<Self, Error> {
+        borsh::from_slice(state).map_err(|_| Error::InvalidState)
+    }
+
     fn response(&self) -> Response {
         Response::set_state(borsh::to_vec(self).unwrap())
     }
 
-    fn install(mut self, candidate: AccountId) -> Result<Response, Error> {
-        self.holder = Some(candidate);
-        self.pending = None;
-        self.epoch = self.epoch.checked_add(1).ok_or(Error::Overflow)?;
-        Ok(self.response())
+    fn holder_account(&self) -> Result<AccountId, Error> {
+        let holder = self.slot.holder().ok_or(Error::Renounced)?;
+        if holder.account == AccountId::default() {
+            return Err(Error::Unauthorized);
+        }
+        Ok(holder.account)
+    }
+
+    fn require_holder(&self, input: &ReceiveInput, authority: AccountId) -> Result<(), Error> {
+        // Launchpad accepts an exact seat grant lent through another program for role actions.
+        let seat = Actor::new(authority, input.receiver.program_account_id);
+        if self.holder_account()? != authority || input.from != Some(seat) {
+            return Err(Error::Unauthorized);
+        }
+        Ok(())
     }
 }
 
 /// Reads the current holder from role state. This does not authorize an action.
 pub fn current_holder(state: &[u8]) -> Result<AccountId, Error> {
-    let role: Role = borsh::from_slice(state).map_err(|_| Error::InvalidState)?;
-    let authority = role.holder.ok_or(Error::Renounced)?;
-    if authority == AccountId::default() {
-        return Err(Error::Unauthorized);
-    }
-    Ok(authority)
+    Role::decode(state)?.holder_account()
 }
 
 fn forward(
@@ -202,6 +148,27 @@ fn forward(
     let mut call = SyncMessage::new(Actor::new(input.receiver.account_id, program), &());
     call.message = message;
     Ok(Response::keep_state().send(call.with_grants([input.receiver].into_iter().chain(consent))))
+}
+
+fn role_seat(input: &ReceiveInput) -> Result<AccountId, Error> {
+    let seat = input.from.ok_or(Error::Unauthorized)?;
+    if seat.program_account_id != input.receiver.program_account_id
+        || seat == input.receiver
+        || seat.account_id == AccountId::default()
+        || !input.grants.contains(&seat)
+    {
+        return Err(Error::Unauthorized);
+    }
+    Ok(seat.account_id)
+}
+
+fn handover(input: &ReceiveInput, role: AccountId, message: Message) -> Result<Response, Error> {
+    let target = Actor::new(role, input.receiver.program_account_id);
+    if !input.is_authorized() || input.receiver == target {
+        return Err(Error::Unauthorized);
+    }
+    Ok(Response::keep_state()
+        .send(SyncMessage::new(target, &message).with_grants([input.receiver])))
 }
 
 pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
@@ -225,63 +192,42 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                 },
             ))
         }
-        Message::TransferPda {
+        Message::Nominate { role, next } => handover(
+            input,
             role,
-            program: owner,
-            seed,
-        } => {
-            if !input.is_authorized() {
-                return Err(Error::Unauthorized);
-            }
-            Ok(Response::keep_state().send_sync(
-                Actor::new(role, program),
-                &Message::ProposePda {
-                    authority: input.receiver.account_id,
-                    program: owner,
-                    seed,
-                },
-            ))
+            Message::RecordNomination {
+                next,
+                via: input.from.map(|sender| sender.program_account_id),
+            },
+        ),
+        Message::RecordNomination { next, via } => {
+            let caller = role_seat(input)?;
+            let mut role = Role::decode(&input.pre_state)?;
+            role.holder_account()?;
+            role.slot
+                .check(&caller, &via)
+                .map_err(|_| Error::Unauthorized)?;
+            role.slot
+                .nominate((next != AccountId::default()).then_some(next))
+                .map_err(|_| Error::Unauthorized)?;
+            Ok(role.response())
         }
-        Message::ProposePda {
-            authority,
-            program: owner,
-            seed,
-        } => {
-            let mut role: Role =
-                borsh::from_slice(&input.pre_state).map_err(|_| Error::InvalidState)?;
-            if role.holder.is_none() {
-                return Err(Error::Renounced);
-            }
-            if role.holder != Some(authority) || input.from != Some(Actor::new(authority, program))
-            {
-                return Err(Error::Unauthorized);
-            }
-            let successor = AccountId::for_public_pda(&owner, &seed);
-            role.pending = Some(successor);
-            Ok(role.response().send_sync(
-                Actor::new(successor, owner),
-                &PdaRequest {
-                    role: input.receiver,
-                    epoch: role.epoch,
-                    seed,
-                },
-            ))
-        }
-        Message::AcceptPda {
+        Message::Accept { role, pda_seed } => handover(
+            input,
             role,
-            epoch,
-            program: owner,
-            seed,
-        } => {
-            let successor = AccountId::for_public_pda(&owner, &seed);
-            if !input.is_authorized()
-                || input.receiver.account_id != successor
-                || input.from != Some(Actor::new(successor, owner))
-            {
-                return Err(Error::Unauthorized);
-            }
-            Ok(Response::keep_state()
-                .send_sync(Actor::new(role, program), &Message::Install { epoch }))
+            Message::RecordAcceptance {
+                via: input.from.map(|sender| sender.program_account_id),
+                pda_seed,
+            },
+        ),
+        Message::RecordAcceptance { via, pda_seed } => {
+            let account = role_seat(input)?;
+            let mut role = Role::decode(&input.pre_state)?;
+            role.holder_account()?;
+            role.slot
+                .accept(Holder { account, via }, pda_seed)
+                .map_err(|_| Error::Unauthorized)?;
+            Ok(role.response())
         }
         Message::Renounce { role } => {
             if !input.is_authorized() {
@@ -295,112 +241,16 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             ))
         }
         Message::Revoke { authority } => {
-            let mut role: Role =
-                borsh::from_slice(&input.pre_state).map_err(|_| Error::InvalidState)?;
-            if role.holder.is_none() {
-                return Err(Error::Renounced);
-            }
-            if role.holder != Some(authority) || input.from != Some(Actor::new(authority, program))
-            {
-                return Err(Error::Unauthorized);
-            }
+            let mut role = Role::decode(&input.pre_state)?;
+            role.require_holder(input, authority)?;
             if !role.can_renounce {
                 return Err(Error::Unauthorized);
             }
-            role.holder = None;
-            role.pending = None;
-            role.epoch = role.epoch.checked_add(1).ok_or(Error::Overflow)?;
+            role.slot.renounce(AuthoritySlot::Renounced);
             Ok(role.response())
         }
-        Message::TransferKey {
-            role,
-            successor,
-            initial_key,
-        } => {
-            if !input.is_authorized() {
-                return Err(Error::Unauthorized);
-            }
-            Ok(Response::keep_state().send_sync(
-                Actor::new(role, program),
-                &Message::AssignKey {
-                    authority: input.receiver.account_id,
-                    successor,
-                    initial_key,
-                },
-            ))
-        }
-        Message::AssignKey {
-            authority,
-            successor,
-            initial_key,
-        } => {
-            let role: Role =
-                borsh::from_slice(&input.pre_state).map_err(|_| Error::InvalidState)?;
-            if role.holder.is_none() {
-                return Err(Error::Renounced);
-            }
-            if !role.can_assign_key
-                || role.holder != Some(authority)
-                || input.from != Some(Actor::new(authority, program))
-                || successor == AccountId::default()
-            {
-                return Err(Error::Unauthorized);
-            }
-            let key: SigningKeyState =
-                borsh::from_slice(&initial_key).map_err(|_| Error::InvalidMessage)?;
-            if AccountId::for_initial_key(&key) != Some(successor) {
-                return Err(Error::Unauthorized);
-            }
-            role.install(successor)
-        }
-        Message::Transfer { role, successor } => {
-            if !input.is_authorized() {
-                return Err(Error::Unauthorized);
-            }
-            let candidate = Actor::new(successor, program);
-            Ok(Response::keep_state().send(
-                SyncMessage::new(
-                    Actor::new(role, program),
-                    &Message::Propose {
-                        authority: input.receiver.account_id,
-                        successor,
-                    },
-                )
-                .with_grants(input.grants.get(&candidate).copied()),
-            ))
-        }
-        Message::Propose {
-            authority,
-            successor,
-        } => {
-            let mut role: Role =
-                borsh::from_slice(&input.pre_state).map_err(|_| Error::InvalidState)?;
-            if role.holder.is_none() {
-                return Err(Error::Renounced);
-            }
-            if role.can_assign_key
-                || role.holder != Some(authority)
-                || input.from != Some(Actor::new(authority, program))
-                || successor == AccountId::default()
-            {
-                return Err(Error::Unauthorized);
-            }
-            role.pending = Some(successor);
-            Ok(role.response().send(
-                SyncMessage::new(
-                    Actor::new(successor, program),
-                    &Message::Consent {
-                        role: input.receiver.account_id,
-                        epoch: role.epoch,
-                    },
-                )
-                .with_lent_grant(input),
-            ))
-        }
-        Message::Bootstrap { authority }
-        | Message::BootstrapTransferOnly { authority }
-        | Message::BootstrapNamespaceAdmin { authority } => {
-            if !input.is_authorized() {
+        Message::Bootstrap { authority } | Message::BootstrapTransferOnly { authority } => {
+            if !input.is_authorized() || !input.grants.contains(&Actor::new(authority, program)) {
                 return Err(Error::Unauthorized);
             }
             if !input.pre_state.is_empty() {
@@ -409,40 +259,17 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             if authority == AccountId::default() {
                 return Err(Error::Unauthorized);
             }
+            let mut slot = AuthoritySlot::Unset;
+            slot.install(Holder {
+                account: authority,
+                via: None,
+            })
+            .map_err(|_| Error::AlreadyInitialized)?;
             Ok(Role {
-                holder: None,
-                pending: Some(authority),
-                epoch: 0,
-                can_renounce: !matches!(message, Message::BootstrapTransferOnly { .. }),
-                can_assign_key: matches!(message, Message::BootstrapNamespaceAdmin { .. }),
+                slot,
+                can_renounce: matches!(message, Message::Bootstrap { .. }),
             }
-            .response()
-            .send(
-                SyncMessage::new(
-                    Actor::new(authority, program),
-                    &Message::Consent {
-                        role: input.receiver.account_id,
-                        epoch: 0,
-                    },
-                )
-                .with_lent_grant(input),
-            ))
-        }
-        Message::Consent { role, epoch } => {
-            if !input.is_authorized() || input.from != Some(Actor::new(role, program)) {
-                return Err(Error::Unauthorized);
-            }
-            Ok(Response::keep_state()
-                .send_sync(Actor::new(role, program), &Message::Install { epoch }))
-        }
-        Message::Install { epoch } => {
-            let role: Role =
-                borsh::from_slice(&input.pre_state).map_err(|_| Error::InvalidState)?;
-            let candidate = role.pending.ok_or(Error::Unauthorized)?;
-            if epoch != role.epoch || input.from != Some(Actor::new(candidate, program)) {
-                return Err(Error::Unauthorized);
-            }
-            role.install(candidate)
+            .response())
         }
         Message::Check { role, callback } => {
             if !input.is_authorized() {
@@ -460,15 +287,8 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             authority,
             callback,
         } => {
-            let role: Role =
-                borsh::from_slice(&input.pre_state).map_err(|_| Error::InvalidState)?;
-            if role.holder.is_none() {
-                return Err(Error::Renounced);
-            }
-            if role.holder != Some(authority) || input.from != Some(Actor::new(authority, program))
-            {
-                return Err(Error::Unauthorized);
-            }
+            let role = Role::decode(&input.pre_state)?;
+            role.require_holder(input, authority)?;
             Ok(Response::keep_state().send_sync(
                 callback,
                 &Authorized {
@@ -487,11 +307,11 @@ mod tests {
     #[test]
     fn a_default_holder_in_stored_state_is_unauthorized() {
         let role = Role {
-            holder: Some(AccountId::default()),
-            pending: None,
-            epoch: 1,
+            slot: AuthoritySlot::held(Holder {
+                account: AccountId::default(),
+                via: None,
+            }),
             can_renounce: false,
-            can_assign_key: false,
         };
         let state = borsh::to_vec(&role).unwrap();
         assert_eq!(current_holder(&state), Err(Error::Unauthorized));

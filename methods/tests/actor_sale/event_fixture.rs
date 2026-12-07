@@ -204,11 +204,7 @@ pub(super) fn assert_lbp_graduated_event(
         initial.remaining_inventory * u128::from(initial.graduation_policy.launch_bps) / 10_000;
     let collateral =
         initial.recorded_collateral * u128::from(initial.graduation_policy.collateral_bps) / 10_000;
-    let decoded = sale_events(
-        events,
-        LBP_FACTORY_PROGRAM,
-        launch_subject(env.factory, env.pool),
-    );
+    let decoded = sale_events(events, FACTORY, launch_subject(env.factory, env.pool));
     assert!(decoded.iter().all(|event| event.engine
         == if weighted {
             PricingEngineV1::Weighted
@@ -231,7 +227,7 @@ pub(super) fn assert_lbp_graduated_event(
         .iter()
         .filter(|event| event.event.selector == event_selector(SaleEventV1::SELECTOR_NAME))
         .collect();
-    assert_eq!(relevant.last().unwrap().account_id, LBP_FACTORY_PROGRAM);
+    assert_eq!(relevant.last().unwrap().account_id, FACTORY);
     assert!(matches!(
         borsh::from_slice::<SaleEventV1>(&relevant.last().unwrap().event.data)
             .unwrap()
@@ -240,49 +236,53 @@ pub(super) fn assert_lbp_graduated_event(
     ));
 }
 
-pub(super) fn curve_event_env(end: Option<u64>) -> (V03State, AccountId, PublicAccountSecret) {
-    curve_event_env_with_sell_fee(end, 0)
+pub(super) fn curve_event_env(end: Option<u64>) -> FixedFactoryEnv {
+    let ending_policy = if end.is_some() {
+        curve_core::EndingPolicy::Either
+    } else {
+        curve_core::EndingPolicy::Depletion
+    };
+    curve_event_env_with_terms(ending_policy, end, 0)
 }
 
-pub(super) fn curve_event_env_with_sell_fee(
-    end: Option<u64>,
+pub(super) fn curve_event_env_with_terms(
+    ending_policy: curve_core::EndingPolicy,
+    end_timestamp: Option<u64>,
     sell_fee_bps: u16,
-) -> (V03State, AccountId, PublicAccountSecret) {
-    let key = PublicAccountSecret::new([21; 32]);
-    let owner = public_account_id(&key);
-    let bob = public_account_id(&PublicAccountSecret::new([22; 32]));
-    let (state, original_pool) = seeded_state_with_sell_fee(owner, bob, end, sell_fee_bps);
-    let mut pool_state = PoolAccount::decode(
-        state
-            .get_account_by_id(original_pool)
-            .data
-            .actor_state(CURVE),
-    )
-    .unwrap();
-    pool_state.owner = owner;
-    pool_state.allowed_input_token = None;
-    pool_state.trade_control = curve_core::TradeControl::Running;
-    let pool = curve_core::compute_pool_pda(NAMESPACE, CURVE, LAUNCH, COLLATERAL, owner);
-    let role = curve_core::compute_pool_owner_role(NAMESPACE, pool, CURVE);
-    let state = state
-        .with_programs_at(
-            [(
-                factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-                Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_AUTHORITY_ELF)).unwrap(),
-            )]
-            .map(|(address, program)| (address, program, true)),
-        )
-        .with_public_accounts([
-            account(Actor::new(pool, CURVE), borsh::to_vec(&pool_state).unwrap()),
-            seeded_role(role, owner),
-            token_holding(pool, LAUNCH, 4_000),
-            token_holding(pool, COLLATERAL, 0),
-            token_holding(owner, LAUNCH, 0),
-            token_holding(owner, COLLATERAL, 2_000),
-            token_holding(TREASURY, COLLATERAL, 0),
-            token_holding(NEXT_TREASURY, COLLATERAL, 0),
-        ]);
-    (fixed_config(state, 1_000, TREASURY, false), pool, key)
+) -> FixedFactoryEnv {
+    let mut env = curve_factory_fixture([24; 32]);
+    let creator = env.creator();
+    let create = factory_core::Message::CreateFactoryPool {
+        buy_policy: curve_core::BuyPolicy::Open,
+        pause_policy: curve_core::PausePolicy::AuthorityControlled,
+        ending_policy,
+        trade_mode: 1,
+        sell_fee_bps,
+        per_block_token_limit: None,
+        graduation_hook_program_id: None,
+        graduation_hook_configuration: vec![],
+        namespace: NAMESPACE,
+        launch_salt: env.salt,
+        name: "Curve".into(),
+        uri: "https://example.test/curve".into(),
+        sale_reserve: 4_000,
+        graduation_reserve: 0,
+        graduation_policy: factory_core::GraduationPolicy::default(),
+        creator_allocation: 0,
+        virtual_token_reserve: 10_000,
+        virtual_collateral_reserve: 1_000,
+        end_timestamp,
+        curve_program_id: CURVE,
+        collateral_definition_id: COLLATERAL,
+        creator,
+        now: 0,
+    };
+    env.execute(create, 0).unwrap();
+    env.state = fixed_config(env.state, 1_000, TREASURY, false).with_public_accounts([
+        token_holding(creator, env.launch, 0),
+        token_holding(creator, COLLATERAL, 2_000),
+    ]);
+    env
 }
 
 pub(super) fn curve_execute_events_at(
@@ -292,44 +292,32 @@ pub(super) fn curve_execute_events_at(
     instruction: CurveMessage,
     timestamp: u64,
 ) -> Result<Vec<TransactionEvent>, lee::error::LeeError> {
-    let owner = public_account_id(key);
+    let trader = public_account_id(key);
+    let saved = PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE)).unwrap();
+    let launch = saved.token0_definition_id;
     let collect = matches!(instruction, CurveMessage::CollectFees);
     let mut actors = vec![
-        Actor::new(owner, CURVE),
+        Actor::new(trader, CURVE),
         Actor::new(pool, CURVE),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        token_actor(launch),
+        token_actor(COLLATERAL),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        Actor::new(
-            curve_core::compute_pool_owner_role(NAMESPACE, pool, CURVE),
-            factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-        ),
-        Actor::new(owner, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         clock_core::clock_actor(),
     ];
-    for account in [owner, pool, TREASURY, NEXT_TREASURY] {
+    for account in [trader, pool, TREASURY, NEXT_TREASURY] {
         actors.extend([
-            Actor::new(account, TOKEN_PROGRAM_ACCOUNT_ID),
-            holding(account, LAUNCH),
+            ata_actor(account),
+            holding(account, launch),
             holding(account, COLLATERAL),
         ]);
     }
     let nonces = if collect {
         BTreeMap::new()
     } else {
-        BTreeMap::from([(owner, state.get_account_by_id(owner).nonce)])
+        BTreeMap::from([(trader, state.get_account_by_id(trader).nonce)])
     };
-    let grants = match instruction {
-        CurveMessage::CollectFees => vec![],
-        CurveMessage::ClosePool { .. }
-        | CurveMessage::SetPaused { .. }
-        | CurveMessage::WithdrawReserves { .. } => vec![
-            Actor::new(owner, CURVE),
-            Actor::new(owner, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-        ],
-        _ => vec![
-            Actor::new(owner, CURVE),
-            Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID),
-        ],
-    };
+    let trade_grants = [Actor::new(trader, CURVE), ata_actor(trader)];
     let instruction = if collect {
         instruction
     } else {
@@ -339,30 +327,21 @@ pub(super) fn curve_execute_events_at(
         }
     };
     let mut message = Message::try_new(
-        Actor::new(if collect { pool } else { owner }, CURVE),
-        declarations(actors, &grants),
+        Actor::new(if collect { pool } else { trader }, CURVE),
+        declarations(actors, if collect { &[] } else { &trade_grants }),
         nonces,
         instruction,
     )
     .unwrap();
-    message.admission_evidence = vec![
-        lee::PublicAccountEvidence::Pda {
-            program: CURVE,
-            seed: curve_core::compute_pool_pda_seed(NAMESPACE, LAUNCH, COLLATERAL, owner),
-        },
-        lee::PublicAccountEvidence::Pda {
-            program: CURVE,
-            seed: curve_core::compute_pool_owner_role_seed(NAMESPACE, pool),
-        },
-    ];
-    for account in [owner, pool, TREASURY, NEXT_TREASURY] {
-        for definition in [LAUNCH, COLLATERAL] {
+    message.admission_evidence = vec![lee::PublicAccountEvidence::Pda {
+        program: CURVE,
+        seed: curve_core::compute_pool_pda_seed(NAMESPACE, launch, COLLATERAL, saved.owner),
+    }];
+    for account in [trader, pool, TREASURY, NEXT_TREASURY] {
+        for definition in [launch, COLLATERAL] {
             message
                 .admission_evidence
-                .push(lee::PublicAccountEvidence::Pda {
-                    program: TOKEN_PROGRAM_ACCOUNT_ID,
-                    seed: token::holding_seed(account, definition),
-                });
+                .push(holding_evidence(account, definition));
         }
     }
     let keys = [key];

@@ -1,8 +1,10 @@
+use super::fixture::transfers;
 use super::fixture::{
-    checkpoint_events, config, funded, id, operation, operation_at, pricing_collateral,
+    checkpoint_events, config, funded, handle, id, operation, operation_at, pricing_collateral,
     sale_events, settle, state_of, weight,
 };
-use lbp_core::{Message, PoolAccount, handle};
+use curve_core::token_custody::{TOKEN_PROGRAM_ACCOUNT_ID, ata, holding_address};
+use lbp_core::{Message, PoolAccount};
 use lee_core::{account::Actor, program::ReceiveInput};
 
 fn funded_exact_output() -> (ReceiveInput, PoolAccount) {
@@ -28,7 +30,6 @@ fn funded_exact_output() -> (ReceiveInput, PoolAccount) {
 #[test]
 fn weighted_exact_output_sell_pays_the_requested_receipt_at_the_clock_weight() {
     use curve_core::events::{SaleEventKindV1, TradeFormV1};
-    use lez_compat_core::token::Message::Transfer;
 
     let (input, state) = funded_exact_output();
     let response = operation(
@@ -46,22 +47,20 @@ fn weighted_exact_output_sell_pays_the_requested_receipt_at_the_clock_weight() {
     assert_eq!(next.recorded_collateral, 902_500);
     assert_eq!(pricing_collateral(&next), 902_500);
     assert_eq!(next.accrued_fees, 2500);
-    let calls: Vec<lez_compat_core::token::Message> = response
-        .sync_messages
-        .iter()
-        .map(|call| borsh::from_slice(&call.message).unwrap())
-        .collect();
+    let calls: Vec<ata::Message> = transfers(&response);
     assert_eq!(
         calls,
         [
-            Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(41),
-                recipient: input.receiver.account_id,
+                to: holding_address(input.receiver.account_id, id(41)),
                 amount: 111_112,
             },
-            Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(42),
-                recipient: id(50),
+                to: holding_address(id(50), id(42)),
                 amount: 95_000,
             },
         ]
@@ -258,22 +257,20 @@ fn weighted_sells_price_full_reserves_and_pay_only_net_collateral() {
                         pricing_time: Some(1500),
                     }
                 );
-                let calls: Vec<lez_compat_core::token::Message> = response
-                    .sync_messages
-                    .iter()
-                    .map(|c| borsh::from_slice(&c.message).unwrap())
-                    .collect();
+                let calls: Vec<ata::Message> = transfers(&response);
                 assert_eq!(
                     calls,
                     vec![
-                        lez_compat_core::token::Message::Transfer {
+                        ata::Message::Transfer {
+                            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                             definition: id(41),
-                            recipient: input.receiver.account_id,
+                            to: holding_address(input.receiver.account_id, id(41)),
                             amount: tokens
                         },
-                        lez_compat_core::token::Message::Transfer {
+                        ata::Message::Transfer {
+                            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                             definition: id(42),
-                            recipient: id(50),
+                            to: holding_address(id(50), id(42)),
                             amount: quoted.amount_out
                         },
                     ]
@@ -564,14 +561,11 @@ fn weighted_retention_preserves_custody_and_remains_creator_proceeds() {
         [next.recorded_collateral, next.remaining_inventory],
     )
     .unwrap();
-    let calls: Vec<lez_compat_core::token::Message> = settled
-        .sync_messages
-        .iter()
-        .map(|call| borsh::from_slice(&call.message).unwrap())
-        .collect();
-    assert!(calls.contains(&lez_compat_core::token::Message::Transfer {
+    let calls: Vec<ata::Message> = transfers(&settled);
+    assert!(calls.contains(&ata::Message::Transfer {
+        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
         definition: id(42),
-        recipient: id(60),
+        to: holding_address(id(60), id(42)),
         amount: next.recorded_collateral
     }));
 }

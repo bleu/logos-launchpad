@@ -1,18 +1,17 @@
 use std::sync::{Arc, Mutex};
 
 use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, ata_actor, holding_address, holding_seed, token_actor,
+};
 use lee::{
     AccountId, PublicAccountEvidence, SignedTransaction as _, V03State,
     authenticate_transaction_at_head,
 };
 use lee_core::account::Actor;
-use lez_compat_core::token;
 use wallet::WalletSequencerClient;
 
-use crate::{
-    ClientError, MAX_FEE_COLLECTION_SALES, ProgramHandle, TOKEN_PROGRAM_ACCOUNT_ID, WriteTransport,
-    collect_fees,
-};
+use crate::{ClientError, MAX_FEE_COLLECTION_SALES, ProgramHandle, WriteTransport, collect_fees};
 
 use super::{
     fixtures::{
@@ -89,14 +88,7 @@ fn config_actor() -> Actor {
 }
 
 fn holding(owner: AccountId) -> Actor {
-    Actor::new(
-        token::holding_address(
-            TOKEN_PROGRAM_ACCOUNT_ID,
-            owner,
-            sale().collateral_definition,
-        ),
-        TOKEN_PROGRAM_ACCOUNT_ID,
-    )
+    token_actor(holding_address(owner, sale().collateral_definition))
 }
 
 #[tokio::test]
@@ -147,7 +139,7 @@ async fn one_public_transaction_collects_a_mixed_list_including_a_zero_fee_sale(
         for actor in [
             launch,
             pool,
-            Actor::new(pool.account_id, TOKEN_PROGRAM_ACCOUNT_ID),
+            ata_actor(pool.account_id),
             holding(pool.account_id),
         ] {
             assert!(declared_actors.contains_key(&actor));
@@ -159,8 +151,8 @@ async fn one_public_transaction_collects_a_mixed_list_including_a_zero_fee_sale(
         message
             .admission_evidence
             .contains(&PublicAccountEvidence::Pda {
-                program: TOKEN_PROGRAM_ACCOUNT_ID,
-                seed: token::holding_seed(treasury, sale.collateral_definition),
+                program: ATA_PROGRAM_ACCOUNT_ID,
+                seed: holding_seed(treasury, sale.collateral_definition),
             })
     );
 }

@@ -1,15 +1,29 @@
+use curve_core::token_custody::{
+    ata_actor,
+    token::{TokenDefinition, TokenHolding, TokenState},
+};
 use lbp_core::{
-    CreatorAllocationRelease, FixedPrice, FixedPricePoolInputs, Message, compute_pool_pda, handle,
+    CreatorAllocationRelease, FixedPrice, FixedPricePoolInputs, Message, compute_pool_pda,
 };
 use lee_core::account::{AccountId, Actor};
 use lee_core::program::{PdaSeed, ReceiveInput};
+
+const FACTORY_PROGRAM_ACCOUNT: AccountId = AccountId::new([7; 32]);
+
+pub(super) fn handle(input: &ReceiveInput) -> Result<lee_core::program::Response, lbp_core::Error> {
+    lbp_core::handle(input, FACTORY_PROGRAM_ACCOUNT)
+}
 
 pub(super) fn id(n: u8) -> AccountId {
     AccountId::new([n; 32])
 }
 
 pub(super) fn prepare() -> ReceiveInput {
-    let factory = AccountId::for_public_pda(&id(7), &PdaSeed::new([3; 32]));
+    prepare_from(FACTORY_PROGRAM_ACCOUNT)
+}
+
+pub(super) fn prepare_from(factory_program: AccountId) -> ReceiveInput {
+    let factory = AccountId::for_public_pda(&factory_program, &PdaSeed::new([3; 32]));
     let inputs = FixedPricePoolInputs {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
@@ -21,7 +35,7 @@ pub(super) fn prepare() -> ReceiveInput {
         graduation_policy: sale_policy::GraduationPolicy::default(),
         namespace: id(40),
         namespace_program_id: id(6),
-        factory_program_id: id(7),
+        factory_program_id: factory_program,
         factory_seed: [3; 32],
         token_definition_id: id(41),
         collateral_definition_id: id(42),
@@ -40,7 +54,7 @@ pub(super) fn prepare() -> ReceiveInput {
             compute_pool_pda(id(40), id(8), id(41), id(42), factory),
             id(8),
         ),
-        from: Some(Actor::new(factory, id(7))),
+        from: Some(Actor::new(factory, factory_program)),
         grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::PrepareFixedPrice { inputs }).unwrap(),
@@ -60,7 +74,7 @@ pub(super) fn namespace_state() -> Vec<u8> {
         })
         .unwrap(),
     };
-    curve_core::handle(&input)
+    curve_core::handle(&input, FACTORY_PROGRAM_ACCOUNT)
         .unwrap()
         .post_state
         .unwrap()
@@ -86,23 +100,20 @@ pub(super) fn reply(
 }
 
 pub(super) fn definition() -> Vec<u8> {
-    borsh::to_vec(&lez_compat_core::token::TokenState::Definition {
+    TokenState::Definition(TokenDefinition {
         name: "Token".into(),
-        kind: lez_compat_core::token::TokenKind::Fungible,
-        supply: 1000,
-        metadata: None,
+        total_supply: 1000,
+        authority: None,
     })
-    .unwrap()
+    .encode()
 }
 
-pub(super) fn holding(owner: AccountId, definition: AccountId, balance: u128) -> Vec<u8> {
-    borsh::to_vec(&lez_compat_core::token::TokenState::Holding {
-        owner,
-        definition,
-        kind: lez_compat_core::token::TokenKind::Fungible,
+pub(super) fn holding(definition: AccountId, balance: u128) -> Vec<u8> {
+    TokenState::Holding(TokenHolding {
+        definition_id: definition,
         balance,
     })
-    .unwrap()
+    .encode()
 }
 
 pub(super) fn prepared() -> (ReceiveInput, lee_core::program::Response) {
@@ -112,9 +123,9 @@ pub(super) fn prepared() -> (ReceiveInput, lee_core::program::Response) {
         namespace_state(),
         definition(),
         definition(),
-        holding(input.from.unwrap().account_id, id(41), 800),
-        holding(input.receiver.account_id, id(41), 0),
-        holding(input.receiver.account_id, id(42), 0),
+        holding(id(41), 800),
+        holding(id(41), 0),
+        holding(id(42), 0),
     ] {
         let source = response.sync_messages.last().unwrap().to;
         input = reply(&input, &response, source, bytes);
@@ -133,9 +144,9 @@ pub(super) fn activation(collateral: u128) -> (ReceiveInput, lee_core::program::
         namespace_state(),
         definition(),
         definition(),
-        holding(input.from.unwrap().account_id, id(41), 0),
-        holding(input.receiver.account_id, id(41), 800),
-        holding(input.receiver.account_id, id(42), collateral),
+        holding(id(41), 0),
+        holding(id(41), 800),
+        holding(id(42), collateral),
     ] {
         let source = response.sync_messages.last().unwrap().to;
         input = reply(&input, &response, source, bytes);
@@ -179,21 +190,17 @@ fn operation_in_block(
 ) -> Result<lee_core::program::Response, lbp_core::Error> {
     let mut input = input.clone();
     if !matches!(message, Message::CollectFees) {
-        input.grants = [Actor::new(id(50), curve_core::TOKEN_PROGRAM_ACCOUNT_ID)].into();
+        input.grants = [ata_actor(id(50))].into();
     }
     input.pre_state = borsh::to_vec(state).unwrap().into();
     input.message = borsh::to_vec(&message).unwrap();
     let mut response = handle(&input)?;
     let commit = response.sync_messages.get(1).cloned();
-    let mut values = vec![
-        config,
-        holding(input.receiver.account_id, id(42), balances[0]),
-    ];
+    let mut values = vec![config, holding(id(42), balances[0])];
     if !matches!(message, Message::CollectFees) {
         values.extend([
-            holding(input.receiver.account_id, id(41), balances[1]),
+            holding(id(41), balances[1]),
             holding(
-                id(50),
                 if matches!(
                     message,
                     Message::SellExactInput { .. }
@@ -282,8 +289,8 @@ pub(super) fn settle(
     }
     for bytes in [
         namespace,
-        holding(input.receiver.account_id, id(42), balances[0]),
-        holding(input.receiver.account_id, id(41), balances[1]),
+        holding(id(42), balances[0]),
+        holding(id(41), balances[1]),
     ] {
         let source = response.sync_messages.last().unwrap().to;
         input = reply(&input, &response, source, bytes);
@@ -314,5 +321,17 @@ pub(super) fn sale_events(
         .iter()
         .filter(|e| e.selector == hash.as_bytes()[..8])
         .map(|e| borsh::from_slice(&e.data).unwrap())
+        .collect()
+}
+
+pub(super) fn transfers(
+    response: &lee_core::program::Response,
+) -> Vec<curve_core::token_custody::ata::Message> {
+    use curve_core::token_custody::ata::Message;
+    response
+        .sync_messages
+        .iter()
+        .map(|call| borsh::from_slice(&call.message).unwrap())
+        .filter(|message| matches!(message, Message::Transfer { .. }))
         .collect()
 }

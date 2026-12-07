@@ -1,8 +1,8 @@
 use super::fixture::{
-    config, funded, holding, id, operation, operation_at, pricing_collateral, reply, state_of,
-    weight, weighted_inputs,
+    config, funded, handle, holding, id, operation, operation_at, pricing_collateral, reply,
+    state_of, weight, weighted_inputs,
 };
-use lbp_core::{Message, handle};
+use lbp_core::Message;
 use lee_core::account::Actor;
 use lee_core::program::ReceiveInput;
 use weighted_math_core::{calc_in_given_out, calc_out_given_in, interpolate_weight};
@@ -230,9 +230,9 @@ fn clock_replies_require_the_expected_actor_and_pending_phase() {
 
     for bytes in [
         config(0, id(43), false),
-        holding(input.receiver.account_id, id(42), 100),
-        holding(input.receiver.account_id, id(41), 1_000_000),
-        holding(id(50), id(42), 1000),
+        holding(id(42), 100),
+        holding(id(41), 1_000_000),
+        holding(id(42), 1000),
     ] {
         let from = response.sync_messages[0].to;
         input = reply(&input, &response, from, bytes);

@@ -1,4 +1,8 @@
 use super::*;
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address, token,
+    token_actor,
+};
 
 fn settlement_callback<T: borsh::BorshSerialize>(
     input: &ReceiveInput,
@@ -89,22 +93,48 @@ fn fixed_hook_resolve(
         assert_eq!(handle(&rejected).err(), Some(Error::AdapterIntentMismatch));
     }
     let mut response = handle(&input).unwrap();
-    assert_eq!(response.sync_messages.len(), 3);
-    for definition in [state.token_definition_id, state.collateral_definition_id] {
-        input = reply(
-            &input,
-            &response,
-            holding(adapter.account_id, definition, 0),
+    let [launch, collateral, _] = response.sync_messages.as_slice() else {
+        panic!("expected both adapter ATA creates before the holding read");
+    };
+    for (call, definition) in [
+        (launch, state.token_definition_id),
+        (collateral, state.collateral_definition_id),
+    ] {
+        assert_eq!(call.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+        assert!(call.grants.is_empty());
+        assert!(call.pda_seeds.is_empty());
+        assert_eq!(
+            borsh::from_slice::<ata::Message>(&call.message).unwrap(),
+            ata::Message::Create {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                owner: adapter.account_id,
+                definition,
+            }
         );
-        let mut forged = input.clone();
-        forged.from = Some(Actor::new(forged.from.unwrap().account_id, id(99)));
-        assert_eq!(handle(&forged).err(), Some(Error::Unauthorized));
-        forged = input.clone();
-        forged.message = borsh::to_vec(&lee_core::program::StateReply {
-            state: holding(id(99), definition, 0).into(),
-        })
-        .unwrap();
-        assert_eq!(handle(&forged).err(), Some(Error::InvalidCustody));
+    }
+    for definition in [state.token_definition_id, state.collateral_definition_id] {
+        let read = response.sync_messages.last().unwrap();
+        assert_eq!(
+            read.to,
+            token_actor(holding_address(adapter.account_id, definition))
+        );
+        assert_eq!(
+            borsh::from_slice::<token::Message>(&read.message).unwrap(),
+            token::Message::ReadState
+        );
+        input = reply(&input, &response, holding(definition, 0));
+        for forged_sender in [
+            token_actor(holding_address(id(99), definition)),
+            Actor::new(read.to.account_id, id(99)),
+        ] {
+            let mut forged = input.clone();
+            forged.from = Some(forged_sender);
+            assert_eq!(handle(&forged).err(), Some(Error::Unauthorized));
+        }
+        for invalid in [holding(id(99), 0), vec![0xff]] {
+            let forged = reply(&input, &response, invalid);
+            assert_eq!(handle(&forged).err(), Some(Error::InvalidCustody));
+        }
         response = handle(&input).unwrap();
     }
     assert_eq!(
@@ -173,13 +203,16 @@ fn fixed_price_proceeds_require_creator_role_before_forwarding_to_the_bound_pool
 
 fn manual_pending(
     pool_proceeds: u128,
+    reserve: u128,
 ) -> (
     ReceiveInput,
     lee_core::program::Response,
     factory_core::SettlementReceipt,
 ) {
     use factory_core::{SettlementProgress, SettlementReceipt, SettlementRoute};
-    let (mut input, state) = completed();
+    let (mut input, mut state) = completed();
+    state.graduation_reserve = reserve;
+    state.total_supply += reserve;
     let mut pool = active_pool(&state, input.receiver);
     pool.recorded_collateral = pool_proceeds;
     input.pre_state = borsh::to_vec(&state).unwrap().into();
@@ -223,7 +256,7 @@ fn manual_pending(
 #[test]
 fn manual_progress_changes_only_after_exact_pool_completion() {
     use factory_core::{SettlementProgress, SettlementReply};
-    let (input, pending, receipt) = manual_pending(4);
+    let (input, pending, receipt) = manual_pending(4, 0);
     let applied = settlement_callback(
         &input,
         &pending,
@@ -307,9 +340,53 @@ fn manual_progress_changes_only_after_exact_pool_completion() {
 }
 
 #[test]
+fn manual_reserve_creates_the_creator_ata_and_pays_from_mint_custody_before_finalizing() {
+    use factory_core::SettlementReply;
+
+    let (input, pending, receipt) = manual_pending(4, 11);
+    let state = factory_core::LbpLaunchState::decode(pending.post_state.as_ref().unwrap()).unwrap();
+    let seed = factory_core::compute_mint_seed(state.namespace, state.launch_salt);
+    let mint = AccountId::for_public_pda(&input.receiver.program_account_id, &seed);
+    let receipt_hash = receipt.hash();
+    let applied = settlement_callback(&input, &pending, &SettlementReply::Applied { receipt });
+    let response = handle(&applied).unwrap();
+    let [create, spend, finalize] = response.sync_messages.as_slice() else {
+        panic!("expected a reserve payout followed by finalization");
+    };
+    assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+    assert!(create.grants.is_empty());
+    assert!(create.pda_seeds.is_empty());
+    assert_eq!(
+        borsh::from_slice::<ata::Message>(&create.message).unwrap(),
+        ata::Message::Create {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            owner: id(42),
+            definition: state.token_definition_id,
+        }
+    );
+    assert_eq!(spend.to, ata_actor(mint));
+    assert!(spend.grants.is_empty());
+    assert_eq!(spend.pda_seeds, [seed].into());
+    assert_eq!(
+        borsh::from_slice::<ata::Message>(&spend.message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            definition: state.token_definition_id,
+            to: holding_address(id(42), state.token_definition_id),
+            amount: 11,
+        }
+    );
+    assert_eq!(finalize.to, Actor::new(state.pool_id, state.lbp_program_id));
+    assert_eq!(
+        borsh::from_slice::<lbp_core::Message>(&finalize.message).unwrap(),
+        lbp_core::Message::FinalizeSettlement { receipt_hash }
+    );
+}
+
+#[test]
 fn manual_applied_rejects_every_changed_receipt_binding_and_reentry() {
     use factory_core::{SettlementProgress, SettlementReply, SettlementRoute};
-    let (input, response, receipt) = manual_pending(4);
+    let (input, response, receipt) = manual_pending(4, 0);
     for case in 0..10 {
         let mut changed = receipt.clone();
         match case {
@@ -371,18 +448,11 @@ fn fixed_hook_resolves_current_creator_then_guards_both_completion_hashes() {
         factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
     ));
     let pending = handle(&resolved).unwrap();
-    assert_eq!(pending.sync_messages.len(), 3);
-    assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(&pending.sync_messages[0].message)
-            .unwrap(),
-        lez_compat_core::token::Message::Initialize { owner: id(99) }
-    );
-    assert!(
-        pending
-            .sync_messages
-            .iter()
-            .all(|call| call.pda_seeds.is_empty())
-    );
+    let [settle] = pending.sync_messages.as_slice() else {
+        panic!("expected settlement to prepare only actual payout destinations");
+    };
+    assert!(settle.pda_seeds.is_empty());
+    assert!(settle.grants.is_empty());
     let receipt = factory_core::SettlementReceipt {
         factory: input.receiver,
         pool: Actor::new(state.pool_id, state.lbp_program_id),
@@ -498,7 +568,7 @@ fn fixed_hook_resolves_current_creator_then_guards_both_completion_hashes() {
 #[test]
 fn fixed_zero_manual_completion_is_final_but_zero_first_graduation_is_available() {
     use factory_core::{SettlementProgress, SettlementReply};
-    let (input, pending, receipt) = manual_pending(0);
+    let (input, pending, receipt) = manual_pending(0, 0);
     assert_eq!(receipt.progress, SettlementProgress::ManualComplete);
     let applied = settlement_callback(
         &input,

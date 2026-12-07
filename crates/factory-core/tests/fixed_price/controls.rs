@@ -78,8 +78,8 @@ fn fixed_price_pause_policy_survives_every_setup_stage_and_rejects_substitution(
             pool.trade_control = control;
             let values = [
                 borsh::to_vec(&pool).unwrap(),
-                holding(state.pool_id, state.token_definition_id, 0),
-                holding(state.pool_id, state.collateral_definition_id, 0),
+                holding(state.token_definition_id, 0),
+                holding(state.collateral_definition_id, 0),
             ];
             for (slot, bytes) in values.into_iter().enumerate() {
                 input = reply(&input, &response, bytes);

@@ -6,8 +6,9 @@ use std::{
 use clap::Parser;
 use common::block::TransactionReceipt;
 use launchpad_client::{PublicWriteWallet, WriteTransport};
-use lee::signature::{PublicAccountSecret, initial_key, public_account_id};
+use lee::signature::{PublicAccountSecret, public_account_id};
 use lee_core::account::Actor;
+use lez_compat_core::authority::Message as RoleInstruction;
 use serde_json::Value;
 
 use super::run_command as run_cli;
@@ -466,16 +467,61 @@ async fn fee_and_treasury_updates_report_reverted_receipts_as_failure() {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn transfer_admin_needs_only_the_current_key_and_names_the_successor_after_execution() {
-    use lee::{SignedTransaction as _, V03State, authenticate_transaction_at_head};
-    use wallet::WalletSequencerClient;
+#[tokio::test]
+async fn nomination_and_cancellation_do_not_report_a_new_holder() {
+    let nominee = public_account_id(&PublicAccountSecret::new([2; 32]));
+    let nominee_arg = nominee.to_string();
+    let admin = public_account_id(&PublicAccountSecret::new([1; 32]));
+    let admin_arg = admin.to_string();
+    let mut transport = FixtureTransport::default();
+    let role = namespace_admin_role();
+    for (index, args, status, next) in [
+        (
+            31,
+            vec!["--admin", &admin_arg, "--nominee", &nominee_arg],
+            "nominated",
+            nominee,
+        ),
+        (
+            32,
+            vec!["--admin", &admin_arg, "--cancel"],
+            "cancelled",
+            lee::AccountId::default(),
+        ),
+    ] {
+        let hash = common::HashType([index; 32]);
+        transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+        let (code, result) = run_handover(transport.clone(), "nominate-admin", &args).await;
+        assert_eq!(code, 0, "{result}");
+        assert_eq!(result["status"], "executed");
+        assert_eq!(result["transaction_hash"], hex::encode(hash));
+        assert_eq!(result["admin_handover"], status);
+        assert_eq!(result["authority_holders"], serde_json::json!([]));
+        if status == "nominated" {
+            assert_eq!(result["admin_nominee"], nominee_arg);
+        } else {
+            assert!(result.get("admin_nominee").is_none());
+        }
+        assert_handover_transaction(
+            &transport,
+            hash,
+            admin,
+            RoleInstruction::Nominate { role, next },
+        )
+        .await;
+    }
+    assert_eq!(transport.sent_count(), 2);
+}
 
+#[tokio::test(start_paused = true)]
+async fn acceptance_reports_a_new_holder_only_after_successful_execution() {
     let hash = common::HashType([27; 32]);
     let reverted = TransactionReceipt {
         success: false,
         ..TransactionReceipt::EXEMPT
     };
+    let nominee = public_account_id(&PublicAccountSecret::new([1; 32]));
+    let role = namespace_admin_role();
     for (receipt, status, exit) in [
         (None, "pending", 3),
         (Some(reverted), "reverted", 1),
@@ -483,82 +529,140 @@ async fn transfer_admin_needs_only_the_current_key_and_names_the_successor_after
     ] {
         let mut transport = FixtureTransport::default();
         transport.acknowledge(hash, receipt);
-        let key = PublicAccountSecret::new([2; 32]);
-        let new_admin = public_account_id(&key).to_string();
-        let (code, result) = run_namespace_write(
+        let (code, result) = run_handover(
             transport.clone(),
-            "transfer-admin",
-            &[
-                "--new-admin",
-                &new_admin,
-                "--new-admin-initial-key",
-                &initial_key(&key).to_string(),
-            ],
+            "accept-admin",
+            &["--nominee", &nominee.to_string()],
         )
         .await;
 
         assert_eq!(code, exit, "{result}");
         assert_eq!(result["status"], status);
         assert_eq!(result["transaction_hash"], hex::encode(hash));
+        assert!(result.get("admin_nominee").is_none());
         if exit == 0 {
-            assert_eq!(result["authority_holders"], serde_json::json!([new_admin]));
-            let (tx, _) = transport.get_transaction(hash).await.unwrap().unwrap();
-            let common::transaction::LeeTransaction::Public(tx) = tx else {
-                panic!("expected a public transaction");
-            };
-            let admin = public_account_id(&PublicAccountSecret::new([1; 32]));
-            assert_eq!(tx.check_stateless().unwrap(), [admin]);
-            let head = V03State::new().with_zone(launchpad_transport::TEST_ZONE);
-            authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
+            assert_eq!(result["admin_handover"], "accepted");
+            assert_eq!(
+                result["authority_holders"],
+                serde_json::json!([nominee.to_string()])
+            );
         } else {
+            assert!(result.get("admin_handover").is_none(), "{result}");
             assert!(result.get("authority_holders").is_none(), "{result}");
         }
+        assert_handover_transaction(
+            &transport,
+            hash,
+            nominee,
+            RoleInstruction::Accept {
+                role,
+                pda_seed: None,
+            },
+        )
+        .await;
         assert_eq!(transport.sent_count(), 1);
     }
 }
 
 #[test]
-fn transfer_admin_requires_a_hex_initial_key_descriptor() {
+fn nomination_requires_a_nonzero_nominee_or_explicit_cancellation() {
     use clap::error::ErrorKind;
 
-    let new_admin = id(9).to_string();
-    for (descriptor, expected) in [
-        (None, ErrorKind::MissingRequiredArgument),
-        (Some("xx"), ErrorKind::ValueValidation),
+    let admin = id(1).to_string();
+    let nominee = id(9).to_string();
+    let zero = lee::AccountId::default().to_string();
+    for (args, expected) in [
+        (vec![], ErrorKind::MissingRequiredArgument),
+        (
+            vec!["--nominee", nominee.as_str(), "--cancel"],
+            ErrorKind::ArgumentConflict,
+        ),
+        (vec!["--nominee", zero.as_str()], ErrorKind::ValueValidation),
     ] {
-        let mut args = vec!["--new-admin", new_admin.as_str()];
-        if let Some(descriptor) = descriptor {
-            args.extend(["--new-admin-initial-key", descriptor]);
-        }
-        let error = parse_namespace_write("transfer-admin", &args, &id(1).to_string(), "curve.elf")
-            .unwrap_err();
-        assert_eq!(error.kind(), expected);
-        assert!(error.to_string().contains("--new-admin-initial-key"));
+        let args = ["--admin", admin.as_str()]
+            .into_iter()
+            .chain(args)
+            .collect::<Vec<_>>();
+        let error = parse_handover("nominate-admin", &args, "authority.elf").unwrap_err();
+        assert_eq!(error.kind(), expected, "{error}");
     }
 }
 
-#[tokio::test]
-async fn transfer_admin_rejects_a_mismatched_initial_key_without_sending() {
-    let mut transport = FixtureTransport::default();
-    transport.acknowledge(common::HashType([27; 32]), Some(TransactionReceipt::EXEMPT));
-    let key = initial_key(&PublicAccountSecret::new([2; 32])).to_string();
-    let (code, result) = run_namespace_write(
-        transport.clone(),
-        "transfer-admin",
-        &[
-            "--new-admin",
-            &id(9).to_string(),
-            "--new-admin-initial-key",
-            &key,
-        ],
-    )
-    .await;
+fn namespace_admin_role() -> lee::AccountId {
+    curve_core::compute_admin_role(id(8), id(7))
+}
 
-    assert_eq!(code, 1, "{result}");
-    assert_eq!(result["status"], "preparation_failed");
-    assert_eq!(result["submission"], "not_sent");
-    assert_eq!(result["error"]["category"], "invalid_admin_initial_key");
-    assert_eq!(transport.sent_count(), 0);
+async fn run_handover(
+    mut transport: FixtureTransport,
+    command: &str,
+    args: &[&str],
+) -> (u8, Value) {
+    let program = programs::clock();
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path().join("authority.elf");
+    std::fs::write(&path, program.elf()).unwrap();
+    let authority = curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
+    transport.deploy(authority, program.id());
+    transport.save(Actor::new(namespace_admin_role(), authority), vec![1]);
+    let (wallet, _) =
+        launchpad_transport::write_wallet(home.path(), transport, WriteTransport::new);
+    let cli = parse_handover(command, args, path.to_str().unwrap()).unwrap();
+    let mut output = Vec::new();
+    let code = run_cli(
+        cli,
+        || -> eyre::Result<FixtureTransport> { panic!("handover uses the wallet") },
+        || Ok(wallet),
+        &mut output,
+        &mut Vec::new(),
+    )
+    .await
+    .unwrap();
+    (code, serde_json::from_slice(&output).unwrap())
+}
+
+fn parse_handover(command: &str, args: &[&str], path: &str) -> Result<Cli, clap::Error> {
+    Cli::try_parse_from(
+        [
+            "launchpad",
+            "--namespace",
+            &id(8).to_string(),
+            "--json",
+            command,
+            "--role-authority-program-path",
+            path,
+            "--curve-program-account",
+            &id(7).to_string(),
+        ]
+        .into_iter()
+        .chain(args.iter().copied()),
+    )
+}
+
+async fn assert_handover_transaction(
+    transport: &FixtureTransport,
+    hash: common::HashType,
+    signer: lee::AccountId,
+    message: RoleInstruction,
+) {
+    use lee::{SignedTransaction as _, V03State, authenticate_transaction_at_head};
+    use wallet::WalletSequencerClient;
+
+    let (tx, _) = transport.get_transaction(hash).await.unwrap().unwrap();
+    let common::transaction::LeeTransaction::Public(tx) = tx else {
+        panic!("expected a public transaction");
+    };
+    assert_eq!(tx.check_stateless().unwrap(), [signer]);
+    let head = V03State::new().with_zone(launchpad_transport::TEST_ZONE);
+    authenticate_transaction_at_head(&tx, &head, |_, _| None).unwrap();
+    let root = &tx.message().execution.root;
+    assert_eq!(
+        root.to,
+        Actor::new(signer, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
+    );
+    assert_eq!(
+        borsh::from_slice::<RoleInstruction>(&root.message).unwrap(),
+        message
+    );
 }
 
 #[tokio::test]

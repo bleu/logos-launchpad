@@ -1,7 +1,8 @@
 use super::fixture::{
-    config, definition, funded, holding, id, namespace_state, operation, prepare, reply, state_of,
+    config, definition, funded, handle, holding, id, namespace_state, operation, prepare, reply,
+    state_of,
 };
-use lbp_core::{Message, handle};
+use lbp_core::Message;
 use lee_core::account::{AccountId, Actor};
 
 #[test]
@@ -128,7 +129,10 @@ fn fixed_price_membership_can_be_reused_in_both_buy_forms_without_changing_econo
         .unwrap();
         state = state_of(&response);
         assert_eq!(state.buy_policy, policy);
-        assert!(response.sync_messages.iter().any(|call| borsh::from_slice::<lez_compat_core::token::Message>(&call.message).is_ok_and(|message| matches!(message, lez_compat_core::token::Message::Transfer { recipient, .. } if recipient == id(50)))));
+        use curve_core::token_custody::{ata, holding_address};
+        assert!(super::fixture::transfers(&response).into_iter().any(|message| {
+            matches!(message, ata::Message::Transfer { to, .. } if to == holding_address(id(50), id(41)))
+        }));
     }
     assert_eq!(
         (
@@ -229,17 +233,9 @@ fn fixed_price_policy_survives_every_prepare_and_activation_callback() {
             namespace_state(),
             definition(),
             definition(),
-            holding(
-                factory.unwrap().account_id,
-                id(41),
-                if activate { 0 } else { 800 },
-            ),
-            holding(
-                input.receiver.account_id,
-                id(41),
-                if activate { 800 } else { 0 },
-            ),
-            holding(input.receiver.account_id, id(42), 0),
+            holding(id(41), if activate { 0 } else { 800 }),
+            holding(id(41), if activate { 800 } else { 0 }),
+            holding(id(42), 0),
         ] {
             let source = response.sync_messages.last().unwrap().to;
             input = reply(&input, &response, source, bytes);

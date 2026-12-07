@@ -1,11 +1,12 @@
 //! Transaction construction for the immutable distribution adapter.
+use curve_core::token_custody::{ATA_PROGRAM_ACCOUNT_ID, ata_actor, token_actor};
 use factory_core::Message as FactoryInstruction;
 use lee::AccountId;
 use lee_core::account::Actor;
 use wallet::{WalletCore, WalletSequencerClient};
 
 use crate::curve::factory_pool_addresses;
-use crate::invocation::{associated_token_account, invocation, token_actor};
+use crate::invocation::invocation;
 use crate::lbp::lbp_addresses;
 use crate::{
     ClientError, GraduationHook, GraduationTarget, PublicInvocation, Result,
@@ -23,26 +24,21 @@ pub fn admit_destinations<I>(
     definitions: [AccountId; 2],
 ) -> std::result::Result<PublicInvocation<I>, DistributionError> {
     configuration.validate_custody(custody)?;
-    call.actors.push(token_actor(custody));
+    call = call
+        .with_actor(ata_actor(ATA_PROGRAM_ACCOUNT_ID))
+        .with_actor(ata_actor(custody));
     for (asset, rules) in [&configuration.launch_rules, &configuration.collateral_rules]
         .into_iter()
         .enumerate()
     {
         let definition = definitions[asset];
-        call.actors.push(token_actor(definition));
-        call.actors
-            .push(token_actor(associated_token_account(custody, definition)));
-        call = call.with_holding(custody, definition);
+        call = call
+            .with_actor(token_actor(definition))
+            .with_ata_holding(custody, definition);
         for rule in rules {
-            call.actors.push(token_actor(associated_token_account(
-                rule.destination,
-                definition,
-            )));
-            call = call.with_holding(rule.destination, definition);
+            call = call.with_ata_holding(rule.destination, definition);
         }
     }
-    let mut seen = std::collections::HashSet::new();
-    call.actors.retain(|actor| seen.insert(*actor));
     Ok(call)
 }
 

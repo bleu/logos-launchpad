@@ -23,7 +23,10 @@ pub(super) fn fixed_config(
 }
 
 pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, AccountId) {
-    let pool = lbp_core::compute_pool_pda(NAMESPACE, LBP, LAUNCH, COLLATERAL, OWNER);
+    let salt = [24; 32];
+    let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
+    let factory_seed = factory_core::compute_factory_seed(NAMESPACE, salt);
+    let pool = lbp_core::compute_pool_pda(NAMESPACE, LBP, LAUNCH, COLLATERAL, factory);
     // Seeded funded state does not test the four setup stages.
     let bytes = borsh::to_vec(&(
         (None::<u128>, None::<u64>, 0u128),
@@ -44,9 +47,9 @@ pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, Acco
             false,
             NAMESPACE,
             CURVE,
-            OWNER,
-            AccountId::new([17; 32]),
-            [18u8; 32],
+            factory,
+            FACTORY,
+            *factory_seed.as_bytes(),
             LAUNCH,
             COLLATERAL,
         ),
@@ -69,7 +72,11 @@ pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, Acco
     ))
     .unwrap();
     lbp_core::PoolAccount::decode(&bytes).unwrap();
-    let mut accounts = vec![account(Actor::new(pool, LBP), bytes)];
+    let mut accounts = vec![
+        account(Actor::new(pool, LBP), bytes),
+        token_definition(LAUNCH, "Launch", 1_007),
+        token_definition(COLLATERAL, "Collateral", 10_000),
+    ];
     for (owner, definition, balance) in [
         (pool, LAUNCH, 1_007),
         (pool, COLLATERAL, 41),
@@ -78,19 +85,11 @@ pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, Acco
         (TREASURY, COLLATERAL, 0),
         (NEXT_TREASURY, COLLATERAL, 0),
     ] {
-        accounts.push(account(
-            holding(owner, definition),
-            borsh::to_vec(&TokenState::Holding {
-                definition,
-                owner,
-                kind: TokenKind::Fungible,
-                balance,
-            })
-            .unwrap(),
-        ));
+        accounts.push(token_holding(owner, definition, balance));
     }
     let state = V03State::new()
         .with_zone(TEST_ZONE)
+        .with_programs_at(token_ata_programs())
         .with_programs_at(
             [
                 (
@@ -100,10 +99,6 @@ pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, Acco
                 (
                     CURVE,
                     Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap(),
-                ),
-                (
-                    TOKEN_PROGRAM_ACCOUNT_ID,
-                    Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_TOKEN_ELF)).unwrap(),
                 ),
                 (clock_core::clock_account_id(), programs::clock()),
             ]
@@ -140,17 +135,8 @@ pub(super) fn weighted_state(buyer: AccountId) -> (V03State, AccountId) {
     sale.recorded_collateral = 100;
     let state = state.with_public_accounts([
         account(Actor::new(pool, LBP), borsh::to_vec(&sale).unwrap()),
-        account(
-            holding(pool, COLLATERAL),
-            borsh::to_vec(&TokenState::Holding {
-                definition: COLLATERAL,
-                owner: pool,
-                kind: TokenKind::Fungible,
-                // Include surplus. Only the recorded 100 units enter pricing.
-                balance: 141,
-            })
-            .unwrap(),
-        ),
+        // Include surplus. Only the recorded 100 units enter pricing.
+        token_holding(pool, COLLATERAL, 141),
     ]);
     (state, pool)
 }

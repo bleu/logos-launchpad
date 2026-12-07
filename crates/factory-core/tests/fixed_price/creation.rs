@@ -1,4 +1,5 @@
 use super::*;
+use curve_core::token_custody::{holding_address, token, token_actor};
 
 #[test]
 fn creation_rejects_a_factory_account_outside_the_namespace_and_salt() {
@@ -178,7 +179,7 @@ fn optional_end_must_be_strictly_after_the_saved_start() {
 }
 
 #[test]
-fn creation_mints_exact_supply_with_metadata_and_a_separate_creator_role() {
+fn creation_mints_exact_supply_without_mint_authority_and_saves_the_uri() {
     let (input, response, _) = minted();
     let state =
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
@@ -194,18 +195,34 @@ fn creation_mints_exact_supply_with_metadata_and_a_separate_creator_role() {
         .iter()
         .find(|m| m.to.account_id == state.token_definition_id)
         .unwrap();
+    let raw = factory_core::compute_mint_pda(id(40), id(7), [3; 32]);
+    assert_eq!(state.uri, "https://example.test/launch.json");
+    assert_eq!(mint.to, token_actor(state.token_definition_id));
+    assert_eq!(mint.grants, [token_actor(raw)].into());
     assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(&mint.message).unwrap(),
-        lez_compat_core::token::Message::Create {
+        mint.pda_seeds,
+        [factory_core::compute_definition_seed(id(40), [3; 32])].into()
+    );
+    assert_eq!(
+        borsh::from_slice::<token::Message>(&mint.message).unwrap(),
+        token::Message::NewDefinition {
             name: "Launch".into(),
-            kind: lez_compat_core::token::TokenKind::Fungible,
-            supply: 1000,
-            recipient: factory_core::compute_mint_pda(id(40), id(7), [3; 32]),
-            metadata: Some(lez_compat_core::token::Metadata {
-                standard: lez_compat_core::token::MetadataStandard::Simple,
-                uri: "https://example.test/launch.json".into(),
-                creators: String::new()
-            })
+            total_supply: 1000,
+            mint_authority: None,
+            holding: raw,
+        }
+    );
+    let drain = response.sync_messages.last().unwrap();
+    assert_eq!(drain.to, token_actor(raw));
+    assert_eq!(
+        drain.pda_seeds,
+        [factory_core::compute_mint_seed(id(40), [3; 32])].into()
+    );
+    assert_eq!(
+        borsh::from_slice::<token::Message>(&drain.message).unwrap(),
+        token::Message::Transfer {
+            to: holding_address(raw, state.token_definition_id),
+            amount: 1000,
         }
     );
     let role = response

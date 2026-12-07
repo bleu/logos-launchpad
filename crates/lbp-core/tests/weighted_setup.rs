@@ -1,8 +1,18 @@
-use lbp_core::{CreatorAllocationRelease, Message, WeightedPoolInputs, compute_pool_pda, handle};
+use curve_core::token_custody::{
+    ata_actor,
+    token::{TokenDefinition, TokenHolding, TokenState},
+};
+use lbp_core::{CreatorAllocationRelease, Message, WeightedPoolInputs, compute_pool_pda};
 use lee_core::{
     account::{AccountId, Actor},
-    program::{PdaSeed, ReceiveInput},
+    program::{PdaSeed, ReceiveInput, Response},
 };
+
+const FACTORY_PROGRAM_ACCOUNT: AccountId = AccountId::new([7; 32]);
+
+fn handle(input: &ReceiveInput) -> Result<Response, lbp_core::Error> {
+    lbp_core::handle(input, FACTORY_PROGRAM_ACCOUNT)
+}
 
 fn weight(percent: u128) -> u128 {
     percent * lbp_core::WEIGHT_TOTAL / 100
@@ -24,7 +34,7 @@ fn weighted_inputs() -> WeightedPoolInputs {
         graduation_policy: sale_policy::GraduationPolicy::default(),
         namespace: id(40),
         namespace_program_id: id(6),
-        factory_program_id: id(7),
+        factory_program_id: FACTORY_PROGRAM_ACCOUNT,
         factory_seed: [3; 32],
         token_definition_id: id(41),
         collateral_definition_id: id(42),
@@ -40,14 +50,21 @@ fn weighted_inputs() -> WeightedPoolInputs {
 }
 
 fn prepare() -> ReceiveInput {
-    let inputs = weighted_inputs();
-    let factory = AccountId::for_public_pda(&id(7), &PdaSeed::new([3; 32]));
+    prepare_from(FACTORY_PROGRAM_ACCOUNT)
+}
+
+fn prepare_from(factory_program: AccountId) -> ReceiveInput {
+    let inputs = WeightedPoolInputs {
+        factory_program_id: factory_program,
+        ..weighted_inputs()
+    };
+    let factory = AccountId::for_public_pda(&factory_program, &PdaSeed::new(inputs.factory_seed));
     ReceiveInput {
         receiver: Actor::new(
             compute_pool_pda(id(40), id(8), id(41), id(42), factory),
             id(8),
         ),
-        from: Some(Actor::new(factory, id(7))),
+        from: Some(Actor::new(factory, factory_program)),
         grants: Default::default(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::PrepareWeighted { inputs }).unwrap(),
@@ -67,7 +84,7 @@ fn namespace_state() -> Vec<u8> {
         })
         .unwrap(),
     };
-    curve_core::handle(&input)
+    curve_core::handle(&input, FACTORY_PROGRAM_ACCOUNT)
         .unwrap()
         .post_state
         .unwrap()
@@ -93,37 +110,33 @@ fn reply(
 }
 
 fn definition() -> Vec<u8> {
-    borsh::to_vec(&lez_compat_core::token::TokenState::Definition {
+    TokenState::Definition(TokenDefinition {
         name: "Token".into(),
-        kind: lez_compat_core::token::TokenKind::Fungible,
-        supply: 2_000_000,
-        metadata: None,
+        total_supply: 2_000_000,
+        authority: None,
     })
-    .unwrap()
+    .encode()
 }
 
-fn holding(owner: AccountId, definition: AccountId, balance: u128) -> Vec<u8> {
-    borsh::to_vec(&lez_compat_core::token::TokenState::Holding {
-        owner,
-        definition,
-        kind: lez_compat_core::token::TokenKind::Fungible,
+fn holding(definition: AccountId, balance: u128) -> Vec<u8> {
+    TokenState::Holding(TokenHolding {
+        definition_id: definition,
         balance,
     })
-    .unwrap()
+    .encode()
 }
 
 fn prepared() -> (ReceiveInput, lee_core::program::Response) {
     let inputs = weighted_inputs();
-    let factory = prepare().from.unwrap().account_id;
     let mut input = prepare();
     let mut response = handle_completed(&input);
     for bytes in [
         namespace_state(),
         definition(),
         definition(),
-        holding(factory, id(41), inputs.sale_inventory),
-        holding(input.receiver.account_id, id(41), 0),
-        holding(input.receiver.account_id, id(42), 0),
+        holding(id(41), inputs.sale_inventory),
+        holding(id(41), 0),
+        holding(id(42), 0),
     ] {
         let source = response.sync_messages.last().unwrap().to;
         input = reply(&input, &response, source, bytes);
@@ -135,6 +148,37 @@ fn prepared() -> (ReceiveInput, lee_core::program::Response) {
 // ---------------------------------------------------------------------------
 // PrepareWeighted — term validation
 // ---------------------------------------------------------------------------
+
+#[test]
+fn weighted_preparation_requires_the_pinned_factory_program_and_pda() {
+    assert!(matches!(
+        handle(&prepare_from(id(99))),
+        Err(lbp_core::Error::Unauthorized)
+    ));
+
+    let input = prepare();
+    let sender = input.from.unwrap();
+    for from in [
+        Actor::new(id(99), sender.program_account_id),
+        Actor::new(sender.account_id, id(99)),
+    ] {
+        let mut input = input.clone();
+        input.from = Some(from);
+        assert!(matches!(handle(&input), Err(lbp_core::Error::Unauthorized)));
+    }
+}
+
+#[test]
+fn execute_rejects_weighted_preparation_even_with_a_signer_grant() {
+    let mut input = prepare();
+    let pool = input.receiver.account_id;
+    let instruction = Box::new(borsh::from_slice(&input.message).unwrap());
+    input.receiver.account_id = id(50);
+    input.from = None;
+    input.grants.insert(input.receiver);
+    input.message = borsh::to_vec(&Message::Execute { pool, instruction }).unwrap();
+    assert!(matches!(handle(&input), Err(lbp_core::Error::Unauthorized)));
+}
 
 #[test]
 fn weighted_preparation_rejects_invalid_terms() {
@@ -251,9 +295,9 @@ fn activation(
         namespace_state(),
         definition(),
         definition(),
-        holding(input.from.unwrap().account_id, id(41), 0),
-        holding(input.receiver.account_id, id(41), token_vault),
-        holding(input.receiver.account_id, id(42), collateral_vault),
+        holding(id(41), 0),
+        holding(id(41), token_vault),
+        holding(id(42), collateral_vault),
     ] {
         let source = response.sync_messages.last().unwrap().to;
         input = reply(&input, &response, source, bytes);
@@ -312,8 +356,8 @@ fn weighted_activation_rejects_wrong_token_vault_balance() {
             namespace_state(),
             definition(),
             definition(),
-            holding(input.from.unwrap().account_id, id(41), 0),
-            holding(input.receiver.account_id, id(41), wrong),
+            holding(id(41), 0),
+            holding(id(41), wrong),
         ]
         .into_iter()
         .enumerate()
@@ -434,21 +478,9 @@ fn weighted_policy_survives_every_prepare_and_activation_callback() {
             namespace_state(),
             definition(),
             definition(),
-            holding(
-                factory.unwrap().account_id,
-                id(41),
-                if activate { 0 } else { 1_000_000 },
-            ),
-            holding(
-                input.receiver.account_id,
-                id(41),
-                if activate { 1_000_000 } else { 0 },
-            ),
-            holding(
-                input.receiver.account_id,
-                id(42),
-                if activate { 100 } else { 0 },
-            ),
+            holding(id(41), if activate { 0 } else { 1_000_000 }),
+            holding(id(41), if activate { 1_000_000 } else { 0 }),
+            holding(id(42), if activate { 100 } else { 0 }),
         ] {
             let source = response.sync_messages.last().unwrap().to;
             input = reply(&input, &response, source, bytes);
@@ -634,7 +666,7 @@ fn snapshot_quotes_and_weighted_sells_use_the_same_saved_time() {
     assert!(quoted.amount_out > 0);
     let trader = id(50);
     input.from = Some(Actor::new(trader, input.receiver.program_account_id));
-    input.grants = [Actor::new(trader, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)].into();
+    input.grants = [ata_actor(trader)].into();
     input.pre_state = borsh::to_vec(&state).unwrap().into();
     input.message = borsh::to_vec(&Message::SellWeightedExactInput {
         amount_in: 1000,
@@ -645,9 +677,9 @@ fn snapshot_quotes_and_weighted_sells_use_the_same_saved_time() {
     let commit = response.sync_messages[1].clone();
     for bytes in [
         namespace_state(),
-        holding(input.receiver.account_id, id(42), state.recorded_collateral),
-        holding(input.receiver.account_id, id(41), state.remaining_inventory),
-        holding(trader, id(41), 1000),
+        holding(id(42), state.recorded_collateral),
+        holding(id(41), state.remaining_inventory),
+        holding(id(41), 1000),
     ] {
         let source = response.sync_messages[0].to;
         input = reply(&input, &response, source, bytes);

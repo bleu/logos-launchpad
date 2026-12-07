@@ -2,12 +2,10 @@ use std::str::FromStr;
 
 use lee::AccountId;
 use lee_core::account::Actor;
-use lez_compat_core::token;
 
 use crate::{
     AccountLocation, ClientError, PrivateAccountId, PrivateBuyRequest,
-    build_create_authority_invocation, build_initialize_namespace_invocation,
-    build_private_authority_instruction, build_transfer_authority_invocation,
+    build_initialize_namespace_invocation, build_private_authority_instruction,
     build_update_fee_invocation, parse_account_id, validate_private_buy_request,
 };
 
@@ -64,39 +62,6 @@ fn config_initialization_uses_the_curve_config_pda_and_namespace_signature() {
             Actor::new(namespace, CURVE_PROGRAM_ID),
             Actor::new(namespace, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
         ]
-    );
-}
-
-#[test]
-fn authority_creation_and_transfer_use_all_required_signers() {
-    let definition = AccountId::new([71; 32]);
-    let holder = AccountId::new([72; 32]);
-    let recipient = AccountId::new([74; 32]);
-    let creation = build_create_authority_invocation(
-        definition,
-        holder,
-        "Admin".into(),
-        "https://example.invalid/admin".into(),
-    );
-    assert_eq!(
-        creation.signer_grants(),
-        [Actor::new(definition, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)]
-    );
-    assert!(
-        matches!(creation.instruction, token::Message::Create { kind: token::TokenKind::NftMaster, supply: 1, recipient, .. } if recipient == holder)
-    );
-    let transfer = build_transfer_authority_invocation(holder, recipient, definition);
-    assert_eq!(
-        transfer.signer_grants(),
-        [Actor::new(holder, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)]
-    );
-    assert_eq!(
-        transfer.instruction,
-        token::Message::Transfer {
-            definition,
-            recipient,
-            amount: 1
-        }
     );
 }
 

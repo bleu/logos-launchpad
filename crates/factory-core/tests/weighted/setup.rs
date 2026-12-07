@@ -1,4 +1,7 @@
 use super::*;
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address,
+};
 
 #[test]
 fn weighted_creation_validates_terms_and_keeps_a_separate_mode() {
@@ -61,9 +64,9 @@ fn weighted_final_setup_requires_creator_seed_and_keeps_surplus_separate() {
         let extra = |seed_balance, vault_balance| {
             vec![
                 pool.clone(),
-                holding(state.pool_id, state.token_definition_id, 0),
-                holding(state.pool_id, state.collateral_definition_id, vault_balance),
-                holding(id(42), state.collateral_definition_id, seed_balance),
+                holding(state.token_definition_id, 0),
+                holding(state.collateral_definition_id, vault_balance),
+                holding(state.collateral_definition_id, seed_balance),
             ]
         };
         assert_eq!(
@@ -97,26 +100,52 @@ fn weighted_final_setup_requires_creator_seed_and_keeps_surplus_separate() {
             next.creator_allocation_released,
             release == CreatorAllocationRelease::AfterSetup
         );
-        let [inventory, seed, activation, escrow @ ..] = response.sync_messages.as_slice() else {
+        let [
+            prepare_inventory,
+            inventory,
+            prepare_collateral,
+            seed,
+            activation,
+            escrow @ ..,
+        ] = response.sync_messages.as_slice()
+        else {
             panic!("expected inventory and seed transfers before activation");
         };
-        let creator_token = Actor::new(id(42), factory_core::TOKEN_PROGRAM_ACCOUNT_ID);
+        for (create, definition) in [
+            (prepare_inventory, state.token_definition_id),
+            (prepare_collateral, state.collateral_definition_id),
+        ] {
+            assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+            assert!(create.grants.is_empty());
+            assert!(create.pda_seeds.is_empty());
+            assert_eq!(
+                borsh::from_slice::<ata::Message>(&create.message).unwrap(),
+                ata::Message::Create {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                    owner: state.pool_id,
+                    definition,
+                }
+            );
+        }
+        let creator_token = ata_actor(id(42));
         assert_eq!(seed.to, creator_token);
         assert_eq!(seed.grants, [creator_token].into());
         assert!(seed.pda_seeds.is_empty());
         assert_eq!(
-            borsh::from_slice::<lez_compat_core::token::Message>(&seed.message).unwrap(),
-            lez_compat_core::token::Message::Transfer {
+            borsh::from_slice::<ata::Message>(&seed.message).unwrap(),
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: state.collateral_definition_id,
-                recipient: state.pool_id,
+                to: holding_address(state.pool_id, state.collateral_definition_id),
                 amount: 100,
             }
         );
         assert_eq!(
-            borsh::from_slice::<lez_compat_core::token::Message>(&inventory.message).unwrap(),
-            lez_compat_core::token::Message::Transfer {
+            borsh::from_slice::<ata::Message>(&inventory.message).unwrap(),
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: state.token_definition_id,
-                recipient: state.pool_id,
+                to: holding_address(state.pool_id, state.token_definition_id),
                 amount: 800,
             }
         );
@@ -130,7 +159,10 @@ fn weighted_final_setup_requires_creator_seed_and_keeps_surplus_separate() {
         );
         assert!(inventory.grants.is_empty());
         assert!(activation.grants.is_empty());
-        assert_eq!(escrow.len(), usize::from(next.creator_allocation_released));
+        assert_eq!(
+            escrow.len(),
+            2 * usize::from(next.creator_allocation_released)
+        );
         assert!(escrow.iter().all(|call| call.grants.is_empty()));
         let mut changed = lbp_core::PoolAccount::decode(&pool).unwrap();
         if let lbp_core::PoolMode::Weighted {
@@ -204,9 +236,9 @@ fn weighted_policy_is_immutable_through_setup_funding() {
             &prepared,
             vec![
                 borsh::to_vec(&changed).unwrap(),
-                holding(state.pool_id, state.token_definition_id, 0),
-                holding(state.pool_id, state.collateral_definition_id, 0),
-                holding(id(42), state.collateral_definition_id, 100),
+                holding(state.token_definition_id, 0),
+                holding(state.collateral_definition_id, 0),
+                holding(state.collateral_definition_id, 100),
             ],
         );
         if case < 2 {
@@ -288,9 +320,9 @@ fn weighted_policy_choices_survive_setup_and_pool_mismatches_reject_funding() {
             &prepared,
             vec![
                 borsh::to_vec(&changed).unwrap(),
-                holding(state.pool_id, state.token_definition_id, 0),
-                holding(state.pool_id, state.collateral_definition_id, 0),
-                holding(id(42), state.collateral_definition_id, 100),
+                holding(state.token_definition_id, 0),
+                holding(state.collateral_definition_id, 0),
+                holding(state.collateral_definition_id, 100),
             ],
         );
         if case < 2 {
@@ -398,9 +430,9 @@ fn weighted_trade_mode_survives_setup_and_rejects_substitution() {
                 &prepared,
                 vec![
                     borsh::to_vec(&pool).unwrap(),
-                    holding(state.pool_id, state.token_definition_id, 0),
-                    holding(state.pool_id, state.collateral_definition_id, 0),
-                    holding(id(42), state.collateral_definition_id, 100),
+                    holding(state.token_definition_id, 0),
+                    holding(state.collateral_definition_id, 0),
+                    holding(state.collateral_definition_id, 100),
                 ],
             );
             if pool_mode != mode {
@@ -433,9 +465,9 @@ fn weighted_sell_fee_survives_setup_and_rejects_substitution() {
                 &prepared,
                 vec![
                     borsh::to_vec(&pool).unwrap(),
-                    holding(state.pool_id, state.token_definition_id, 0),
-                    holding(state.pool_id, state.collateral_definition_id, 0),
-                    holding(id(42), state.collateral_definition_id, 100),
+                    holding(state.token_definition_id, 0),
+                    holding(state.collateral_definition_id, 0),
+                    holding(state.collateral_definition_id, 100),
                 ],
             );
             if pool_rate != rate {
@@ -478,9 +510,9 @@ fn weighted_funding_rejects_either_substituted_graduation_percentage() {
                 &prepared,
                 vec![
                     borsh::to_vec(&changed).unwrap(),
-                    holding(state.pool_id, state.token_definition_id, 0),
-                    holding(state.pool_id, state.collateral_definition_id, 0),
-                    holding(id(42), state.collateral_definition_id, 100)
+                    holding(state.token_definition_id, 0),
+                    holding(state.collateral_definition_id, 0),
+                    holding(state.collateral_definition_id, 100)
                 ]
             )
             .err(),

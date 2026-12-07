@@ -4,17 +4,16 @@ use curve_core::Message as CurveInstruction;
 use factory_core::Message as FactoryInstruction;
 use lee::{AccountId, program::Program};
 use lee_core::{account::Actor, program::ProgramId};
-use lez_compat_core::token;
 use program_loader_core::LoaderActorState as _;
 use wallet::{WalletCore, WalletSequencerClient};
 
-use crate::invocation::{associated_token_account, clock_actor, invocation, token_actor};
+use crate::invocation::clock_actor;
 use crate::{
-    AccountLocation, ClientError, FactorySale, PrivateAccountId, ProgramHandle, PublicInvocation,
-    PublicWriteWallet, Result, write_transport,
+    ClientError, FactorySale, PrivateAccountId, ProgramHandle, PublicInvocation, PublicWriteWallet,
+    Result, write_transport,
 };
 
-/// The upstream wallet for legacy authority and private-flow helpers.
+/// The upstream wallet for private-flow helpers.
 pub type LaunchpadWallet = wallet::WalletCore<sequencer_service_rpc::SequencerClient>;
 
 #[derive(Debug, Clone, Copy)]
@@ -56,54 +55,6 @@ pub async fn submit_private_buy(
 ) -> Result<PrivateBuyReceipt> {
     validate_private_buy_request(request)?;
     Err(ClientError::UnsupportedPrivateRoute)
-}
-
-/// Legacy NFT helper. This does not create a launch role.
-pub fn build_create_authority_invocation(
-    definition: AccountId,
-    owner: AccountId,
-    name: String,
-    uri: String,
-) -> PublicInvocation<token::Message> {
-    invocation(
-        token_actor(definition),
-        vec![token_actor(associated_token_account(owner, definition))],
-        vec![token_actor(definition)],
-        token::Message::Create {
-            name,
-            kind: token::TokenKind::NftMaster,
-            supply: 1,
-            recipient: owner,
-            metadata: Some(token::Metadata {
-                standard: token::MetadataStandard::Simple,
-                uri,
-                creators: String::new(),
-            }),
-        },
-    )
-    .with_holding(owner, definition)
-}
-/// Legacy NFT helper. This does not transfer a launch role.
-pub fn build_transfer_authority_invocation(
-    owner: AccountId,
-    recipient: AccountId,
-    definition: AccountId,
-) -> PublicInvocation<token::Message> {
-    invocation(
-        token_actor(owner),
-        vec![
-            token_actor(associated_token_account(owner, definition)),
-            token_actor(associated_token_account(recipient, definition)),
-        ],
-        vec![token_actor(owner)],
-        token::Message::Transfer {
-            definition,
-            recipient,
-            amount: 1,
-        },
-    )
-    .with_holding(owner, definition)
-    .with_holding(recipient, definition)
 }
 
 pub trait PrivateInstruction: BorshSerialize + Clone {}
@@ -242,67 +193,6 @@ async fn wait_for_execution(
         return Err(ClientError::PublicWriteReverted { hash });
     }
     Ok(())
-}
-
-/// Reads a legacy NFT holding, not a launch role authority.
-pub async fn load_authority_identity(
-    wallet: &LaunchpadWallet,
-    location: AccountLocation,
-    definition: AccountId,
-) -> Result<AccountId> {
-    read_authority_holding(wallet, location, definition).await
-}
-
-async fn read_authority_holding(
-    wallet: &WalletCore<impl WalletSequencerClient>,
-    location: AccountLocation,
-    definition: AccountId,
-) -> Result<AccountId> {
-    if location.is_private() {
-        return Err(ClientError::UnsupportedPrivateAuthority);
-    }
-    let owner = location.account_id();
-    let data = read_actor(
-        wallet,
-        token_actor(associated_token_account(owner, definition)),
-    )
-    .await
-    .map_err(ClientError::ReadAuthorityHolding)?;
-    match token::TokenState::decode(&data).map_err(ClientError::DecodeAuthorityHolding)? {
-        token::TokenState::Holding {
-            definition: actual,
-            owner: holder,
-            kind: token::TokenKind::NftMaster,
-            balance: 1,
-        } if actual == definition && holder == owner => Ok(definition),
-        _ => Err(ClientError::InvalidAuthorityHolding),
-    }
-}
-/// Transfers a legacy NFT, not a launch role authority.
-pub async fn transfer_authority(
-    wallet: &mut PublicWriteWallet<impl WalletSequencerClient>,
-    token_program: &ProgramHandle,
-    source: AccountLocation,
-    destination: AccountLocation,
-    definition: AccountId,
-) -> Result<HashType> {
-    if source.is_private() || destination.is_private() {
-        return Err(ClientError::UnsupportedPrivateAuthority);
-    }
-    if source == destination {
-        return Err(ClientError::SameAuthoritySourceAndDestination);
-    }
-    read_authority_holding(wallet, source, definition).await?;
-    submit_public_invocation(
-        wallet,
-        token_program,
-        build_transfer_authority_invocation(
-            source.account_id(),
-            destination.account_id(),
-            definition,
-        ),
-    )
-    .await
 }
 
 /// Reads the block ID that a transaction in the next block observes from the canonical clock.

@@ -114,10 +114,10 @@ pub(super) fn funded_curve_pool(state: &FactoryState, factory: Actor) -> curve_c
         token0_definition_id: state.token_definition_id,
         token1_definition_id: state.collateral_definition_id,
         owner: factory.account_id,
-        owner_program: Some((
+        owner_program: (
             factory.program_account_id,
             *factory_core::compute_factory_seed(state.namespace, state.launch_salt).as_bytes(),
-        )),
+        ),
         pool: pool::Pool::create(pool::PoolCreateParams {
             token0_amount: state.sale_reserve,
             token1_amount: 0,

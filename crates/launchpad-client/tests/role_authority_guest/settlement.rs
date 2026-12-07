@@ -1,13 +1,11 @@
 use crate::fixture::{
-    AUTHORITY, COLLATERAL, CURVE, FACTORY, FactoryFixture, SALT, TOKEN, TREASURY, balance,
-    curve_call, declare, execute, execute_with_evidence, factory_fixture, guest, holding, id, key,
+    AUTHORITY, CURVE, FACTORY, FactoryFixture, SALT, TOKEN, TREASURY, balance, curve_call, declare,
+    execute, execute_with_evidence, factory_fixture, guest, id, key, role_holder, signed_role_call,
 };
+use curve_core::token_custody::token::TokenState;
 use lee::{AccountId, Actor};
 use lee_core::program::TransactionEvent;
-use lez_compat_core::{
-    authority,
-    token::{self, TokenState},
-};
+use lez_compat_core::authority;
 
 #[path = "settlement/faults.rs"]
 mod faults;
@@ -44,9 +42,6 @@ fn closed_sale(
 ) -> FactoryFixture {
     let mut fixture = factory_fixture();
     let creator = key(48);
-    fixture
-        .actors
-        .extend([holding(TREASURY, COLLATERAL), Actor::new(TREASURY, TOKEN)]);
     execute(
         &mut fixture.state,
         Actor::new(fixture.namespace, CURVE),
@@ -88,7 +83,7 @@ fn closed_sale(
                 virtual_collateral_reserve: 1_000,
                 end_timestamp: Some(301),
                 curve_program_id: CURVE,
-                collateral_definition_id: COLLATERAL,
+                collateral_definition_id: fixture.collateral,
                 creator: id(&creator),
                 now: 1,
             },
@@ -99,40 +94,24 @@ fn closed_sale(
         balance(&fixture.state, fixture.pool, fixture.definition),
         400
     );
-    for owner in [id(&creator), id(&key(49))] {
-        execute(
-            &mut fixture.state,
-            Actor::new(fixture.definition, TOKEN),
-            declare(&fixture.actors, &[]),
-            token::Message::Initialize { owner },
-            &[],
-        )
-        .unwrap();
-    }
-    execute(
-        &mut fixture.state,
-        Actor::new(COLLATERAL, TOKEN),
-        declare(&fixture.actors, &[]),
-        token::Message::Initialize { owner: TREASURY },
-        &[],
-    )
-    .unwrap();
     if buy {
         curve_call(
             &mut fixture.state,
-            &fixture.actors,
             fixture.pool,
             &key(49),
             curve_core::Message::SwapExactOutput {
                 membership: None,
                 amount_out: 100,
                 max_amount_in: 125,
-                token_in: COLLATERAL,
+                token_in: fixture.collateral,
                 now: 1,
             },
         )
         .unwrap();
-        assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 125);
+        assert_eq!(
+            balance(&fixture.state, fixture.pool, fixture.collateral),
+            125
+        );
         assert_eq!(pool_state(&fixture).pool.fees_accrued, 13);
     }
     fixture.inclusion_timestamp_ms = 301_000;
@@ -152,7 +131,7 @@ fn definition_state(fixture: &FactoryFixture) -> TokenState {
 
 fn supply(fixture: &FactoryFixture) -> u128 {
     match definition_state(fixture) {
-        TokenState::Definition { supply, .. } => supply,
+        TokenState::Definition(definition) => definition.total_supply,
         _ => panic!("expected token definition"),
     }
 }
@@ -177,12 +156,9 @@ fn initialize_adapter(
     kind: factory_core::GraduationIntentKind,
 ) -> Result<(), lee::error::LeeError> {
     let adapter = custody(fixture);
-    fixture.actors.extend([
-        Actor::new(adapter, ADAPTER),
-        Actor::new(adapter, TOKEN),
-        holding(adapter, fixture.definition),
-        holding(adapter, COLLATERAL),
-    ]);
+    fixture.actors.push(Actor::new(adapter, ADAPTER));
+    fixture.include_holding(adapter, fixture.definition);
+    fixture.include_holding(adapter, fixture.collateral);
     let signer = key(49);
     execute_with_evidence(
         &mut fixture.state,
@@ -308,7 +284,7 @@ fn hook_fixture(buy: bool, policy: launchpad_client::GraduationPolicy) -> Factor
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_manual_pays_unsold_and_recorded_collateral_without_burning() {
     for buy in [false, true] {
         let mut fixture = closed_sale(
@@ -324,11 +300,11 @@ fn settlement_manual_pays_unsold_and_recorded_collateral_without_burning() {
             if buy { 300 } else { 400 }
         );
         assert_eq!(
-            balance(&fixture.state, creator, COLLATERAL),
+            balance(&fixture.state, creator, fixture.collateral),
             if buy { 1112 } else { 1000 }
         );
         assert_eq!(
-            balance(&fixture.state, TREASURY, COLLATERAL),
+            balance(&fixture.state, TREASURY, fixture.collateral),
             if buy { 13 } else { 0 }
         );
         assert_eq!(supply(&fixture), 450);
@@ -350,7 +326,7 @@ fn settlement_manual_pays_unsold_and_recorded_collateral_without_burning() {
 }
 
 #[test]
-#[ignore = "requires fresh application, adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_graduation_splits_both_assets_and_rejects_manual_override() {
     for buy in [false, true] {
         for policy in [
@@ -381,7 +357,7 @@ fn settlement_graduation_splits_both_assets_and_rejects_manual_override() {
                 launch_adapter
             );
             assert_eq!(
-                balance(&fixture.state, adapter, COLLATERAL),
+                balance(&fixture.state, adapter, fixture.collateral),
                 collateral_adapter
             );
             assert_eq!(
@@ -389,7 +365,7 @@ fn settlement_graduation_splits_both_assets_and_rejects_manual_override() {
                 inventory - launch_adapter
             );
             assert_eq!(
-                balance(&fixture.state, creator, COLLATERAL),
+                balance(&fixture.state, creator, fixture.collateral),
                 1000 + collateral - collateral_adapter
             );
             assert_eq!(supply(&fixture), 450);
@@ -411,7 +387,7 @@ fn settlement_graduation_splits_both_assets_and_rejects_manual_override() {
 }
 
 #[test]
-#[ignore = "requires fresh application, adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_adapter_initializes_once_with_required_kind() {
     let mut fixture = hook_fixture(
         true,
@@ -449,7 +425,7 @@ fn settlement_adapter_initializes_once_with_required_kind() {
 }
 
 #[test]
-#[ignore = "requires fresh application, adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_wrong_adapter_kind_cannot_enable_manual_fallback() {
     let mut fixture = closed_sale(
         Some(ADAPTER),
@@ -475,8 +451,8 @@ fn settlement_wrong_adapter_kind_cannot_enable_manual_fallback() {
 }
 
 #[test]
-#[ignore = "requires fresh application, adapter and compatibility ELFs and the pinned clock ELF"]
-fn settlement_graduation_resolves_transferred_creator_and_rejects_old_hint() {
+#[ignore = "requires fresh application, adapter, Role Authority, Token/ATA and clock ELFs"]
+fn settlement_graduation_pays_the_current_creator_before_and_after_acceptance() {
     let mut fixture = hook_fixture(
         true,
         launchpad_client::GraduationPolicy {
@@ -486,48 +462,94 @@ fn settlement_graduation_resolves_transferred_creator_and_rejects_old_hint() {
     );
     let former = key(48);
     let successor = key(49);
-    execute(
+    let role = saved(&fixture).creator_role_id;
+    signed_role_call(
         &mut fixture.state,
-        Actor::new(id(&former), AUTHORITY),
-        declare(
-            &fixture.actors,
-            &[
-                Actor::new(id(&former), AUTHORITY),
-                Actor::new(id(&successor), AUTHORITY),
-            ],
-        ),
-        authority::Message::Transfer {
-            role: factory_core::compute_curve_creator_role_pda(fixture.namespace, FACTORY, SALT),
-            successor: id(&successor),
+        &fixture.actors,
+        &former,
+        authority::Message::Nominate {
+            role,
+            next: id(&successor),
         },
-        &[&former, &successor],
     )
     .unwrap();
-    rejected(&mut fixture, hook, "Unauthorized");
-    fixture
-        .call(
-            &key(48),
+    assert_eq!(role_holder(&fixture.state, role), id(&former));
+    let payer = key(47);
+    let graduate = |fixture: &mut FactoryFixture, creator| {
+        fixture.call(
+            &payer,
             factory_core::Message::ExecuteGraduationHook {
-                creator_hint: Some(id(&successor)),
+                creator_hint: Some(creator),
             },
         )
-        .unwrap();
+    };
+    rejected(
+        &mut fixture,
+        |fixture| graduate(fixture, id(&successor)),
+        "Unauthorized",
+    );
+    let pending_state = fixture.state.clone();
+    graduate(&mut fixture, id(&former)).unwrap();
+    assert_eq!(
+        balance(&fixture.state, id(&former), fixture.definition),
+        225
+    );
+    assert_eq!(
+        balance(&fixture.state, id(&former), fixture.collateral),
+        1028
+    );
+    assert_eq!(
+        balance(&fixture.state, id(&successor), fixture.definition),
+        100
+    );
+    assert_eq!(
+        balance(&fixture.state, id(&successor), fixture.collateral),
+        875
+    );
+
+    fixture.state = pending_state;
+    signed_role_call(
+        &mut fixture.state,
+        &fixture.actors,
+        &successor,
+        authority::Message::Accept {
+            role,
+            pda_seed: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(role_holder(&fixture.state, role), id(&successor));
+    rejected(
+        &mut fixture,
+        |fixture| graduate(fixture, id(&former)),
+        "Unauthorized",
+    );
+    graduate(&mut fixture, id(&successor)).unwrap();
     assert_eq!(balance(&fixture.state, id(&former), fixture.definition), 0);
-    assert_eq!(balance(&fixture.state, id(&former), COLLATERAL), 1000);
+    assert_eq!(
+        balance(&fixture.state, id(&former), fixture.collateral),
+        1000
+    );
     assert_eq!(
         balance(&fixture.state, id(&successor), fixture.definition),
         325
     );
-    assert_eq!(balance(&fixture.state, id(&successor), COLLATERAL), 903);
+    assert_eq!(
+        balance(&fixture.state, id(&successor), fixture.collateral),
+        903
+    );
     assert_eq!(
         balance(&fixture.state, custody(&fixture), fixture.definition),
         75
     );
-    assert_eq!(balance(&fixture.state, custody(&fixture), COLLATERAL), 84);
+    assert_eq!(
+        balance(&fixture.state, custody(&fixture), fixture.collateral),
+        84
+    );
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_while_frozen_keeps_creator_checks_and_completes_fees_and_payouts() {
     let mut fixture = closed_sale(
         None,
@@ -578,13 +600,16 @@ fn settlement_while_frozen_keeps_creator_checks_and_completes_fees_and_payouts()
         saved(&fixture).settlement_stage,
         factory_core::SettlementStage::Complete
     );
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 13);
+    assert_eq!(balance(&fixture.state, TREASURY, fixture.collateral), 13);
     assert_eq!(
         balance(&fixture.state, id(&key(48)), fixture.definition),
         350
     );
-    assert_eq!(balance(&fixture.state, id(&key(48)), COLLATERAL), 1_112);
+    assert_eq!(
+        balance(&fixture.state, id(&key(48)), fixture.collateral),
+        1_112
+    );
     assert_eq!(balance(&fixture.state, fixture.pool, fixture.definition), 0);
-    assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 0);
+    assert_eq!(balance(&fixture.state, fixture.pool, fixture.collateral), 0);
     assert_eq!(supply(&fixture), 450);
 }

@@ -45,7 +45,13 @@ fn signed_exact_output_sell_fixed_price_pays_exact_collateral() {
 
 #[test]
 fn signed_exact_output_sell_curve_pays_exact_collateral() {
-    let (mut state, pool, key) = curve_event_env_with_sell_fee(Some(200), RETAINED_BPS);
+    let FixedFactoryEnv {
+        mut state,
+        pool,
+        key,
+        launch,
+        ..
+    } = curve_event_env_with_terms(curve_core::EndingPolicy::Either, Some(200), RETAINED_BPS);
     let trader = public_account_id(&key);
     curve_execute_events_at(
         &mut state,
@@ -76,7 +82,7 @@ fn signed_exact_output_sell_curve_pays_exact_collateral() {
         engine: PricingEngineV1::Curve,
         pool,
         trader,
-        launch: LAUNCH,
+        launch,
         debit: 128,
         gross: 15,
         fee: 2,

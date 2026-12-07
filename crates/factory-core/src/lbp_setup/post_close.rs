@@ -1,5 +1,10 @@
 //! LBP controls, creator allocation, manual settlement and graduation.
 use super::*;
+use curve_core::token_custody::{holding_address, token_actor};
+
+fn fungible_holding_actor(owner: AccountId, definition: AccountId) -> Actor {
+    token_actor(holding_address(owner, definition))
+}
 
 pub(crate) fn begin_payout(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
     let mut state = LbpLaunchState::decode(&input.pre_state)?;
@@ -61,10 +66,7 @@ pub(crate) fn begin_payout(input: &ReceiveInput, command: Message) -> Result<Res
             Message::ClaimCreatorAllocation { .. } | Message::ClaimWeightedAllocation { .. }
         ) && state.creator_allocation != 0
         {
-            reads.push(holding_read(
-                state.creator_escrow_id,
-                state.token_definition_id,
-            ));
+            reads.push(ata_read(state.creator_escrow_id, state.token_definition_id));
         }
     }
     state.pending = Some(Pending {
@@ -162,19 +164,18 @@ pub(super) fn finish_allocation(
             .map_err(|_| Error::InvalidTerms);
     }
     if state.creator_allocation != 0
-        && balance(
-            &values[1],
-            state.creator_escrow_id,
-            state.token_definition_id,
-        )? < state.creator_allocation
+        && ata_balance(&values[1], state.token_definition_id)? < state.creator_allocation
     {
         return Err(Error::InvalidCustody);
     }
     state.creator_allocation_released = true;
     let response = curve_core::with_time_bounds(state.response(), expiry, None)
         .map_err(|_| Error::InvalidTerms)?;
+    if creator == state.creator_escrow_id {
+        return Ok(response);
+    }
     Ok(state.allocation_event(
-        transfer(
+        transfer_from_pda(
             response,
             state.creator_escrow_id,
             compute_escrow_seed(state.namespace, state.launch_salt),
@@ -367,24 +368,14 @@ impl LbpLaunchState {
         self.settlement_pending = Some(LbpSettlementPhase::PoolApplied {
             receipt: receipt.clone(),
         });
-        let response = self
-            .response()
-            .send_sync(
-                Actor::new(self.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::Initialize { owner: creator },
-            )
-            .send_sync(
-                Actor::new(self.collateral_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::Initialize { owner: creator },
-            )
-            .send_sync(
-                receipt.pool,
-                &lbp_core::Message::Settle {
-                    route,
-                    creator,
-                    adapter: receipt.adapter,
-                },
-            );
+        let response = self.response().send_sync(
+            receipt.pool,
+            &lbp_core::Message::Settle {
+                route,
+                creator,
+                adapter: receipt.adapter,
+            },
+        );
         curve_core::with_time_bounds(
             response,
             pool.close_time_bound().map_err(|e| match e {
@@ -558,24 +549,20 @@ pub(super) fn settlement_ready(
                 creator_hint,
                 step: 0,
             });
-            let read = holding_read(adapter_actor.account_id, state.token_definition_id);
-            let mut call = SyncMessage::new(read.actor, &());
-            call.message = read.message;
             let response = state
                 .response()
+                .send(create_holding(
+                    adapter_actor.account_id,
+                    state.token_definition_id,
+                ))
+                .send(create_holding(
+                    adapter_actor.account_id,
+                    state.collateral_definition_id,
+                ))
                 .send_sync(
-                    Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                    &token::Message::Initialize {
-                        owner: adapter_actor.account_id,
-                    },
-                )
-                .send_sync(
-                    Actor::new(state.collateral_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                    &token::Message::Initialize {
-                        owner: adapter_actor.account_id,
-                    },
-                )
-                .send(call);
+                    fungible_holding_actor(adapter_actor.account_id, state.token_definition_id),
+                    &fungible::Message::ReadState,
+                );
             curve_core::with_time_bounds(response, expiry, None).map_err(|_| Error::InvalidTerms)
         }
         _ => Err(Error::InvalidState),
@@ -608,23 +595,22 @@ pub(super) fn resume_settlement(
             } else {
                 state.collateral_definition_id
             };
-            let read = holding_read(adapter.account_id, definition);
-            if input.from != Some(read.actor) {
+            if input.from != Some(fungible_holding_actor(adapter.account_id, definition)) {
                 return Err(Error::Unauthorized);
             }
             let reply: StateReply =
                 borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
-            balance(&reply.state, adapter.account_id, definition)?;
+            ata_balance(&reply.state, definition)?;
             if step == 0 {
                 state.settlement_pending = Some(LbpSettlementPhase::AdapterHoldings {
                     pool,
                     creator_hint,
                     step: 1,
                 });
-                let read = holding_read(adapter.account_id, state.collateral_definition_id);
-                let mut call = SyncMessage::new(read.actor, &());
-                call.message = read.message;
-                Ok(state.response().send(call))
+                Ok(state.response().send_sync(
+                    fungible_holding_actor(adapter.account_id, state.collateral_definition_id),
+                    &fungible::Message::ReadState,
+                ))
             } else {
                 state.settlement_pending = Some(LbpSettlementPhase::Creator { pool, creator_hint });
                 Ok(state.response().send_sync(

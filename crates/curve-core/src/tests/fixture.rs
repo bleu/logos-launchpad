@@ -1,15 +1,20 @@
 use crate::{
-    Message, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID, compute_config_pda, compute_pool_pda, handle,
+    Message, PoolAccount, compute_config_pda, compute_pool_pda,
+    token_custody::{
+        ATA_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address,
+        token::{TokenDefinition, TokenHolding, TokenState},
+        token_actor,
+    },
 };
 use lee_core::account::{AccountId, Actor, ActorState};
-use lee_core::program::{ReceiveInput, Response, StateReply, SyncMessage};
-use lez_compat_core::token::{TokenKind, TokenState};
+use lee_core::program::{PdaSeed, ReceiveInput, Response, StateReply, SyncMessage};
 
 pub(super) const PROGRAM: AccountId = AccountId::new([7; 32]);
 
 pub(super) const NS: AccountId = AccountId::new([51; 32]);
 
-pub(super) const OWNER: AccountId = AccountId::new([3; 32]);
+pub(super) const FACTORY: AccountId = AccountId::new([17; 32]);
+pub(super) const FACTORY_SEED: [u8; 32] = [3; 32];
 
 pub(super) const HOLDER: AccountId = AccountId::new([91; 32]);
 
@@ -17,8 +22,16 @@ pub(super) const TOKEN0: AccountId = AccountId::new([1; 32]);
 
 pub(super) const TOKEN1: AccountId = AccountId::new([2; 32]);
 
+pub(super) fn owner() -> AccountId {
+    AccountId::for_public_pda(&FACTORY, &PdaSeed::new(FACTORY_SEED))
+}
+
 pub(super) fn pool_id() -> AccountId {
-    compute_pool_pda(NS, PROGRAM, TOKEN0, TOKEN1, OWNER)
+    compute_pool_pda(NS, PROGRAM, TOKEN0, TOKEN1, owner())
+}
+
+pub(super) fn handle(input: &ReceiveInput) -> Result<Response, crate::Error> {
+    crate::handle(input, FACTORY)
 }
 
 pub(super) fn call(
@@ -61,7 +74,7 @@ pub(super) fn namespace() -> ActorState {
     .unwrap()
 }
 
-pub(super) fn create_message(defer_funding: bool) -> Message {
+pub(super) fn create_message() -> Message {
     Message::CreatePool {
         buy_policy: crate::BuyPolicy::Open,
         pause_policy: crate::PausePolicy::Disabled,
@@ -72,42 +85,23 @@ pub(super) fn create_message(defer_funding: bool) -> Message {
         token0_definition_id: TOKEN0,
         token1_definition_id: TOKEN1,
         allowed_input_token: None,
-        defer_funding,
         token0_amount: 800,
         token1_amount: 25,
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         close_timestamp: Some(42),
         close_on_depletion: None,
-        owner: OWNER,
-        owner_program_id: None,
-        owner_program_seed: None,
-        curve_program_id: PROGRAM,
-        now: 1,
+        factory_seed: FACTORY_SEED,
     }
 }
 
 pub(super) fn create_request(message: Message) -> ReceiveInput {
-    let funds_reserves = matches!(
-        message,
-        Message::CreatePool { defer_funding: false, token0_amount, token1_amount, .. }
-            if token0_amount != 0 || token1_amount != 0
-    );
-    let mut request = call(
+    call(
         pool_id(),
         ActorState::empty(),
-        Some(Actor::new(OWNER, PROGRAM)),
+        Some(Actor::new(owner(), PROGRAM)),
         message,
-    );
-    request
-        .grants
-        .insert(Actor::new(OWNER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID));
-    if funds_reserves {
-        request
-            .grants
-            .insert(Actor::new(OWNER, TOKEN_PROGRAM_ACCOUNT_ID));
-    }
-    request
+    )
 }
 
 pub(super) fn reply_to(
@@ -135,8 +129,8 @@ pub(super) fn pool_state() -> PoolAccount {
         namespace: NS,
         token0_definition_id: TOKEN0,
         token1_definition_id: TOKEN1,
-        owner: OWNER,
-        owner_program: None,
+        owner: owner(),
+        owner_program: (FACTORY, FACTORY_SEED),
         pool: pool::Pool::create(pool::PoolCreateParams {
             token0_amount: 800,
             token1_amount: 100,
@@ -152,35 +146,28 @@ pub(super) fn pool_state() -> PoolAccount {
 }
 
 pub(super) fn start(state: &PoolAccount, message: Message) -> Result<Response, crate::Error> {
-    let needs_role = matches!(
+    let sender = if matches!(
         message,
-        Message::ActivatePool { .. }
-            | Message::ClosePool { .. }
-            | Message::SetPaused { .. }
-            | Message::WithdrawReserves { .. }
-    );
+        Message::ActivatePool { .. } | Message::SetPaused { .. } | Message::WithdrawReserves { .. }
+    ) {
+        Actor::new(owner(), FACTORY)
+    } else {
+        Actor::new(HOLDER, PROGRAM)
+    };
     let needs_token = matches!(
         message,
-        Message::ActivatePool { .. }
-            | Message::SwapExactInput { .. }
+        Message::SwapExactInput { .. }
             | Message::SwapExactOutput { .. }
             | Message::SellExactOutput { .. }
     );
     let mut input = call(
         pool_id(),
         borsh::to_vec(state).unwrap().into(),
-        Some(Actor::new(HOLDER, PROGRAM)),
+        Some(sender),
         message,
     );
-    if needs_role {
-        input
-            .grants
-            .insert(Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID));
-    }
     if needs_token {
-        input
-            .grants
-            .insert(Actor::new(HOLDER, TOKEN_PROGRAM_ACCOUNT_ID));
+        input.grants.insert(ata_actor(HOLDER));
     }
     handle(&input)
 }
@@ -200,9 +187,7 @@ pub(super) fn answer_reads(
         queued.extend(response.sync_messages.drain(..).rev());
         let query = queued.pop().unwrap();
         let is_commit = query.to == Actor::new(pool_id(), PROGRAM);
-        if query.to == Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID) {
-            assert_eq!(query.grants, [query.to].into());
-        } else if !is_commit {
+        if !is_commit {
             assert!(query.grants.is_empty());
         }
         if query.to == clock_core::clock_actor() {
@@ -212,16 +197,6 @@ pub(super) fn answer_reads(
         }
         let (from, bytes) = if is_commit {
             (query.to, query.message)
-        } else if query.to == Actor::new(HOLDER, crate::AUTHORITY_PROGRAM_ACCOUNT_ID) {
-            let role = crate::compute_pool_owner_role(NS, pool_id(), PROGRAM);
-            (
-                Actor::new(role, crate::AUTHORITY_PROGRAM_ACCOUNT_ID),
-                borsh::to_vec(&lez_compat_core::authority::Authorized {
-                    role,
-                    authority: HOLDER,
-                })
-                .unwrap(),
-            )
         } else if query.to == Actor::new(compute_config_pda(NS, PROGRAM), PROGRAM) {
             (
                 query.to,
@@ -230,42 +205,28 @@ pub(super) fn answer_reads(
                 })
                 .unwrap(),
             )
-        } else if query.to.account_id == TOKEN0 || query.to.account_id == TOKEN1 {
+        } else if [TOKEN0, TOKEN1].map(token_actor).contains(&query.to) {
             (
                 query.to,
-                borsh::to_vec(&StateReply {
-                    state: borsh::to_vec(&TokenState::Definition {
-                        name: "Token".into(),
-                        kind: TokenKind::Fungible,
-                        supply: 10000,
-                        metadata: None,
-                    })
-                    .unwrap()
-                    .into(),
-                })
-                .unwrap(),
+                token_reply(TokenState::Definition(TokenDefinition {
+                    name: "Token".into(),
+                    total_supply: 10000,
+                    authority: None,
+                })),
             )
         } else {
-            let side = usize::from(
-                query.to.account_id
-                    == lez_compat_core::token::holding_address(
-                        TOKEN_PROGRAM_ACCOUNT_ID,
-                        pool_id(),
-                        TOKEN1,
-                    ),
-            );
-            let token = TokenState::Holding {
-                definition: if side == 0 { TOKEN0 } else { TOKEN1 },
-                owner: pool_id(),
-                kind: TokenKind::Fungible,
-                balance: balances[side],
-            };
+            let side = [TOKEN0, TOKEN1]
+                .iter()
+                .position(|definition| {
+                    query.to == token_actor(holding_address(pool_id(), *definition))
+                })
+                .expect("expected a canonical vault read");
             (
                 query.to,
-                borsh::to_vec(&StateReply {
-                    state: borsh::to_vec(&token).unwrap().into(),
-                })
-                .unwrap(),
+                token_reply(TokenState::Holding(TokenHolding {
+                    definition_id: [TOKEN0, TOKEN1][side],
+                    balance: balances[side],
+                })),
             )
         };
         response = handle(&ReceiveInput {
@@ -282,6 +243,23 @@ pub(super) fn answer_reads(
     }
     let _ = state;
     Ok(response)
+}
+
+pub(super) fn ata_transfers(response: &Response) -> Vec<ata::Message> {
+    response
+        .sync_messages
+        .iter()
+        .filter(|call| call.to.program_account_id == ATA_PROGRAM_ACCOUNT_ID)
+        .map(|call| borsh::from_slice(&call.message).unwrap())
+        .filter(|message| matches!(message, ata::Message::Transfer { .. }))
+        .collect()
+}
+
+pub(super) fn token_reply(state: TokenState) -> Vec<u8> {
+    borsh::to_vec(&StateReply {
+        state: state.encode().into(),
+    })
+    .unwrap()
 }
 
 pub(super) fn event_kinds(response: &Response) -> Vec<crate::events::SaleEventKindV1> {

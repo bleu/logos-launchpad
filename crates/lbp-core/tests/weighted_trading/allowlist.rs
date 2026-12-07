@@ -1,5 +1,5 @@
-use super::fixture::{config, funded, id, operation, state_of};
-use lbp_core::{Message, handle};
+use super::fixture::{config, funded, handle, id, operation, state_of};
+use lbp_core::Message;
 use lee_core::account::{AccountId, Actor};
 
 #[test]

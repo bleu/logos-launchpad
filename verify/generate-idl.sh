@@ -28,7 +28,9 @@ cargo +"$ACTOR_RUST_VERSION" run --quiet --manifest-path packages/lez-compat/Car
   distribution_adapter=crates/distribution-adapter/src/lib.rs \
   lbp=crates/lbp-core/src/lib.rs \
   block_allocation=crates/sale-policy/src/block_allocation.rs \
-  lbp_settlement=crates/lbp-core/src/settlement.rs > "$temporary/launchpad.json"
+  lbp_settlement=crates/lbp-core/src/settlement.rs \
+  token=third-party/lez-programs/programs/token/core/src/lib.rs \
+  ata=third-party/lez-programs/programs/ata/core/src/message.rs > "$temporary/launchpad.json"
 cargo +"$ACTOR_RUST_VERSION" run --quiet --manifest-path packages/lez-compat/Cargo.toml -p lez-compat-tools --locked -- idl > "$temporary/compat.json"
 if [ -n "$output" ]; then
   mkdir -p "$output"

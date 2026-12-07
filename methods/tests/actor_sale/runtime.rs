@@ -33,11 +33,30 @@ pub(super) fn test_witnesses(message: &Message, keys: &[&PublicAccountSecret]) -
     WitnessSet::sign(message, &TEST_ZONE, &signers)
 }
 
-pub(super) fn creator_grants(creator: AccountId, factory: AccountId) -> [Actor; 3] {
+pub(super) fn creator_grants(creator: AccountId, factory: AccountId) -> [Actor; 2] {
     [
         Actor::new(creator, factory),
-        Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+    ]
+}
+
+pub(super) fn guest_program(variable: &str) -> Program {
+    let path = std::env::var_os(variable).unwrap_or_else(|| panic!("set {variable}"));
+    Program::new(Cow::Owned(std::fs::read(path).unwrap())).unwrap()
+}
+
+pub(super) fn token_ata_programs() -> [(AccountId, Program, bool); 2] {
+    [
+        (
+            TOKEN_PROGRAM_ACCOUNT_ID,
+            guest_program("LAUNCHPAD_UPSTREAM_TOKEN_ELF"),
+            true,
+        ),
+        (
+            ATA_PROGRAM_ACCOUNT_ID,
+            guest_program("LAUNCHPAD_ATA_ELF"),
+            true,
+        ),
     ]
 }
 
@@ -53,10 +72,37 @@ pub(super) fn test_graduation_policy(adapter: bool) -> factory_core::GraduationP
 }
 
 pub(super) fn holding(owner: AccountId, definition: AccountId) -> Actor {
-    Actor::new(
-        token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition),
-        TOKEN_PROGRAM_ACCOUNT_ID,
-    )
+    token_actor(holding_address(owner, definition))
+}
+
+pub(super) fn holding_evidence(
+    owner: AccountId,
+    definition: AccountId,
+) -> lee::PublicAccountEvidence {
+    lee::PublicAccountEvidence::Pda {
+        program: ATA_PROGRAM_ACCOUNT_ID,
+        seed: holding_seed(owner, definition),
+    }
+}
+
+pub(super) fn factory_pda_evidence(salt: [u8; 32], curve: bool) -> Vec<lee::PublicAccountEvidence> {
+    let role_seed = if curve {
+        factory_core::compute_curve_creator_role_seed(NAMESPACE, salt)
+    } else {
+        factory_core::compute_creator_role_seed(NAMESPACE, salt)
+    };
+    [
+        factory_core::compute_factory_seed(NAMESPACE, salt),
+        factory_core::compute_mint_seed(NAMESPACE, salt),
+        factory_core::compute_definition_seed(NAMESPACE, salt),
+        factory_core::compute_escrow_seed(NAMESPACE, salt),
+        role_seed,
+    ]
+    .map(|seed| lee::PublicAccountEvidence::Pda {
+        program: FACTORY,
+        seed,
+    })
+    .into()
 }
 
 pub(super) fn account(actor: Actor, bytes: Vec<u8>) -> (AccountId, Account) {
@@ -75,7 +121,10 @@ pub(super) fn balance(state: &V03State, owner: AccountId, definition: AccountId)
     )
     .unwrap()
     {
-        TokenState::Holding { balance, .. } => balance,
+        TokenState::Holding(holding) => {
+            assert_eq!(holding.definition_id, definition);
+            holding.balance
+        }
         _ => panic!("expected holding"),
     }
 }
@@ -105,8 +154,11 @@ pub(super) fn fixed_transaction(
         Actor::new(buyer, LBP),
         Actor::new(pool, LBP),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        Actor::new(buyer, TOKEN_PROGRAM_ACCOUNT_ID),
-        Actor::new(pool, TOKEN_PROGRAM_ACCOUNT_ID),
+        ata_actor(buyer),
+        ata_actor(pool),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        token_actor(launch),
+        token_actor(COLLATERAL),
         holding(pool, launch),
         holding(pool, COLLATERAL),
         holding(buyer, launch),
@@ -128,10 +180,7 @@ pub(super) fn fixed_transaction(
             instruction: Box::new(instruction),
         }
     };
-    let trade_grants = [
-        Actor::new(buyer, LBP),
-        Actor::new(buyer, TOKEN_PROGRAM_ACCOUNT_ID),
-    ];
+    let trade_grants = [Actor::new(buyer, LBP), ata_actor(buyer)];
     let mut message = Message::try_new(
         receiver,
         declarations(actors, if collect { &[] } else { &trade_grants }),
@@ -139,12 +188,13 @@ pub(super) fn fixed_transaction(
         instruction,
     )
     .unwrap();
-    message
-        .admission_evidence
-        .push(lee::PublicAccountEvidence::Pda {
-            program: TOKEN_PROGRAM_ACCOUNT_ID,
-            seed: token::holding_seed(buyer, launch),
-        });
+    for owner in [buyer, pool, TREASURY, NEXT_TREASURY] {
+        for definition in [launch, COLLATERAL] {
+            message
+                .admission_evidence
+                .push(holding_evidence(owner, definition));
+        }
+    }
     let keys = [key];
     let witnesses = test_witnesses(&message, if collect { &[] } else { &keys });
     PublicTransaction::new(message, witnesses)
@@ -279,20 +329,22 @@ pub(super) fn factory_transaction(
     pool: AccountId,
     instruction: factory_core::Message,
 ) -> PublicTransaction {
-    const FACTORY_PROGRAM: AccountId = AccountId::new([17; 32]);
     let creator = public_account_id(key);
     let graduation = matches!(
         instruction,
         factory_core::Message::ExecuteGraduationHook { .. }
     );
-    let grants = creator_grants(creator, FACTORY_PROGRAM);
+    let mut grants = creator_grants(creator, FACTORY).to_vec();
+    if matches!(instruction, factory_core::Message::CreateWeightedLbp { .. }) {
+        grants.push(ata_actor(creator));
+    }
     let nonces = if graduation {
         BTreeMap::new()
     } else {
         BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)])
     };
     let mut message = Message::try_new(
-        Actor::new(factory, FACTORY_PROGRAM),
+        Actor::new(factory, FACTORY),
         declarations(
             actors.iter().copied(),
             if graduation { &[] } else { &grants },
@@ -301,26 +353,29 @@ pub(super) fn factory_transaction(
         instruction,
     )
     .unwrap();
-    message.admission_evidence = vec![
-        lee::PublicAccountEvidence::Pda {
-            program: FACTORY_PROGRAM,
-            seed: factory_core::compute_factory_seed(NAMESPACE, salt),
-        },
-        lee::PublicAccountEvidence::Pda {
-            program: if actors.contains(&Actor::new(pool, CURVE)) {
-                CURVE
-            } else {
-                LBP
-            },
-            seed: if actors.contains(&Actor::new(pool, CURVE)) {
+    let curve = actors.contains(&Actor::new(pool, CURVE));
+    message.admission_evidence = factory_pda_evidence(salt, curve);
+    message
+        .admission_evidence
+        .push(lee::PublicAccountEvidence::Pda {
+            program: if curve { CURVE } else { LBP },
+            seed: if curve {
                 curve_core::compute_pool_pda_seed(NAMESPACE, launch, COLLATERAL, factory)
             } else {
                 lbp_core::compute_pool_pda_seed(NAMESPACE, launch, COLLATERAL, factory)
             },
-        },
-    ];
-    let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY_PROGRAM, salt);
-    let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY_PROGRAM, salt);
+        });
+    let adapter = factory_core::compute_graduation_pda(LBP_HOOK_PROGRAM, factory);
+    if actors.contains(&Actor::new(adapter, LBP_HOOK_PROGRAM)) {
+        message
+            .admission_evidence
+            .push(lee::PublicAccountEvidence::Pda {
+                program: LBP_HOOK_PROGRAM,
+                seed: factory_core::compute_graduation_seed(factory),
+            });
+    }
+    let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
+    let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     for owner in [
         factory,
         mint,
@@ -329,14 +384,14 @@ pub(super) fn factory_transaction(
         creator,
         TREASURY,
         NEXT_TREASURY,
+        adapter,
     ] {
         for definition in [launch, COLLATERAL] {
-            message
-                .admission_evidence
-                .push(lee::PublicAccountEvidence::Pda {
-                    program: TOKEN_PROGRAM_ACCOUNT_ID,
-                    seed: token::holding_seed(owner, definition),
-                });
+            if actors.contains(&holding(owner, definition)) {
+                message
+                    .admission_evidence
+                    .push(holding_evidence(owner, definition));
+            }
         }
     }
     let keys = [key];
@@ -380,6 +435,22 @@ pub(super) fn tick_clock(state: &mut V03State, timestamp: u64) {
     );
 }
 
+pub(super) fn token_definition(
+    definition: AccountId,
+    name: &str,
+    total_supply: u128,
+) -> (AccountId, Account) {
+    account(
+        token_actor(definition),
+        TokenState::Definition(TokenDefinition {
+            name: name.into(),
+            total_supply,
+            authority: None,
+        })
+        .encode(),
+    )
+}
+
 pub(super) fn token_holding(
     owner: AccountId,
     definition: AccountId,
@@ -387,14 +458,70 @@ pub(super) fn token_holding(
 ) -> (AccountId, Account) {
     account(
         holding(owner, definition),
-        borsh::to_vec(&TokenState::Holding {
-            owner,
-            definition,
-            kind: TokenKind::Fungible,
+        TokenState::Holding(TokenHolding {
+            definition_id: definition,
             balance,
         })
-        .unwrap(),
+        .encode(),
     )
+}
+
+pub(super) fn transfer_tokens(
+    state: &mut V03State,
+    key: &PublicAccountSecret,
+    definition: AccountId,
+    recipient: AccountId,
+    amount: u128,
+) {
+    let owner = public_account_id(key);
+    let destination = holding(recipient, definition);
+    let evidence = holding_evidence(recipient, definition);
+    if state
+        .get_account_by_id(destination.account_id)
+        .data
+        .actor_state(TOKEN_PROGRAM_ACCOUNT_ID)
+        .is_empty()
+    {
+        let create = ata_actor(ATA_PROGRAM_ACCOUNT_ID);
+        let mut message = Message::try_new(
+            create,
+            declarations([create, destination, token_actor(definition)], &[]),
+            BTreeMap::new(),
+            ata::Message::Create {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                owner: recipient,
+                definition,
+            },
+        )
+        .unwrap();
+        message.admission_evidence.push(evidence.clone());
+        let witnesses = test_witnesses(&message, &[]);
+        state
+            .transition_from_public_transaction(
+                &PublicTransaction::new(message, witnesses),
+                1,
+                300_000,
+            )
+            .unwrap();
+    }
+    let source = ata_actor(owner);
+    let mut message = Message::try_new(
+        source,
+        declarations([source, holding(owner, definition), destination], &[source]),
+        BTreeMap::from([(owner, state.get_account_by_id(owner).nonce)]),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            definition,
+            to: destination.account_id,
+            amount,
+        },
+    )
+    .unwrap();
+    message.admission_evidence.push(evidence);
+    let witnesses = test_witnesses(&message, &[key]);
+    state
+        .transition_from_public_transaction(&PublicTransaction::new(message, witnesses), 1, 300_000)
+        .unwrap();
 }
 
 pub(super) fn token_supply(state: &V03State, definition: AccountId) -> u128 {
@@ -406,7 +533,7 @@ pub(super) fn token_supply(state: &V03State, definition: AccountId) -> u128 {
     )
     .unwrap()
     {
-        TokenState::Definition { supply, .. } => supply,
+        TokenState::Definition(definition) => definition.total_supply,
         _ => panic!("expected definition"),
     }
 }
@@ -418,23 +545,12 @@ pub(super) fn seeded_role(role: AccountId, holder: AccountId) -> (AccountId, Acc
     let bootstrap = authority::handle(&ReceiveInput {
         receiver: actor,
         from: None,
-        grants: [actor].into(),
+        grants: [actor, Actor::new(holder, actor.program_account_id)].into(),
         pre_state: ActorState::empty(),
         message: borsh::to_vec(&AuthorityMessage::Bootstrap { authority: holder }).unwrap(),
     })
     .unwrap();
-    let installed = authority::handle(&ReceiveInput {
-        receiver: actor,
-        from: Some(Actor::new(
-            holder,
-            factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-        )),
-        grants: Default::default(),
-        pre_state: bootstrap.post_state.unwrap(),
-        message: borsh::to_vec(&AuthorityMessage::Install { epoch: 0 }).unwrap(),
-    })
-    .unwrap();
-    account(actor, installed.post_state.unwrap().to_vec())
+    account(actor, bootstrap.post_state.unwrap().to_vec())
 }
 
 pub(super) fn allowlist_for(

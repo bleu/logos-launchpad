@@ -49,11 +49,11 @@ jobs:
             packages/lez-compat/Cargo.toml \
             packages/lez-compat/methods/Cargo.toml \
             packages/lez-compat/methods/guest/Cargo.toml \
-            packages/lez-compat/execution/Cargo.toml \
             packages/weighted-math/Cargo.toml \
             packages/weighted-math/zkvm/Cargo.toml \
             packages/weighted-math/zkvm/methods/guest/Cargo.toml \
-            packages/weighted-math/fuzz/Cargo.toml; do
+            packages/weighted-math/fuzz/Cargo.toml \
+            third-party/lez-programs/Cargo.toml; do
             cargo +"$ACTOR_RUST_VERSION" fmt --manifest-path "$manifest" --all -- --check
           done
       - name: Set local test environment
@@ -131,14 +131,16 @@ jobs:
       - name: Check strict actor host lints
         run: |
           source verify/actor-tools.env
+          source verify/token-ata-fixtures.env
           cargo +"$ACTOR_RUST_VERSION" clippy --workspace --all-targets --locked -- -D warnings
           cargo +"$ACTOR_RUST_VERSION" clippy --manifest-path packages/lez-compat/Cargo.toml --workspace --all-targets --locked -- -D warnings
       - name: Check actor interface and wire commands
         run: |
           bash verify/tests/application-idl.sh
           bash verify/tests/application-idl-drift.sh
-          bash verify/tests/actor-tools.sh
       - name: Run actor repository locked builds and tests
         run: bash verify/check-builds.sh --execution
+      - name: Check mandatory factory program pin
+        run: bash verify/tests/check-factory-program-account.sh
       - name: Check generated actor program interfaces
         run: bash verify/check-idl.sh

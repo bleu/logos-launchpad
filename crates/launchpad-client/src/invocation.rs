@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 
 use borsh::BorshSerialize;
+use curve_core::token_custody;
 use lee::AccountId;
 use lee_core::account::Actor;
-use lez_compat_core::token;
+use lez_compat_core::authority::Message as RoleInstruction;
 use wallet::AccountIdentity;
 
-use crate::{ClientError, Result, TOKEN_PROGRAM_ACCOUNT_ID};
+use crate::{ClientError, Result};
 
 /// Typed message and declared actor states. Actor order does not encode instruction arguments.
 #[derive(Debug, Clone)]
@@ -68,10 +69,19 @@ impl<I> PublicInvocation<I> {
         }
         self
     }
-    pub(super) fn with_holding(self, owner: AccountId, definition: AccountId) -> Self {
-        self.with_pda(
-            TOKEN_PROGRAM_ACCOUNT_ID,
-            token::holding_seed(owner, definition),
+    pub(super) fn with_actor(mut self, actor: Actor) -> Self {
+        if !self.actors.contains(&actor) {
+            self.actors.push(actor);
+        }
+        self
+    }
+    pub(super) fn with_ata_holding(self, owner: AccountId, definition: AccountId) -> Self {
+        self.with_actor(token_custody::token_actor(token_custody::holding_address(
+            owner, definition,
+        )))
+        .with_pda(
+            token_custody::ATA_PROGRAM_ACCOUNT_ID,
+            token_custody::holding_seed(owner, definition),
         )
     }
 }
@@ -115,12 +125,39 @@ pub(super) struct FactoryPoolAddresses {
     pub(super) pool: AccountId,
 }
 
-pub(super) fn associated_token_account(owner: AccountId, definition: AccountId) -> AccountId {
-    token::holding_address(curve_core::TOKEN_PROGRAM_ACCOUNT_ID, owner, definition)
+/// Builds a nomination signed by the current holder. An all-zero `next` cancels the nomination.
+pub fn build_nominate_role_invocation(
+    role: AccountId,
+    holder: AccountId,
+    next: AccountId,
+) -> PublicInvocation<RoleInstruction> {
+    role_invocation(role, holder, RoleInstruction::Nominate { role, next })
 }
-pub(super) fn token_actor(account: AccountId) -> Actor {
-    Actor::new(account, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+
+/// Builds acceptance signed by the nominee. A PDA nominee must accept through its owner program.
+pub fn build_accept_role_invocation(
+    role: AccountId,
+    nominee: AccountId,
+) -> PublicInvocation<RoleInstruction> {
+    role_invocation(
+        role,
+        nominee,
+        RoleInstruction::Accept {
+            role,
+            pda_seed: None,
+        },
+    )
 }
+
+fn role_invocation(
+    role: AccountId,
+    signer: AccountId,
+    instruction: RoleInstruction,
+) -> PublicInvocation<RoleInstruction> {
+    let seat = authority_actor(signer);
+    invocation(seat, vec![authority_actor(role)], vec![seat], instruction)
+}
+
 pub(super) fn authority_actor(account: AccountId) -> Actor {
     Actor::new(account, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
 }

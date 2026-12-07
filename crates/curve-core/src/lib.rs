@@ -14,6 +14,8 @@ pub use sale_policy::{
     TradeControl, TradeMode,
 };
 
+pub mod token_custody;
+
 include!(concat!(env!("OUT_DIR"), "/authority_accounts.rs"));
 
 pub const MAX_FEE_BPS: u16 = 10_000;
@@ -50,9 +52,6 @@ pub enum Message {
     WithdrawReserves {
         now: u64,
     },
-    ClosePool {
-        now: u64,
-    },
     CollectFees,
     SwapExactOutput {
         amount_out: u128,
@@ -85,18 +84,13 @@ pub enum Message {
         token0_definition_id: AccountId,
         token1_definition_id: AccountId,
         allowed_input_token: Option<u8>,
-        defer_funding: bool,
         token0_amount: u128,
         token1_amount: u128,
         virtual_reserve0: u128,
         virtual_reserve1: u128,
         close_timestamp: Option<u64>,
         close_on_depletion: Option<u8>,
-        owner: AccountId,
-        owner_program_id: Option<AccountId>,
-        owner_program_seed: Option<[u8; 32]>,
-        curve_program_id: AccountId,
-        now: u64,
+        factory_seed: [u8; 32],
     },
     TransferEmergencyAuthority {
         namespace: AccountId,
@@ -111,11 +105,6 @@ pub enum Message {
     },
     ReadNamespace {
         namespace: AccountId,
-    },
-    TransferAdmin {
-        namespace: AccountId,
-        new_admin: AccountId,
-        candidate: AdminCandidate,
     },
     UpdateTreasury {
         namespace: AccountId,
@@ -140,16 +129,6 @@ pub enum Message {
     },
 }
 pub type Instruction = Message;
-#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub enum AdminCandidate {
-    Signer {
-        initial_key: [u8; 33],
-    },
-    Pda {
-        program_id: AccountId,
-        seed: [u8; 32],
-    },
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct FreezeConfig {
@@ -241,25 +220,6 @@ pub fn compute_admin_role(namespace: AccountId, program: AccountId) -> AccountId
     AccountId::for_public_pda(&program, &compute_admin_role_seed(namespace))
 }
 
-pub fn compute_pool_owner_role_seed(namespace: AccountId, pool: AccountId) -> PdaSeed {
-    // SHA-256 of the former built-in prefix and "launchpad/curve-pool-owner/v1".
-    let domain = AccountId::new([
-        241, 13, 33, 201, 0, 209, 182, 218, 191, 240, 229, 76, 87, 243, 218, 32, 99, 38, 215, 22,
-        23, 15, 222, 201, 252, 99, 9, 83, 251, 181, 60, 103,
-    ]);
-    let namespace_domain = AccountId::for_public_pda(&domain, &PdaSeed::new(*namespace.value()));
-    PdaSeed::new(
-        *AccountId::for_public_pda(&namespace_domain, &PdaSeed::new(*pool.value())).value(),
-    )
-}
-pub fn compute_pool_owner_role(
-    namespace: AccountId,
-    pool: AccountId,
-    program: AccountId,
-) -> AccountId {
-    AccountId::for_public_pda(&program, &compute_pool_owner_role_seed(namespace, pool))
-}
-
 mod authority;
 mod dispatch;
 mod emergency;
@@ -270,7 +230,7 @@ mod pool_lifecycle;
 mod pool_swap;
 mod update_config;
 
-pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
+pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Result<Response, Error> {
     if let Some(result) = update_config::resume(input) {
         return result;
     }
@@ -289,82 +249,30 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             ))
         }
         Message::Execute { pool, instruction } => {
-            if !input.is_authorized() {
-                let holder = Actor::new(input.receiver.account_id, AUTHORITY_PROGRAM_ACCOUNT_ID);
-                if input.from != Some(holder)
-                    || !input.grants.contains(&holder)
-                    || !matches!(
-                        *instruction,
-                        Message::WithdrawReserves { .. }
-                            | Message::ClosePool { .. }
-                            | Message::SetPaused { .. }
-                    )
-                {
-                    return Err(Error::Unauthorized);
-                }
-            }
-            let (owner_role, token_debit) = match *instruction {
-                Message::CreatePool {
-                    owner_program_id,
-                    defer_funding,
-                    token0_amount,
-                    token1_amount,
-                    ..
-                } => (
-                    owner_program_id.is_none(),
-                    owner_program_id.is_none()
-                        && !defer_funding
-                        && (token0_amount != 0 || token1_amount != 0),
-                ),
-                Message::ActivatePool { .. } => (true, true),
-                Message::WithdrawReserves { .. }
-                | Message::ClosePool { .. }
-                | Message::SetPaused { .. } => (true, false),
-                Message::SwapExactInput { .. }
-                | Message::SwapExactOutput { .. }
-                | Message::SellExactOutput { .. } => (false, true),
-                _ => return Err(Error::Unauthorized),
-            };
-            let grants = [
-                owner_role.then_some(AUTHORITY_PROGRAM_ACCOUNT_ID),
-                token_debit.then_some(TOKEN_PROGRAM_ACCOUNT_ID),
-            ]
-            .into_iter()
-            .flatten()
-            .filter_map(|id| {
-                input
-                    .grants
-                    .get(&Actor::new(input.receiver.account_id, id))
-                    .copied()
-            });
-            let mut call =
-                SyncMessage::new(Actor::new(pool, program), &*instruction).with_grants(grants);
-            if let Message::CreatePool {
-                namespace,
-                token0_definition_id,
-                token1_definition_id,
-                owner,
-                ..
-            } = *instruction
+            if !input.is_authorized()
+                || !matches!(
+                    *instruction,
+                    Message::SwapExactInput { .. }
+                        | Message::SwapExactOutput { .. }
+                        | Message::SellExactOutput { .. }
+                )
             {
-                call = call.with_pda_seeds([compute_pool_pda_seed(
-                    namespace,
-                    token0_definition_id,
-                    token1_definition_id,
-                    owner,
-                )]);
+                return Err(Error::Unauthorized);
             }
-            Ok(Response::keep_state().send(call))
+            let ata_actor = token_custody::ata_actor(input.receiver.account_id);
+            Ok(Response::keep_state().send(
+                SyncMessage::new(Actor::new(pool, program), &*instruction)
+                    .with_grants(input.grants.get(&ata_actor).copied()),
+            ))
         }
-        Message::WithdrawReserves { .. }
-        | Message::ClosePool { .. }
-        | Message::CollectFees
-        | Message::SetPaused { .. } => pool_lifecycle::begin(input, message),
+        Message::WithdrawReserves { .. } | Message::CollectFees | Message::SetPaused { .. } => {
+            pool_lifecycle::begin(input, message)
+        }
         Message::SwapExactInput { .. }
         | Message::SwapExactOutput { .. }
         | Message::SellExactOutput { .. } => pool_swap::begin(input, message),
         Message::ActivatePool { .. } => pool_create::activate(input, message),
-        Message::CreatePool { .. } => pool_create::begin(input, message),
+        Message::CreatePool { .. } => pool_create::begin(input, message, factory_program_account),
         Message::TransferEmergencyAuthority { .. } | Message::SetFrozen { .. } => {
             emergency::handle(input, message)
         }
@@ -382,7 +290,6 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             ))
         }
         Message::RenounceAdmin { .. }
-        | Message::TransferAdmin { .. }
         | Message::UpdateFee { .. }
         | Message::UpdateTreasury { .. } => update_config::begin(input, message),
         Message::InitializeNamespace {
@@ -437,7 +344,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                         compute_admin_role(namespace, program),
                         AUTHORITY_PROGRAM_ACCOUNT_ID,
                     ),
-                    &lez_compat_core::authority::Message::BootstrapNamespaceAdmin {
+                    &lez_compat_core::authority::Message::Bootstrap {
                         authority: namespace,
                     },
                 )
@@ -496,7 +403,7 @@ pub struct PoolAccount {
     pub token0_definition_id: AccountId,
     pub token1_definition_id: AccountId,
     pub owner: AccountId,
-    pub owner_program: Option<(AccountId, [u8; 32])>,
+    pub owner_program: (AccountId, [u8; 32]),
     pub pool: pool::Pool,
     pub block_allocation: BlockAllocation,
 }
@@ -519,6 +426,9 @@ impl PoolAccount {
         self.block_allocation
             .validate()
             .map_err(|_| Error::InvalidPool)?;
+        if self.pool.ending_policy == EndingPolicy::Manual {
+            return Err(Error::InvalidPool);
+        }
         self.pool
             .validate_policy()
             .map_err(|_| Error::InvalidPool)?;

@@ -4,7 +4,7 @@ Run these checks on demand against LEZ v0.4.1. Use a separate Bash shell from th
 
 ## Start the node
 
-Use the [pinned tools and emergency-authority fixture](workspace-guide.md#build-contexts). Set `LEZ_SRC` to a separate LEZ checkout at the `ACTOR_LEZ_REV` in [`verify/actor-tools.env`](../../verify/actor-tools.env). Make sure no process is listening on port 3040. If the port is in use, choose an unused port and replace 3040 in the commands and wallet config below. Build both upstream binaries and start the standalone sequencer:
+Use the [pinned tools and emergency-authority fixture](workspace-guide.md#build-contexts). Run `source verify/token-ata-fixtures.env` for these wallet and namespace checks, which do not create sales. Set `LEZ_SRC` to a separate LEZ checkout at the `ACTOR_LEZ_REV` in [`verify/actor-tools.env`](../../verify/actor-tools.env). Make sure no process is listening on port 3040. If the port is in use, choose an unused port and replace 3040 in the commands and wallet config below. Build both upstream binaries and start the standalone sequencer:
 
 ```sh
 scratch=$(mktemp -d)
@@ -46,9 +46,38 @@ cargo +1.98.1 test --locked -p launchpad-cli --test local_node wallet_ -- --igno
 
 A send response can show that the node received the transaction. The transaction lookup gives the inclusion block, and the receipt gives the execution result. A failed receipt can still cost a fee. For a Launchpad write, copy the signed hash shown before the send and run `launchpad tx-status <hash>` on the same node. See the [public CLI write result rules](workspace-guide.md#cli-sale-creation-reads-and-public-write-results). The standalone node simulates Bedrock, so its block status does not prove base-chain finality. These checks use the Rust wallet only.
 
+## Select a factory header before building
+
+Create an unused public account in the deployment wallet before you build the curve and LBP guests. Use this account only for the factory program header. Do not fund it or use it as a payer. For the standalone checks, use the disposable wallet above:
+
+```sh
+"$wallet" account new public --label launchpad-factory
+FACTORY_HEADER="$("$wallet" account id --account-id launchpad-factory)"
+```
+
+The wallet prints the header account in base58. Export the same account as 64 hex digits for the build, with no prefix:
+
+```sh
+LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$(python3 - "$FACTORY_HEADER" <<'PY'
+import sys
+
+alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+value = 0
+for digit in sys.argv[1]:
+    value = value * 58 + alphabet.index(digit)
+print(value.to_bytes(32, "big").hex())
+PY
+)"
+export LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT
+```
+
+For a Launchpad deployment that will run sales, select separate Token and ATA header accounts. Export their hex addresses as `LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT` and `LAUNCHPAD_ATA_PROGRAM_ACCOUNT` before the build. Deploy the trusted guests with `--kind token` and `--kind ata`; these options use the selected addresses. Deploy the sale programs with `--kind launchpad --token-guest "$TOKEN_BIN" --ata-guest "$ATA_BIN"`. The two paths must point to trusted local guest builds. Before the first deployment write, the helper checks both installed headers against those images. No public Token and ATA pair is verified for this release.
+
+Build the application guests with these pins. When you deploy `factory.bin`, pass `--header "$FACTORY_HEADER"` to `deploy_local_guest`. The example rejects a header outside the wallet or already present on the target. It creates a fresh header if you omit the flag. Check that the factory's `program_account_hex` matches the build pin. If you change the factory header, rebuild the curve and LBP guests before deployment.
+
 ## Configure a namespace
 
-With the same test accounts and `CURVE_EMERGENCY_AUTHORITY` set, build and deploy the compatibility authority guest:
+With the same test accounts and `CURVE_EMERGENCY_AUTHORITY` set, build and deploy the compatibility authority guest. Keep the selected factory pin for the application guest build below. The namespace check does not create a sale, so it does not need the factory installed.
 
 ```sh
 export CARGO_TARGET_DIR="$scratch/launchpad-target"
@@ -81,14 +110,17 @@ When done, stop the node with `kill "$node_pid"`, then wait for it to exit. Dele
 
 ## Deploy a guest to a public testnet
 
-Use public mode only for a planned deployment. Verify LEZ v0.4.1 compatibility with the testnet operator first. Get the expected zone ID from a trusted source separate from the RPC response. A zone match checks identity. It does not check the software version. This guide does not identify a compatible public endpoint.
+Run the [local execution checks](workspace-guide.md#manual-full-checks) before planning a public deployment. Use public mode only for that separate deployment. Verify LEZ v0.4.1 compatibility with the testnet operator first. Get the expected zone ID from a trusted source separate from the RPC response. A zone match checks identity. It does not check the software version. This guide does not identify a compatible public endpoint.
 
-Use a dedicated wallet with test funds. Do not use the standalone genesis keys or a wallet with real funds. In the wallet's existing `wallet_config.json`, set `sequencer.sequencer_addr` to the exact HTTPS endpoint. If `zone_id` is set, it must match the expected zone. Set `CURVE_EMERGENCY_AUTHORITY` as needed for the build. Set `PUBLIC_TEST_ENDPOINT`, `EXPECTED_ZONE` (64 hex characters, no prefix), `PUBLIC_TEST_WALLET_HOME`, `PUBLIC_TEST_PAYER` and `GUEST_BIN` for this deployment, then run:
+Use a dedicated wallet with test funds. Do not use the standalone genesis keys or a wallet with real funds. In the wallet's existing `wallet_config.json`, set `sequencer.sequencer_addr` to the exact HTTPS endpoint. If `zone_id` is set, it must match the expected zone. For an application deployment, point `LEE_WALLET_HOME_DIR` at `PUBLIC_TEST_WALLET_HOME` before using the wallet to [select a new factory header](#select-a-factory-header-before-building). Do not reuse the verification fixture pin. Set `CURVE_EMERGENCY_AUTHORITY` as needed for the build.
+
+Set `PUBLIC_TEST_ENDPOINT`, `EXPECTED_ZONE` (64 hex characters, no prefix), `PUBLIC_TEST_WALLET_HOME`, `PUBLIC_TEST_PAYER` and `GUEST_BIN` for this deployment. For the factory, use the selected header as shown. For other sale programs, omit `--header` unless you selected one. Use `--kind other` without the custody paths only for an unrelated guest, such as Role Authority:
 
 ```sh
 SUPPRESS_VERBOSE_PRINTS=1 cargo +1.98.1 run --locked -p launchpad-cli --example deploy_local_guest -- \
   "$GUEST_BIN" --payer "$PUBLIC_TEST_PAYER" --public-endpoint "$PUBLIC_TEST_ENDPOINT" \
-  --expected-zone "$EXPECTED_ZONE" --test-wallet-home "$PUBLIC_TEST_WALLET_HOME"
+  --expected-zone "$EXPECTED_ZONE" --test-wallet-home "$PUBLIC_TEST_WALLET_HOME" \
+  --header "$FACTORY_HEADER" --kind launchpad --token-guest "$TOKEN_BIN" --ata-guest "$ATA_BIN"
 ```
 
 The example checks the guest against the v0.4.1 loader limits before it spends fees. It calls `getZoneId` before it opens the wallet or creates keys. A failed or different response stops the deployment. The wallet then uses the same RPC client and signs for the checked zone. The payer pays a separate fee for each segment and for the header. The example reads the installed program back and checks its image ID before it prints the program account. A partial upload can spend fees without installing a program. The ignored standalone checks do not use public mode.

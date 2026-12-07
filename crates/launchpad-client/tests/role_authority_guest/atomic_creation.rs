@@ -1,13 +1,14 @@
 use crate::fixture::{
-    COLLATERAL, CURVE, FACTORY, FactoryFixture, SALT, account, balance, declare_mentions,
-    factory_fixture, guest, holding, id, key,
+    CURVE, FACTORY, FactoryFixture, SALT, balance, declare, declare_mentions, execute_at,
+    factory_fixture, guest, holding, id, invocation_evidence, key, transfer_tokens,
 };
 use factory_core::{
     CreationStage, GraduationPolicy, LbpCreationStage, LbpLaunchState, Message as FactoryMessage,
 };
 use launchpad_client::{
-    CreateSaleRequest, FactorySale, PublicInvocation, build_create_fixed_price_invocation,
-    build_create_sale_invocation, build_create_weighted_invocation,
+    CreateSaleRequest, ExactInputTradeTerms, FactorySale, LbpSale, PublicInvocation,
+    build_create_fixed_price_invocation, build_create_sale_invocation,
+    build_create_weighted_invocation, build_weighted_buy_with_collateral_invocation,
 };
 use lee::{
     AccountId, PublicTransaction, V03State,
@@ -15,8 +16,10 @@ use lee::{
     test_utils::{TestSigner, witness_for_zone},
 };
 use lee_core::signing_key::signature_program_id;
-use lez_compat_core::token::{TokenKind, TokenState};
 use std::collections::BTreeMap;
+
+#[path = "atomic_creation/upstream_token.rs"]
+pub(crate) mod upstream_token;
 
 const LBP: AccountId = AccountId::new([14; 32]);
 const CYCLE_BUDGET: u64 = 10_000_000;
@@ -29,20 +32,7 @@ fn signed_create<I: borsh::BorshSerialize>(
     let creator = id(signer);
     assert_eq!(call.required_signers().collect::<Vec<_>>(), [creator]);
     let mentions = call.account_mentions();
-    let evidence = mentions
-        .iter()
-        .filter(|mention| {
-            state
-                .get_account_by_id_ref(mention.actor().account_id)
-                .is_none()
-        })
-        .filter_map(|mention| match mention.identity {
-            wallet::AccountIdentity::PublicPda { program, seed } => {
-                Some(lee::PublicAccountEvidence::Pda { program, seed })
-            }
-            _ => None,
-        })
-        .collect();
+    let evidence = invocation_evidence(state, &mentions);
     let nonce = state.get_account_by_id(creator).nonce;
     let message = Message::new(
         call.destination,
@@ -128,20 +118,29 @@ fn assert_create_reverts(
     );
 }
 
-#[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
-fn sdk_curve_create_funds_the_canonical_sale() {
-    let mut fixture = factory_fixture();
-    let signer = key(48);
-    let creator = id(&signer);
-    let sale = FactorySale {
+fn lbp_sale(fixture: &FactoryFixture) -> LbpSale {
+    LbpSale {
         namespace: fixture.namespace,
+        namespace_program_id: CURVE,
         factory_program_id: FACTORY,
-        curve_program_id: CURVE,
+        lbp_program_id: LBP,
         launch_salt: SALT,
-        collateral_definition: COLLATERAL,
-    };
-    let request = CreateSaleRequest {
+        collateral_definition: fixture.collateral,
+    }
+}
+
+fn lbp_pool(fixture: &FactoryFixture) -> AccountId {
+    lbp_core::compute_pool_pda(
+        fixture.namespace,
+        LBP,
+        fixture.definition,
+        fixture.collateral,
+        fixture.factory,
+    )
+}
+
+fn curve_request() -> CreateSaleRequest {
+    CreateSaleRequest {
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: curve_core::PausePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Either,
@@ -159,7 +158,17 @@ fn sdk_curve_create_funds_the_canonical_sale() {
         virtual_collateral_reserve: 100,
         end_timestamp: Some(4),
         now: 1,
-    };
+    }
+}
+
+#[test]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
+fn sdk_curve_create_funds_the_canonical_sale() {
+    let mut fixture = factory_fixture();
+    let signer = key(48);
+    let creator = id(&signer);
+    let sale = fixture.sale();
+    let request = curve_request();
     let call = build_create_sale_invocation(sale, creator, request.clone()).unwrap();
     let cycles = execute_create(
         &mut fixture.state,
@@ -184,6 +193,14 @@ fn sdk_curve_create_funds_the_canonical_sale() {
     )
     .unwrap();
     assert!(pool.funded);
+    assert_eq!(pool.owner, fixture.factory);
+    assert_eq!(
+        pool.owner_program,
+        (
+            FACTORY,
+            *factory_core::compute_factory_seed(sale.namespace, SALT).as_bytes()
+        )
+    );
     assert_eq!(balance(state, fixture.pool, fixture.definition), 800);
     assert!(
         launchpad_client::next_creation_invocation(sale, creator, request, Some(&launch))
@@ -191,6 +208,32 @@ fn sdk_curve_create_funds_the_canonical_sale() {
             .is_none()
     );
     eprintln!("SDK public curve create: {cycles} cycles");
+}
+
+#[test]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
+fn signed_curve_creation_rejects_manual_ending() {
+    let mut fixture = factory_fixture();
+    let signer = key(48);
+    let mut call =
+        build_create_sale_invocation(fixture.sale(), id(&signer), curve_request()).unwrap();
+    let FactoryMessage::CreateFactoryPool {
+        ending_policy,
+        end_timestamp,
+        ..
+    } = &mut call.instruction
+    else {
+        unreachable!();
+    };
+    *ending_policy = curve_core::EndingPolicy::Manual;
+    *end_timestamp = None;
+    assert_create_reverts(
+        &mut fixture.state,
+        &signer,
+        &call,
+        fixture.inclusion_timestamp_ms,
+        "InvalidTerms",
+    );
 }
 
 fn lbp_fixture() -> FactoryFixture {
@@ -201,9 +244,14 @@ fn lbp_fixture() -> FactoryFixture {
     fixture
 }
 
-fn fixed_create(namespace: AccountId, creator: AccountId) -> PublicInvocation<FactoryMessage> {
+fn fixed_create(
+    namespace: AccountId,
+    factory_program: AccountId,
+    creator: AccountId,
+    collateral_definition: AccountId,
+) -> PublicInvocation<FactoryMessage> {
     build_create_fixed_price_invocation(
-        FACTORY,
+        factory_program,
         factory_core::FixedPriceInputs {
             per_block_token_limit: None,
             buy_policy: curve_core::BuyPolicy::Open,
@@ -229,7 +277,7 @@ fn fixed_create(namespace: AccountId, creator: AccountId) -> PublicInvocation<Fa
             allocation_release: factory_core::CreatorAllocationRelease::AfterSetup,
             namespace_program_id: CURVE,
             lbp_program_id: LBP,
-            collateral_definition_id: COLLATERAL,
+            collateral_definition_id: collateral_definition,
             creator,
             now: 1,
         },
@@ -238,11 +286,13 @@ fn fixed_create(namespace: AccountId, creator: AccountId) -> PublicInvocation<Fa
 
 fn weighted_create(
     namespace: AccountId,
+    factory_program: AccountId,
     creator: AccountId,
     collateral_seed: u128,
+    collateral_definition: AccountId,
 ) -> PublicInvocation<FactoryMessage> {
     build_create_weighted_invocation(
-        FACTORY,
+        factory_program,
         factory_core::WeightedInputs {
             per_block_token_limit: None,
             buy_policy: curve_core::BuyPolicy::Open,
@@ -267,7 +317,7 @@ fn weighted_create(
             allocation_release: factory_core::CreatorAllocationRelease::AfterSetup,
             namespace_program_id: CURVE,
             lbp_program_id: LBP,
-            collateral_definition_id: COLLATERAL,
+            collateral_definition_id: collateral_definition,
             creator,
         },
     )
@@ -278,6 +328,7 @@ fn assert_lbp_funded(
     creator: AccountId,
     seed: u128,
     creator_collateral_left: u128,
+    surplus: u128,
 ) {
     let state = &fixture.state;
     let launch = LbpLaunchState::decode(
@@ -288,17 +339,13 @@ fn assert_lbp_funded(
     )
     .unwrap();
     assert_eq!(launch.creation_stage, LbpCreationStage::Complete);
-    let pool = lbp_core::compute_pool_pda(
-        fixture.namespace,
-        LBP,
-        fixture.definition,
-        COLLATERAL,
-        fixture.factory,
-    );
+    let pool = lbp_pool(fixture);
     assert_eq!(launch.pool_id, pool);
     let saved =
         lbp_core::PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(LBP)).unwrap();
     assert!(saved.funded);
+    assert_eq!(saved.factory_owner, fixture.factory);
+    assert_eq!(saved.factory_program_id, FACTORY);
     assert_eq!(saved.remaining_inventory, 800);
     assert_eq!(saved.recorded_collateral, seed);
     if seed == 0 {
@@ -313,8 +360,11 @@ fn assert_lbp_funded(
             } if collateral_seed == seed && pricing_collateral == seed
         ));
     }
-    assert_eq!(balance(state, pool, COLLATERAL), seed);
-    assert_eq!(balance(state, creator, COLLATERAL), creator_collateral_left);
+    assert_eq!(balance(state, pool, fixture.collateral), seed + surplus);
+    assert_eq!(
+        balance(state, creator, fixture.collateral),
+        creator_collateral_left
+    );
     assert_eq!(balance(state, pool, fixture.definition), 800);
     assert_eq!(balance(state, creator, fixture.definition), 200);
     let mint = factory_core::compute_mint_pda(fixture.namespace, FACTORY, SALT);
@@ -324,15 +374,23 @@ fn assert_lbp_funded(
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn sdk_lbp_creates_fund_inventory_and_weighted_seed() {
     let signer = key(48);
     let creator = id(&signer);
     let mut fixture = lbp_fixture();
     let before = fixture.state.clone();
     for (call, seed, creator_collateral_left) in [
-        (fixed_create(fixture.namespace, creator), 0, 1_000),
-        (weighted_create(fixture.namespace, creator, 100), 100, 900),
+        (
+            fixed_create(fixture.namespace, FACTORY, creator, fixture.collateral),
+            0,
+            1_000,
+        ),
+        (
+            weighted_create(fixture.namespace, FACTORY, creator, 100, fixture.collateral),
+            100,
+            900,
+        ),
     ] {
         fixture.state = before.clone();
         let cycles = execute_create(
@@ -341,21 +399,133 @@ fn sdk_lbp_creates_fund_inventory_and_weighted_seed() {
             &call,
             fixture.inclusion_timestamp_ms,
         );
-        assert_lbp_funded(&fixture, creator, seed, creator_collateral_left);
+        assert_lbp_funded(&fixture, creator, seed, creator_collateral_left, 0);
         eprintln!("SDK public LBP create (seed={seed}): {cycles} cycles");
     }
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
+fn sdk_weighted_create_and_first_buy_keep_preexisting_collateral_as_surplus() {
+    let mut fixture = lbp_fixture();
+    let creator = key(48);
+    let buyer = key(49);
+    let pool = lbp_pool(&fixture);
+    let sale = lbp_sale(&fixture);
+    let collateral = fixture.collateral;
+    transfer_tokens(&mut fixture.state, &buyer, pool, collateral, 17);
+    let create = weighted_create(fixture.namespace, FACTORY, id(&creator), 100, collateral);
+    execute_create(&mut fixture.state, &creator, &create, 1_000);
+    assert_lbp_funded(&fixture, id(&creator), 100, 900, 17);
+
+    let clock = clock_core::clock_actor();
+    execute_at(
+        &mut fixture.state,
+        clock,
+        declare(&[clock], &[]),
+        clock_core::Message::Tick {
+            timestamp: 2_000,
+            block_id: 2,
+        },
+        &[],
+        2_000,
+    )
+    .unwrap();
+    let buyer_holding = holding(id(&buyer), fixture.definition);
+    assert!(
+        fixture
+            .state
+            .get_account_by_id_ref(buyer_holding.account_id)
+            .is_none()
+    );
+    let buy = build_weighted_buy_with_collateral_invocation(
+        sale,
+        id(&buyer),
+        ExactInputTradeTerms {
+            amount_in: 100,
+            min_amount_out: 127,
+        },
+        None,
+    );
+    execute_create(&mut fixture.state, &buyer, &buy, 2_000);
+    assert_eq!(balance(&fixture.state, id(&buyer), fixture.definition), 127);
+    assert_eq!(balance(&fixture.state, id(&buyer), collateral), 883);
+    assert_eq!(balance(&fixture.state, pool, fixture.definition), 673);
+    assert_eq!(balance(&fixture.state, pool, collateral), 217);
+    let saved =
+        lbp_core::PoolAccount::decode(fixture.state.get_account_by_id(pool).data.actor_state(LBP))
+            .unwrap();
+    assert_eq!(saved.remaining_inventory, 673);
+    assert_eq!(saved.recorded_collateral, 200);
+    assert!(matches!(
+        saved.mode,
+        lbp_core::PoolMode::Weighted {
+            pricing_collateral: 200,
+            ..
+        }
+    ));
+}
+
+#[test]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
+fn sdk_creation_rejects_the_same_factory_elf_at_an_unpinned_address() {
+    let alternate_factory = AccountId::new([8; 32]);
+    let mut fixture = lbp_fixture();
+    fixture.state =
+        fixture
+            .state
+            .with_programs_at([(alternate_factory, guest("LAUNCHPAD_FACTORY_ELF"), true)]);
+    let signer = key(48);
+    let creator = id(&signer);
+    let namespace = fixture.namespace;
+    let alternate = FactorySale {
+        factory_program_id: alternate_factory,
+        ..fixture.sale()
+    };
+    for (call, reason) in [
+        (
+            build_create_sale_invocation(alternate, creator, curve_request()).unwrap(),
+            "curve operation failed: Unauthorized",
+        ),
+        (
+            fixed_create(namespace, alternate_factory, creator, fixture.collateral),
+            "LBP operation failed: Unauthorized",
+        ),
+        (
+            weighted_create(
+                namespace,
+                alternate_factory,
+                creator,
+                100,
+                fixture.collateral,
+            ),
+            "LBP operation failed: Unauthorized",
+        ),
+    ] {
+        assert_create_reverts(
+            &mut fixture.state,
+            &signer,
+            &call,
+            fixture.inclusion_timestamp_ms,
+            reason,
+        );
+    }
+}
+
+#[test]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn sdk_lbp_creation_outside_inclusion_window_rolls_back() {
     let signer = key(48);
     let creator = id(&signer);
     let fixture = lbp_fixture();
     for (call, rejected_ms, accepted_ms) in [
-        (fixed_create(fixture.namespace, creator), 4_000, 3_999),
         (
-            weighted_create(fixture.namespace, creator, 100),
+            fixed_create(fixture.namespace, FACTORY, creator, fixture.collateral),
+            4_000,
+            3_999,
+        ),
+        (
+            weighted_create(fixture.namespace, FACTORY, creator, 100, fixture.collateral),
             2_001,
             2_000,
         ),
@@ -373,14 +543,14 @@ fn sdk_lbp_creation_outside_inclusion_window_rolls_back() {
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn sdk_lbp_creation_with_wrong_factory_binding_rolls_back() {
     let signer = key(48);
     let creator = id(&signer);
     let mut fixture = lbp_fixture();
     for mut call in [
-        fixed_create(fixture.namespace, creator),
-        weighted_create(fixture.namespace, creator, 100),
+        fixed_create(fixture.namespace, FACTORY, creator, fixture.collateral),
+        weighted_create(fixture.namespace, FACTORY, creator, 100, fixture.collateral),
     ] {
         let salt = match &mut call.instruction {
             FactoryMessage::CreateFixedPriceLbp { inputs } => &mut inputs.launch_salt,
@@ -400,13 +570,19 @@ fn sdk_lbp_creation_with_wrong_factory_binding_rolls_back() {
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn sdk_weighted_creation_without_full_creator_seed_rolls_back_and_can_retry() {
     let signer = key(48);
     let creator = id(&signer);
     let mut fixture = lbp_fixture();
-    assert_eq!(balance(&fixture.state, creator, COLLATERAL), 1_000);
-    let call = weighted_create(fixture.namespace, creator, 1_001);
+    assert_eq!(balance(&fixture.state, creator, fixture.collateral), 1_000);
+    let call = weighted_create(
+        fixture.namespace,
+        FACTORY,
+        creator,
+        1_001,
+        fixture.collateral,
+    );
     assert_create_reverts(
         &mut fixture.state,
         &signer,
@@ -415,21 +591,12 @@ fn sdk_weighted_creation_without_full_creator_seed_rolls_back_and_can_retry() {
         "InvalidCustody",
     );
 
-    fixture.state = fixture.state.with_public_accounts([account(
-        holding(creator, COLLATERAL),
-        borsh::to_vec(&TokenState::Holding {
-            definition: COLLATERAL,
-            owner: creator,
-            kind: TokenKind::Fungible,
-            balance: 1_001,
-        })
-        .unwrap(),
-    )]);
+    transfer_tokens(&mut fixture.state, &key(49), creator, fixture.collateral, 1);
     execute_create(
         &mut fixture.state,
         &signer,
         &call,
         fixture.inclusion_timestamp_ms,
     );
-    assert_lbp_funded(&fixture, creator, 1_001, 0);
+    assert_lbp_funded(&fixture, creator, 1_001, 0, 0);
 }

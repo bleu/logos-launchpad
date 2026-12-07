@@ -1,4 +1,5 @@
 use super::*;
+use curve_core::token_custody::token::{TokenDefinition, TokenHolding, TokenState};
 
 pub(super) fn id(n: u8) -> AccountId {
     AccountId::new([n; 32])
@@ -51,14 +52,12 @@ pub(super) fn creation() -> ReceiveInput {
     }
 }
 
-pub(super) fn holding(owner: AccountId, definition: AccountId, balance: u128) -> Vec<u8> {
-    borsh::to_vec(&lez_compat_core::token::TokenState::Holding {
-        definition,
-        owner,
-        kind: lez_compat_core::token::TokenKind::Fungible,
+pub(super) fn holding(definition: AccountId, balance: u128) -> Vec<u8> {
+    TokenState::Holding(TokenHolding {
+        definition_id: definition,
         balance,
     })
-    .unwrap()
+    .encode()
 }
 
 pub(super) fn continue_sale(
@@ -75,32 +74,18 @@ pub(super) fn continue_sale(
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     input = authorized(&input, &response, id(42));
     response = handle(&input).unwrap();
-    let definition = lez_compat_core::token::TokenState::Definition {
-        name: state.name.clone(),
-        kind: lez_compat_core::token::TokenKind::Fungible,
-        supply: 1000,
-        metadata: Some(lez_compat_core::token::Metadata {
-            standard: lez_compat_core::token::MetadataStandard::Simple,
-            uri: state.uri.clone(),
-            creators: String::new(),
-        }),
-    };
-    for bytes in [
-        borsh::to_vec(&definition).unwrap(),
-        holding(
-            factory_core::compute_mint_pda(id(40), id(7), [3; 32]),
-            state.token_definition_id,
-            source,
-        ),
-        holding(
-            input.receiver.account_id,
-            state.token_definition_id,
-            inventory,
-        ),
-        holding(state.creator_escrow_id, state.token_definition_id, escrow),
-    ] {
+    let mut values = vec![
+        definition(state.name.clone(), state.total_supply),
+        holding(state.token_definition_id, source),
+        holding(state.token_definition_id, inventory),
+        holding(state.token_definition_id, escrow),
+    ];
+    if stage == factory_core::FixedPriceCreationStage::Minted {
+        values.push(holding(state.token_definition_id, 0));
+    }
+    for bytes in values {
         input = reply(&input, &response, bytes);
-        response = handle(&input).unwrap()
+        response = handle(&input).unwrap();
     }
     (input, response)
 }
@@ -144,17 +129,17 @@ pub(super) fn prepared_pool(
         pre_state: vec![].into(),
         message: borsh::to_vec(&lbp_core::Message::PrepareFixedPrice { inputs }).unwrap(),
     };
-    let mut response = lbp_core::handle(&input).unwrap();
+    let mut response = lbp_core::handle(&input, factory.program_account_id).unwrap();
     for bytes in [
         namespace_state(),
         collateral(),
         collateral(),
-        holding(factory.account_id, state.token_definition_id, 800),
-        holding(state.pool_id, state.token_definition_id, 0),
-        holding(state.pool_id, state.collateral_definition_id, 0),
+        holding(state.token_definition_id, 800),
+        holding(state.token_definition_id, 0),
+        holding(state.collateral_definition_id, 0),
     ] {
         input = reply(&input, &response, bytes);
-        response = lbp_core::handle(&input).unwrap()
+        response = lbp_core::handle(&input, factory.program_account_id).unwrap()
     }
     response.post_state.unwrap().to_vec()
 }
@@ -213,11 +198,7 @@ pub(super) fn claim_allocation(
     }
     let mut values = vec![borsh::to_vec(pool).unwrap()];
     if state.creator_allocation != 0 {
-        values.push(holding(
-            state.creator_escrow_id,
-            state.token_definition_id,
-            escrow_balance,
-        ));
+        values.push(holding(state.token_definition_id, escrow_balance));
     }
     for bytes in values {
         input = reply(&input, &response, bytes);
@@ -268,21 +249,24 @@ pub(super) fn namespace_state() -> Vec<u8> {
         })
         .unwrap(),
     };
-    curve_core::handle(&input)
+    curve_core::handle(&input, id(7))
         .unwrap()
         .post_state
         .unwrap()
         .to_vec()
 }
 
-pub(super) fn collateral() -> Vec<u8> {
-    borsh::to_vec(&lez_compat_core::token::TokenState::Definition {
-        name: "Collateral".into(),
-        kind: lez_compat_core::token::TokenKind::Fungible,
-        supply: 1000000,
-        metadata: None,
+pub(super) fn definition(name: String, total_supply: u128) -> Vec<u8> {
+    TokenState::Definition(TokenDefinition {
+        name,
+        total_supply,
+        authority: None,
     })
-    .unwrap()
+    .encode()
+}
+
+pub(super) fn collateral() -> Vec<u8> {
+    definition("Collateral".into(), 1_000_000)
 }
 
 pub(super) fn minted() -> (ReceiveInput, Response, Creation) {

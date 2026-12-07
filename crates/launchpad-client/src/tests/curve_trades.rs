@@ -1,3 +1,4 @@
+use curve_core::token_custody::ata_actor;
 use lee::AccountId;
 use lee_core::account::Actor;
 
@@ -66,7 +67,7 @@ fn exact_output_buy_uses_collateral_input_and_typed_participant_limits() {
         call.signer_grants(),
         [
             Actor::new(participant, CURVE_PROGRAM_ID),
-            Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+            ata_actor(participant)
         ]
     );
     let curve_core::Message::Execute { pool, instruction } = call.instruction else {
@@ -96,7 +97,7 @@ fn collateral_buy_uses_collateral_input_and_typed_participant_limits() {
         call.signer_grants(),
         [
             Actor::new(participant, CURVE_PROGRAM_ID),
-            Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+            ata_actor(participant)
         ]
     );
     let curve_core::Message::Execute { pool, instruction } = call.instruction else {
@@ -125,7 +126,7 @@ fn sell_uses_launch_token_input_and_typed_participant_limits() {
         call.signer_grants(),
         [
             Actor::new(participant, CURVE_PROGRAM_ID),
-            Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+            ata_actor(participant)
         ]
     );
     let curve_core::Message::Execute { pool, instruction } = call.instruction else {
@@ -311,7 +312,7 @@ fn malformed_policy_quotes_keep_the_quote_error_label_and_source() {
         match change {
             0 => pool.pool.ending_policy = curve_core::EndingPolicy::Either,
             1 => pool.pool.ending_policy = curve_core::EndingPolicy::Scheduled,
-            2 => pool.pool.ending_policy = curve_core::EndingPolicy::Depletion,
+            2 => pool.pool.close_on_depletion = None,
             3 => pool.pool.close_timestamp = Some(100),
             _ => unreachable!(),
         }

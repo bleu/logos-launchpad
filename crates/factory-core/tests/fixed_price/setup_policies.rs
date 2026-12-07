@@ -29,8 +29,8 @@ fn fixed_price_setup_rejects_policy_downgrades_and_replacements() {
         }
         let values = [
             borsh::to_vec(&pool).unwrap(),
-            holding(state.pool_id, state.token_definition_id, 0),
-            holding(state.pool_id, state.collateral_definition_id, 0),
+            holding(state.token_definition_id, 0),
+            holding(state.collateral_definition_id, 0),
         ];
         for (slot, bytes) in values.into_iter().enumerate() {
             input = reply(&input, &response, bytes);
@@ -138,8 +138,8 @@ fn fixed_price_setup_and_allocation_reject_changed_pool_policies() {
         }
         let values = [
             borsh::to_vec(&pool).unwrap(),
-            holding(state.pool_id, state.token_definition_id, 0),
-            holding(state.pool_id, state.collateral_definition_id, 0),
+            holding(state.token_definition_id, 0),
+            holding(state.collateral_definition_id, 0),
         ];
         for (slot, bytes) in values.into_iter().enumerate() {
             next = reply(&next, &response, bytes);
@@ -216,16 +216,12 @@ fn fixed_price_hook_terms_survive_pool_preparation_and_reject_adapter_substituti
     pool.graduation_adapter = None;
     input = reply(&input, &response, borsh::to_vec(&pool).unwrap());
     response = handle(&input).unwrap();
-    input = reply(
-        &input,
-        &response,
-        holding(state.pool_id, state.token_definition_id, 0),
-    );
+    input = reply(&input, &response, holding(state.token_definition_id, 0));
     response = handle(&input).unwrap();
     input = reply(
         &input,
         &response,
-        holding(state.pool_id, state.collateral_definition_id, 0),
+        holding(state.collateral_definition_id, 0),
     );
     assert_eq!(handle(&input).err(), Some(Error::InvalidCustody));
 }
@@ -307,8 +303,8 @@ fn fixed_price_trade_mode_survives_every_setup_stage_and_rejects_substitution() 
             pool.trade_mode = pool_mode;
             let values = [
                 borsh::to_vec(&pool).unwrap(),
-                holding(state.pool_id, state.token_definition_id, 0),
-                holding(state.pool_id, state.collateral_definition_id, 0),
+                holding(state.token_definition_id, 0),
+                holding(state.collateral_definition_id, 0),
             ];
             for (slot, bytes) in values.into_iter().enumerate() {
                 input = reply(&input, &response, bytes);
@@ -404,8 +400,8 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
             pool.sell_fee_bps = pool_rate;
             let values = [
                 borsh::to_vec(&pool).unwrap(),
-                holding(state.pool_id, state.token_definition_id, 0),
-                holding(state.pool_id, state.collateral_definition_id, 0),
+                holding(state.token_definition_id, 0),
+                holding(state.collateral_definition_id, 0),
             ];
             for (slot, bytes) in values.into_iter().enumerate() {
                 input = reply(&input, &response, bytes);

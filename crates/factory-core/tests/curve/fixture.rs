@@ -56,18 +56,21 @@ pub(super) fn reply(input: &ReceiveInput, response: &Response, bytes: Vec<u8>) -
 }
 
 pub(super) fn config() -> Vec<u8> {
-    curve_core::handle(&ReceiveInput {
-        receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
-        from: Some(Actor::new(id(40), id(6))),
-        grants: Default::default(),
-        pre_state: vec![].into(),
-        message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
-            namespace: id(40),
-            protocol_fee_bps: 100,
-            treasury: id(44),
-        })
-        .unwrap(),
-    })
+    curve_core::handle(
+        &ReceiveInput {
+            receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
+            from: Some(Actor::new(id(40), id(6))),
+            grants: Default::default(),
+            pre_state: vec![].into(),
+            message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
+                namespace: id(40),
+                protocol_fee_bps: 100,
+                treasury: id(44),
+            })
+            .unwrap(),
+        },
+        id(7),
+    )
     .unwrap()
     .post_state
     .unwrap()
@@ -75,12 +78,11 @@ pub(super) fn config() -> Vec<u8> {
 }
 
 pub(super) fn definition() -> Vec<u8> {
-    borsh::to_vec(&TokenState::Definition {
+    borsh::to_vec(&TokenState::Definition(TokenDefinition {
         name: "Collateral".into(),
-        kind: TokenKind::Fungible,
-        supply: 1000000,
-        metadata: None,
-    })
+        total_supply: 1000000,
+        authority: None,
+    }))
     .unwrap()
 }
 
@@ -174,28 +176,21 @@ pub(super) fn mint_from(input: &ReceiveInput) -> (ReceiveInput, Response, Creati
     (input, setup.finish_mint(&ready), setup)
 }
 
-pub(super) fn holding(owner: AccountId, definition: AccountId, balance: u128) -> Vec<u8> {
-    borsh::to_vec(&TokenState::Holding {
-        owner,
-        definition,
-        kind: TokenKind::Fungible,
+pub(super) fn holding(definition_id: AccountId, balance: u128) -> Vec<u8> {
+    TokenState::Holding(TokenHolding {
+        definition_id,
         balance,
     })
-    .unwrap()
+    .encode()
 }
 
-fn launch_definition(state: &FactoryState) -> Vec<u8> {
-    borsh::to_vec(&TokenState::Definition {
+pub(super) fn launch_definition(state: &FactoryState) -> Vec<u8> {
+    TokenState::Definition(TokenDefinition {
         name: state.name.clone(),
-        kind: TokenKind::Fungible,
-        supply: state.total_supply,
-        metadata: Some(token::Metadata {
-            standard: token::MetadataStandard::Simple,
-            uri: state.uri.clone(),
-            creators: String::new(),
-        }),
+        total_supply: state.total_supply,
+        authority: None,
     })
-    .unwrap()
+    .encode()
 }
 
 pub(super) fn continued(
@@ -218,20 +213,20 @@ pub(super) fn continued(
     response = handle(&input).unwrap();
     for bytes in [
         launch_definition(&state),
-        holding(
-            compute_mint_pda(id(40), id(7), [3; 32]),
-            state.token_definition_id,
-            source,
-        ),
-        holding(
-            input.receiver.account_id,
-            state.token_definition_id,
-            inventory,
-        ),
-        holding(state.creator_escrow_id, state.token_definition_id, escrow),
+        holding(state.token_definition_id, source),
+        holding(state.token_definition_id, inventory),
+        holding(state.token_definition_id, escrow),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
+    }
+    if stage == LbpCreationStage::Minted {
+        assert_eq!(
+            response.sync_messages.last().unwrap().to,
+            token_actor(compute_mint_pda(id(40), id(7), [3; 32]))
+        );
+        input = reply(&input, &response, holding(state.token_definition_id, 0));
+        response = handle(&input).unwrap();
     }
     (input, response)
 }
@@ -255,10 +250,10 @@ pub(super) fn pool_state(
         token0_definition_id: state.token_definition_id,
         token1_definition_id: state.collateral_definition_id,
         owner: owner.account_id,
-        owner_program: Some((
+        owner_program: (
             owner.program_account_id,
             *compute_factory_seed(state.namespace, state.launch_salt).as_bytes(),
-        )),
+        ),
         pool: pool::Pool::create(pool::PoolCreateParams {
             token0_amount: 800,
             token1_amount: 0,
@@ -288,7 +283,7 @@ pub(super) fn active_for_route(hook: bool) -> (ReceiveInput, Response) {
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
     for bytes in [
         borsh::to_vec(&pool_state(&state, input.receiver, false)).unwrap(),
-        holding(state.pool_id, state.token_definition_id, 0),
+        holding(state.token_definition_id, 0),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
@@ -337,12 +332,8 @@ pub(super) fn settlement_as(
     response = handle(&input).unwrap();
     for bytes in [
         borsh::to_vec(&pool).unwrap(),
-        holding(input.receiver.account_id, state.token_definition_id, tokens),
-        holding(
-            input.receiver.account_id,
-            state.collateral_definition_id,
-            collateral,
-        ),
+        holding(state.token_definition_id, tokens),
+        holding(state.collateral_definition_id, collateral),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
@@ -363,15 +354,19 @@ pub(super) fn withdrawn_for_route(
     (input, response, saved)
 }
 
-pub(super) fn token_calls(response: &Response) -> Vec<token::Message> {
+pub(super) fn ata_calls(response: &Response) -> Vec<ata::Message> {
     response
         .sync_messages
         .iter()
-        .filter_map(|call| {
-            (call.to.program_account_id == TOKEN_PROGRAM_ACCOUNT_ID)
-                .then(|| borsh::from_slice(&call.message).ok())
-                .flatten()
-        })
+        .filter(|call| call.to.program_account_id == ATA_PROGRAM_ACCOUNT_ID)
+        .map(|call| borsh::from_slice(&call.message).unwrap())
+        .collect()
+}
+
+pub(super) fn ata_transfers(response: &Response) -> Vec<ata::Message> {
+    ata_calls(response)
+        .into_iter()
+        .filter(|call| matches!(call, ata::Message::Transfer { .. }))
         .collect()
 }
 

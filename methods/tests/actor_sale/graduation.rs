@@ -103,7 +103,7 @@ fn lbp_graduation_requires_the_inclusive_scheduled_end_before_any_effect() {
 }
 
 #[test]
-fn lbp_graduation_pays_both_remainders_to_the_current_creator_after_role_transfer() {
+fn lbp_graduation_pays_both_remainders_to_the_current_creator_before_and_after_acceptance() {
     for weighted in [false, true] {
         use lez_compat_core::authority;
         let mut env = lbp_graduation_env(weighted, true, vec![], lbp_kind(weighted));
@@ -114,23 +114,76 @@ fn lbp_graduation_pays_both_remainders_to_the_current_creator_after_role_transfe
         let role = lbp_launch(&env).creator_role_id;
         env.actors.extend([
             Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            Actor::new(next_creator, TOKEN_PROGRAM_ACCOUNT_ID),
+            ata_actor(next_creator),
             holding(next_creator, COLLATERAL),
             holding(next_creator, env.launch),
         ]);
         lbp_signed_call(
             &mut env,
             Actor::new(old_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            authority::Message::Transfer {
+            authority::Message::Nominate {
                 role,
-                successor: next_creator,
+                next: next_creator,
             },
-            &[&old_key, &next_key],
+            &[&old_key],
             vec![],
         )
         .unwrap();
+        env.state = fixed_config(env.state, 100, NEXT_TREASURY, true);
+        let initial = fixed_pool(&env.state, env.pool);
+        let supply = token_supply(&env.state, env.launch);
         let old_tokens = balance(&env.state, old_creator, env.launch);
         let old_collateral = balance(&env.state, old_creator, COLLATERAL);
+        let creator_tokens = initial.remaining_inventory - initial.remaining_inventory / 4;
+        let creator_collateral = initial.recorded_collateral - initial.recorded_collateral * 6 / 10;
+        let caller = PublicAccountSecret::new([96; 32]);
+        reject_lbp_factory(
+            &mut env,
+            lbp_hook_message(next_creator),
+            300_000,
+            "Unauthorized",
+        );
+        let pending_state = env.state.clone();
+        factory_execute_events_at(
+            &mut env.state,
+            env.factory,
+            &env.actors,
+            &caller,
+            env.salt,
+            env.launch,
+            env.pool,
+            lbp_hook_message(old_creator),
+            300_000,
+        )
+        .unwrap();
+        assert_eq!(
+            balance(&env.state, old_creator, env.launch),
+            old_tokens + creator_tokens
+        );
+        assert_eq!(
+            balance(&env.state, old_creator, COLLATERAL),
+            old_collateral + creator_collateral
+        );
+        for definition in [env.launch, COLLATERAL] {
+            let account = env
+                .state
+                .get_account_by_id(holding(next_creator, definition).account_id);
+            let token_state = account.data.actor_state(TOKEN_PROGRAM_ACCOUNT_ID);
+            assert!(token_state.is_empty());
+        }
+
+        env.state = pending_state;
+        lbp_signed_call(
+            &mut env,
+            Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            authority::Message::Accept {
+                role,
+                pda_seed: None,
+            },
+            &[&next_key],
+            vec![],
+        )
+        .unwrap();
         reject_lbp_factory(
             &mut env,
             lbp_hook_message(old_creator),
@@ -144,10 +197,6 @@ fn lbp_graduation_pays_both_remainders_to_the_current_creator_after_role_transfe
             "InvalidTerms",
         );
         env.key = next_key;
-        env.state = fixed_config(env.state, 100, NEXT_TREASURY, true);
-        let initial = fixed_pool(&env.state, env.pool);
-        let supply = token_supply(&env.state, env.launch);
-        let caller = PublicAccountSecret::new([96; 32]);
         let events = factory_execute_events_at(
             &mut env.state,
             env.factory,
@@ -173,7 +222,7 @@ fn lbp_graduation_pays_both_remainders_to_the_current_creator_after_role_transfe
         assert_eq!(balance(&env.state, old_creator, COLLATERAL), old_collateral);
         assert_eq!(
             balance(&env.state, next_creator, COLLATERAL),
-            initial.recorded_collateral - initial.recorded_collateral * 6 / 10
+            creator_collateral
         );
         reject_lbp_factory(
             &mut env,
@@ -184,7 +233,7 @@ fn lbp_graduation_pays_both_remainders_to_the_current_creator_after_role_transfe
         assert_eq!(balance(&env.state, old_creator, env.launch), old_tokens);
         assert_eq!(
             balance(&env.state, next_creator, env.launch),
-            initial.remaining_inventory - initial.remaining_inventory / 4
+            creator_tokens
         );
     }
 }
@@ -274,7 +323,7 @@ fn reject_lbp_adapter_reinitialization(
         env,
         adapter,
         factory_core::AdapterMessage::Initialize {
-            factory_program_id: LBP_FACTORY_PROGRAM,
+            factory_program_id: FACTORY,
             namespace: NAMESPACE,
             launch_salt: salt,
             accepted_intent,
@@ -364,9 +413,7 @@ fn lbp_graduation_rejects_missing_or_wrong_creator_hints_including_unrelated_rol
             (
                 98,
                 Some(factory_core::compute_creator_role_pda(
-                    NAMESPACE,
-                    LBP_FACTORY_PROGRAM,
-                    [25; 32],
+                    NAMESPACE, FACTORY, [25; 32],
                 )),
             ),
             (99, Some(curve_core::compute_admin_role(NAMESPACE, CURVE))),
@@ -392,9 +439,9 @@ fn lbp_graduation_rejects_saved_adapter_and_pool_custody_mismatches_without_effe
     for weighted in [false, true] {
         for fault in [
             "adapter",
-            "owner",
+            "malformed",
             "definition",
-            "kind",
+            "not a holding",
             "factory",
             "progress",
             "policy",
@@ -424,36 +471,38 @@ fn lbp_graduation_rejects_saved_adapter_and_pool_custody_mismatches_without_effe
                 )]);
             } else if fault == "factory" {
                 let mut saved = lbp_adapter_state(&env);
-                saved.factory = Actor::new(AccountId::new([93; 32]), LBP_FACTORY_PROGRAM);
+                saved.factory = Actor::new(AccountId::new([93; 32]), FACTORY);
                 env.state = env
                     .state
                     .with_public_accounts([account(adapter, borsh::to_vec(&saved).unwrap())]);
                 reason = "InvalidCustody";
             } else {
-                let bytes = borsh::to_vec(&TokenState::Holding {
-                    owner: if fault == "owner" {
-                        env.pool
-                    } else {
-                        adapter.account_id
-                    },
-                    definition: if fault == "definition" {
-                        env.launch
-                    } else {
-                        COLLATERAL
-                    },
-                    kind: if fault == "kind" {
-                        TokenKind::NftMaster
-                    } else {
-                        TokenKind::Fungible
-                    },
-                    balance: 0,
-                })
-                .unwrap();
+                let (bytes, rejection) = match fault {
+                    "malformed" => (vec![u8::MAX], "token actor state must decode"),
+                    "definition" => (
+                        TokenState::Holding(TokenHolding {
+                            definition_id: env.launch,
+                            balance: 0,
+                        })
+                        .encode(),
+                        "account already holds another token state",
+                    ),
+                    "not a holding" => (
+                        TokenState::Definition(TokenDefinition {
+                            name: "Wrong state".into(),
+                            total_supply: 0,
+                            authority: None,
+                        })
+                        .encode(),
+                        "account already holds another token state",
+                    ),
+                    _ => unreachable!(),
+                };
                 env.state = env.state.with_public_accounts([account(
                     holding(adapter.account_id, COLLATERAL),
                     bytes,
                 )]);
-                reason = "WrongDefinition";
+                reason = rejection;
             }
             reject_lbp_factory(&mut env, lbp_hook_message(creator), 300_000, reason);
         }
@@ -543,21 +592,7 @@ fn permissionless_curve_graduation_splits_unsold_and_collateral_without_minting_
     let key = PublicAccountSecret::new([23; 32]);
     let factory = env.factory;
     for (definition, amount) in [(env.launch, 3), (COLLATERAL, 5)] {
-        lbp_signed_call(
-            &mut env,
-            Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-            token::Message::Transfer {
-                definition,
-                recipient: factory,
-                amount,
-            },
-            &[&key],
-            vec![lee::PublicAccountEvidence::Pda {
-                program: TOKEN_PROGRAM_ACCOUNT_ID,
-                seed: token::holding_seed(factory, definition),
-            }],
-        )
-        .unwrap();
+        transfer_tokens(&mut env.state, &key, definition, factory, amount);
     }
     let tokens = balance(&env.state, creator, env.launch);
     let collateral = balance(&env.state, creator, COLLATERAL);
@@ -665,10 +700,16 @@ fn signed_lbp_independent_zero_and_single_asset_policies_still_require_the_adapt
             env.state = fixed_config(env.state, 100, NEXT_TREASURY, true);
             env.execute(lbp_hook_message(creator), 300_000).unwrap();
             assert_lbp_graduated(&env, weighted, &initial, collateral, 1_000, false, false);
-            assert_eq!(
-                balance(&env.state, creator, env.launch),
-                if launch_bps == 0 { 800 } else { 0 }
-            );
+            if launch_bps == 0 {
+                assert_eq!(balance(&env.state, creator, env.launch), 800);
+            } else {
+                let creator_holding = holding(creator, env.launch);
+                assert!(
+                    env.state
+                        .get_account_by_id_ref(creator_holding.account_id)
+                        .is_none()
+                );
+            }
             reject_lbp_factory(
                 &mut env,
                 lbp_manual_message(weighted, creator),
@@ -737,7 +778,7 @@ fn signed_wrong_kind_adapter_initialization_rolls_back_then_correct_kind_succeed
             &mut env,
             adapter,
             factory_core::AdapterMessage::Initialize {
-                factory_program_id: LBP_FACTORY_PROGRAM,
+                factory_program_id: FACTORY,
                 namespace: NAMESPACE,
                 launch_salt: salt,
                 accepted_intent: lbp_kind(!weighted),
@@ -757,7 +798,7 @@ fn signed_wrong_kind_adapter_initialization_rolls_back_then_correct_kind_succeed
             &mut env,
             adapter,
             factory_core::AdapterMessage::Initialize {
-                factory_program_id: LBP_FACTORY_PROGRAM,
+                factory_program_id: FACTORY,
                 namespace: NAMESPACE,
                 launch_salt: salt,
                 accepted_intent: lbp_kind(weighted),

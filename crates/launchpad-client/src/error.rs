@@ -98,8 +98,6 @@ pub enum ClientError {
     PoolProgramUnknown,
     #[error("pool has more than one matching pricing engine or deployment")]
     PoolDeploymentAmbiguous,
-    #[error("pool was not created by a factory")]
-    PoolNotFactoryCreated,
     #[error("pool factory or namespace program does not match a trusted deployment")]
     PoolDeploymentUntrusted,
     #[error("trade program needs a trusted image ID")]
@@ -176,8 +174,6 @@ pub enum ClientError {
     InvocationProgramMismatch,
     #[error("wallet has no public signing key for {0}")]
     PublicSigningKeyUnavailable(AccountId),
-    #[error("initial signing key descriptor does not identify the new administrator")]
-    InvalidAdminInitialKey,
     #[error("querying signer account nonces")]
     #[strum(serialize = "read_signer_nonces")]
     ReadSignerNonces(#[source] Box<dyn Error + Send + Sync>),
@@ -219,25 +215,6 @@ pub enum ClientError {
     #[error("submitting atomic private authority action")]
     #[strum(serialize = "submit_private_authority")]
     SubmitPrivateAuthority(#[source] Box<wallet::ExecutionFailureKind>),
-    #[error("private authority holding is unavailable")]
-    PrivateAuthorityHoldingUnavailable,
-    #[error("reading public authority holding")]
-    #[strum(serialize = "read_authority_holding")]
-    ReadAuthorityHolding(#[source] Box<dyn Error + Send + Sync>),
-    #[error("authority holding must belong to the token program")]
-    AuthorityHoldingProgramMismatch,
-    #[error("decoding authority holding: {0:?}")]
-    #[strum(serialize = "decode_authority_holding")]
-    DecodeAuthorityHolding(lez_compat_core::Error),
-    #[error("authority requires an NFT master with one remaining unit")]
-    InvalidAuthorityHolding,
-    #[error("authority source and destination must differ")]
-    SameAuthoritySourceAndDestination,
-    #[error("wallet does not control private holding")]
-    PrivateHoldingUnavailable,
-    #[error("transferring private authority")]
-    #[strum(serialize = "transfer_private_authority")]
-    TransferPrivateAuthority(#[source] Box<wallet::ExecutionFailureKind>),
     #[error("public transaction {} reverted", hex::encode(hash))]
     PublicWriteReverted { hash: common::HashType },
     #[error("expected a private transaction")]

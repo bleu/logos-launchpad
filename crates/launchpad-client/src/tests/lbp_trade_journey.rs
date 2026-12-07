@@ -1,17 +1,20 @@
 use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
+use curve_core::token_custody::{
+    holding_address,
+    token::{TokenHolding, TokenState},
+    token_actor,
+};
 use lbp_core::Message;
 use lee::{
     AccountId, SignedTransaction as _, V03State, authenticate_transaction_at_head,
     signature::{PublicAccountSecret, public_account_id},
 };
 use lee_core::account::Actor;
-use lez_compat_core::token::{self, TokenKind, TokenState};
 use wallet::WalletSequencerClient;
 
 use crate::{
-    BuyPolicy, MembershipPath, PoolProgram, SaleSelection, TOKEN_PROGRAM_ACCOUNT_ID, Trade,
-    TradeBound, TradeClient, TradeLimit, TradeParticipant, TradeRequest, TrustedDeployment,
-    WriteTransport,
+    BuyPolicy, MembershipPath, PoolProgram, SaleSelection, Trade, TradeBound, TradeClient,
+    TradeLimit, TradeParticipant, TradeRequest, TrustedDeployment, WriteTransport,
     allowlist::{AllowlistBundle, TradeMembership},
 };
 
@@ -28,17 +31,12 @@ fn save_holding(
     balance: u128,
 ) {
     node.save(
-        Actor::new(
-            token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition),
-            TOKEN_PROGRAM_ACCOUNT_ID,
-        ),
-        borsh::to_vec(&TokenState::Holding {
-            owner,
-            definition,
-            kind: TokenKind::Fungible,
+        token_actor(holding_address(owner, definition)),
+        TokenState::Holding(TokenHolding {
+            definition_id: definition,
             balance,
         })
-        .unwrap(),
+        .encode(),
     );
 }
 

@@ -46,4 +46,4 @@ Allowlists apply to buys in all three engines. Approval permits repeated buys wi
 
 Fixed-price and weighted sales support an optional per-block allocation ceiling. A capped buy is valid for one block only, which constrains the planned private route. Fixed-price and weighted-sale fee departures and deferral of the minimum curve duration still need external review. Wallet integration awaits LP-0021 under [ADR 0029](../adr/0029-wallet-integration.md). Privacy warnings are required before approval; acknowledgement frequency remains undecided.
 
-Direct neutral pools are internal primitives. Use the existing indexer and explorer; a separate indexer and derived analytics view are outside scope. See [verification boundaries](../adr/0022-verification-boundaries.md) and [repository layout](../architecture/repository-layout.md).
+Use the existing indexer and explorer; a separate indexer and derived analytics view are outside scope. See [verification boundaries](../adr/0022-verification-boundaries.md) and [repository layout](../architecture/repository-layout.md).

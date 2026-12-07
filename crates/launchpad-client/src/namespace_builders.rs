@@ -1,9 +1,12 @@
-use curve_core::{Message as CurveInstruction, compute_config_pda};
+use curve_core::{Message as CurveInstruction, compute_admin_role, compute_config_pda};
 use lee::AccountId;
 use lee_core::account::Actor;
+use lez_compat_core::authority::Message as RoleInstruction;
 
 use crate::PublicInvocation;
-use crate::invocation::{authority_actor, invocation};
+use crate::invocation::{
+    authority_actor, build_accept_role_invocation, build_nominate_role_invocation, invocation,
+};
 
 fn namespace_grants(signer: AccountId, curve: AccountId) -> Vec<Actor> {
     vec![Actor::new(signer, curve), authority_actor(signer)]
@@ -84,36 +87,19 @@ pub fn build_renounce_admin_invocation(
         CurveInstruction::RenounceAdmin { namespace },
     )
 }
-pub fn build_transfer_admin_invocation(
+pub fn build_nominate_admin_invocation(
     namespace: AccountId,
     curve: AccountId,
     admin: AccountId,
-    new_admin: AccountId,
-    candidate: curve_core::AdminCandidate,
-) -> PublicInvocation<CurveInstruction> {
-    let mut actors = namespace_actors(namespace, curve, admin);
-    let successor_proof = match candidate {
-        curve_core::AdminCandidate::Signer { .. } => None,
-        curve_core::AdminCandidate::Pda { program_id, seed } => {
-            actors.push(authority_actor(new_admin));
-            actors.push(Actor::new(new_admin, program_id));
-            let seed = lee_core::program::PdaSeed::new(seed);
-            (AccountId::for_public_pda(&program_id, &seed) == new_admin)
-                .then_some((program_id, seed))
-        }
-    };
-    let call = invocation(
-        Actor::new(admin, curve),
-        actors,
-        namespace_grants(admin, curve),
-        CurveInstruction::TransferAdmin {
-            namespace,
-            new_admin,
-            candidate,
-        },
-    );
-    if let Some((program, seed)) = successor_proof {
-        return call.with_pda(program, seed);
-    }
-    call
+    next: AccountId,
+) -> PublicInvocation<RoleInstruction> {
+    build_nominate_role_invocation(compute_admin_role(namespace, curve), admin, next)
+}
+
+pub fn build_accept_admin_invocation(
+    namespace: AccountId,
+    curve: AccountId,
+    nominee: AccountId,
+) -> PublicInvocation<RoleInstruction> {
+    build_accept_role_invocation(compute_admin_role(namespace, curve), nominee)
 }

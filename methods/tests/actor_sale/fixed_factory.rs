@@ -207,7 +207,6 @@ pub(super) fn fixed_factory_env_with_reserve(
     graduation_policy: factory_core::GraduationPolicy,
     graduation_reserve: u128,
 ) -> FixedFactoryEnv {
-    const FACTORY: AccountId = AccountId::new([17; 32]);
     let key = PublicAccountSecret::new([23; 32]);
     let creator = public_account_id(&key);
     let salt = [24; 32];
@@ -222,6 +221,7 @@ pub(super) fn fixed_factory_env_with_reserve(
         clock_state(
             V03State::new()
                 .with_zone(TEST_ZONE)
+                .with_programs_at(token_ata_programs())
                 .with_programs_at(
                     [
                         (
@@ -237,11 +237,6 @@ pub(super) fn fixed_factory_env_with_reserve(
                             Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap(),
                         ),
                         (
-                            TOKEN_PROGRAM_ACCOUNT_ID,
-                            Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_TOKEN_ELF))
-                                .unwrap(),
-                        ),
-                        (
                             factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
                             Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_AUTHORITY_ELF))
                                 .unwrap(),
@@ -251,26 +246,8 @@ pub(super) fn fixed_factory_env_with_reserve(
                     .map(|(address, program)| (address, program, true)),
                 )
                 .with_public_accounts([
-                    account(
-                        Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
-                        borsh::to_vec(&TokenState::Definition {
-                            name: "Collateral".into(),
-                            kind: TokenKind::Fungible,
-                            supply: 10_000,
-                            metadata: None,
-                        })
-                        .unwrap(),
-                    ),
-                    account(
-                        holding(creator, COLLATERAL),
-                        borsh::to_vec(&TokenState::Holding {
-                            owner: creator,
-                            definition: COLLATERAL,
-                            kind: TokenKind::Fungible,
-                            balance: 1_000,
-                        })
-                        .unwrap(),
-                    ),
+                    token_definition(COLLATERAL, "Collateral", 10_000),
+                    token_holding(creator, COLLATERAL, 1_000),
                 ]),
             100_000,
         ),
@@ -284,15 +261,17 @@ pub(super) fn fixed_factory_env_with_reserve(
         Actor::new(role, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        Actor::new(launch, TOKEN_PROGRAM_ACCOUNT_ID),
-        Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
+        token_actor(mint),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        token_actor(launch),
+        token_actor(COLLATERAL),
         clock_core::clock_actor(),
     ];
     for owner in [factory, mint, escrow, pool, creator, role, launch] {
         actors.extend([
             Actor::new(owner, FACTORY),
             Actor::new(owner, LBP),
-            Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID),
+            ata_actor(owner),
             holding(owner, launch),
             holding(owner, COLLATERAL),
         ]);
@@ -360,6 +339,12 @@ pub(super) fn fixed_factory_env_with_reserve(
     assert_eq!(stored.sell_fee_bps, sell_fee_bps);
     let sale = fixed_pool(&state, pool);
     assert!(sale.funded);
+    assert_eq!(sale.factory_owner, factory);
+    assert_eq!(sale.factory_program_id, FACTORY);
+    assert_eq!(
+        sale.factory_seed,
+        *factory_core::compute_factory_seed(NAMESPACE, salt).as_bytes()
+    );
     assert_eq!(sale.price.collateral_units, 3);
     assert_eq!(sale.price.token_units, 2);
     assert_eq!(sale.recorded_collateral, 0);
@@ -408,30 +393,8 @@ pub(super) fn fixed_factory_env_with_reserve(
 pub(super) fn fixed_settlement_env(end: Option<u64>) -> FixedFactoryEnv {
     let mut env = fixed_factory_env(end, factory_core::CreatorAllocationRelease::AfterEnd);
     env.buy(100, 156);
-    let creator = env.creator();
     for (definition, amount) in [(COLLATERAL, 41), (env.launch, 7)] {
-        let message = Message::try_new(
-            Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-            declarations(
-                env.actors.iter().copied(),
-                &[Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID)],
-            ),
-            BTreeMap::from([(creator, env.state.get_account_by_id(creator).nonce)]),
-            token::Message::Transfer {
-                definition,
-                recipient: env.pool,
-                amount,
-            },
-        )
-        .unwrap();
-        let witnesses = test_witnesses(&message, &[&env.key]);
-        env.state
-            .transition_from_public_transaction(
-                &PublicTransaction::new(message, witnesses),
-                1,
-                100_000,
-            )
-            .unwrap();
+        transfer_tokens(&mut env.state, &env.key, definition, env.pool, amount);
     }
     env
 }

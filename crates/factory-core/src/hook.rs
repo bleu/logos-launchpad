@@ -1,4 +1,5 @@
 use super::*;
+use curve_core::token_custody::{holding_address, token as fungible, token_actor};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum GraduationIntentKind {
@@ -215,35 +216,32 @@ pub fn handle_adapter(input: &ReceiveInput) -> Result<Response, Error> {
         } else {
             request.collateral_definition_id
         };
-        let expected = Actor::new(
-            if step < 2 {
-                definition
+        let address = if step < 2 {
+            definition
+        } else {
+            holding_address(owner, definition)
+        };
+        if input.from != Some(token_actor(address)) {
+            return Err(Error::Unauthorized);
+        }
+        let reply: StateReply =
+            borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
+        if step < 2 {
+            if !matches!(
+                borsh::from_slice(&reply.state),
+                Ok(fungible::TokenState::Definition(_))
+            ) {
+                return Err(Error::InvalidCustody);
+            }
+        } else {
+            let required = if step == 2 {
+                request.intent.amounts().0
             } else {
-                token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition)
-            },
-            TOKEN_PROGRAM_ACCOUNT_ID,
-        );
-        let value = token::read_reply(input, expected)?;
-        match value {
-            TokenState::Definition {
-                kind: TokenKind::Fungible,
-                ..
-            } if step < 2 => {}
-            TokenState::Holding {
-                owner: stored,
-                definition: stored_definition,
-                kind: TokenKind::Fungible,
-                balance,
-            } if step >= 2
-                && stored == owner
-                && stored_definition == definition
-                && balance
-                    >= if step == 2 {
-                        request.intent.amounts().0
-                    } else {
-                        request.intent.amounts().1
-                    } => {}
-            _ => return Err(Error::InvalidCustody),
+                request.intent.amounts().1
+            };
+            if ata_balance(&reply.state, definition)? < required {
+                return Err(Error::InvalidCustody);
+            }
         }
         if step == 3 {
             let request_hash = request.hash();
@@ -267,15 +265,11 @@ pub fn handle_adapter(input: &ReceiveInput) -> Result<Response, Error> {
         let address = if next < 2 {
             definition
         } else {
-            token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition)
+            holding_address(owner, definition)
         };
         state.pending = Some((request, next));
-        return Ok(
-            Response::set_state(borsh::to_vec(&state).unwrap()).send_sync(
-                Actor::new(address, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::ReadState,
-            ),
-        );
+        return Ok(Response::set_state(borsh::to_vec(&state).unwrap())
+            .send_sync(token_actor(address), &fungible::Message::ReadState));
     }
     let message: AdapterMessage =
         borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
@@ -322,8 +316,8 @@ pub fn handle_adapter(input: &ReceiveInput) -> Result<Response, Error> {
             state.pending = Some((request.clone(), 0));
             Ok(
                 Response::set_state(borsh::to_vec(&state).unwrap()).send_sync(
-                    Actor::new(request.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                    &token::Message::ReadState,
+                    token_actor(request.token_definition_id),
+                    &fungible::Message::ReadState,
                 ),
             )
         }

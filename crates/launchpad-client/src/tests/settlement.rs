@@ -3,11 +3,11 @@ use lee::AccountId;
 use lee_core::account::Actor;
 
 use crate::curve::factory_pool_addresses;
-use crate::invocation::{associated_token_account, token_actor};
 use crate::{
     build_claim_creator_allocation_invocation, build_collect_fees_invocation,
     build_withdraw_factory_proceeds_invocation,
 };
+use curve_core::token_custody::{holding_address, token_actor};
 
 use super::fixtures::{CURVE_PROGRAM_ID, FACTORY_PROGRAM_ID, sale, valid_factory_state};
 
@@ -20,8 +20,8 @@ fn settlement_admits_escrow_and_current_creator_and_treasury_holdings() {
     let mentions = call.account_mentions();
     for account in [
         a.creator_escrow,
-        associated_token_account(creator, sale().collateral_definition),
-        associated_token_account(treasury, sale().collateral_definition),
+        holding_address(creator, sale().collateral_definition),
+        holding_address(treasury, sale().collateral_definition),
     ] {
         let mention = mentions
             .iter()
@@ -39,8 +39,7 @@ fn settlement_admits_escrow_and_current_creator_and_treasury_holdings() {
 fn allocation_claim_admits_the_creator_output_holding() {
     let creator = AccountId::new([9; 32]);
     let call = build_claim_creator_allocation_invocation(sale(), creator, 0);
-    let holding =
-        associated_token_account(creator, factory_pool_addresses(sale()).token_definition);
+    let holding = holding_address(creator, factory_pool_addresses(sale()).token_definition);
     assert!(
         call.account_mentions()
             .iter()
@@ -63,14 +62,14 @@ fn creator_claim_uses_factory_escrow_and_derived_recipient_ata() {
             curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
         )]
     );
-    assert!(call.actors.contains(&token_actor(associated_token_account(
+    assert!(call.actors.contains(&token_actor(holding_address(
         a.creator_escrow,
         a.token_definition
     ))));
-    assert!(call.actors.contains(&token_actor(associated_token_account(
-        creator,
-        a.token_definition
-    ))));
+    assert!(
+        call.actors
+            .contains(&token_actor(holding_address(creator, a.token_definition)))
+    );
 }
 
 #[test]
@@ -141,14 +140,10 @@ fn collection_is_unsigned_and_factory_withdrawal_removes_duplicate_treasury_ata(
     );
     assert!(collection.signer_grants().is_empty());
     assert_eq!(collection.destination, Actor::new(pool, CURVE_PROGRAM_ID));
-    assert!(
-        collection
-            .actors
-            .contains(&token_actor(associated_token_account(
-                creator,
-                sale().collateral_definition
-            )))
-    );
+    assert!(collection.actors.contains(&token_actor(holding_address(
+        creator,
+        sale().collateral_definition
+    ))));
     let withdrawal = build_withdraw_factory_proceeds_invocation(sale(), creator, creator, 0);
     assert_eq!(
         withdrawal.actors.len(),

@@ -1,14 +1,11 @@
 use super::{admin_call, emergency_key, fresh_sale, namespace_config, sale_with_pause, saved_pool};
 use crate::fixture::{
-    AUTHORITY, COLLATERAL, CURVE, FACTORY, FactoryFixture, LAUNCH, SALT, TREASURY, account,
-    balance, curve_call, curve_call_at, declare, execute, execute_at, holding, id, key,
+    AUTHORITY, CURVE, FACTORY, FactoryFixture, TREASURY, balance, curve_call, curve_call_at,
+    declare, execute, execute_at, execute_invocation, holding, holding_account, id, key,
     rejected_without_changes,
 };
-use lee::{Actor, test_utils::TestSigner};
-use lez_compat_core::{
-    authority,
-    token::{TokenKind, TokenState},
-};
+use launchpad_client::build_collect_fees_invocation;
+use lee::{Actor, V03State, test_utils::TestSigner};
 
 fn trade(
     fixture: &mut FactoryFixture,
@@ -16,7 +13,6 @@ fn trade(
 ) -> Result<(), lee::error::LeeError> {
     curve_call_at(
         &mut fixture.state,
-        &fixture.actors,
         fixture.pool,
         &key(49),
         message,
@@ -25,20 +21,32 @@ fn trade(
 }
 
 fn collect(fixture: &mut FactoryFixture) -> Result<(), lee::error::LeeError> {
-    execute(
+    collect_from(
         &mut fixture.state,
-        Actor::new(fixture.pool, CURVE),
-        declare(&fixture.actors, &[]),
-        curve_core::Message::CollectFees,
-        &[],
+        fixture.namespace,
+        fixture.pool,
+        fixture.collateral,
     )
 }
 
+fn collect_from(
+    state: &mut V03State,
+    namespace: lee::AccountId,
+    pool: lee::AccountId,
+    collateral: lee::AccountId,
+) -> Result<(), lee::error::LeeError> {
+    let treasury = namespace_config(state, namespace).treasury;
+    let call = build_collect_fees_invocation(namespace, CURVE, pool, collateral, treasury);
+    assert_eq!(call.required_signers().count(), 0);
+    execute_invocation(state, &call, &[], 1_000)
+}
+
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn fresh_factory_sale_modes_apply_live_fees_and_collect_all_to_current_treasury_once() {
     for mode in [0, 1] {
         let mut fixture = fresh_sale(mode, None);
+        let collateral = fixture.collateral;
         admin_call(
             &mut fixture.state,
             &fixture.actors,
@@ -55,17 +63,17 @@ fn fresh_factory_sale_modes_apply_live_fees_and_collect_all_to_current_treasury_
                 membership: None,
                 amount_in: 100,
                 min_amount_out: 82,
-                token_in: COLLATERAL,
+                token_in: collateral,
                 now: 1,
             },
         )
         .unwrap();
-        assert_eq!(balance(&fixture.state, id(&key(49)), COLLATERAL), 900);
+        assert_eq!(balance(&fixture.state, id(&key(49)), collateral), 900);
         assert_eq!(
             balance(&fixture.state, id(&key(49)), fixture.definition),
             82
         );
-        assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 100);
+        assert_eq!(balance(&fixture.state, fixture.pool, collateral), 100);
         assert_eq!(saved_pool(&fixture).pool.real_reserve0, 318);
         assert_eq!(saved_pool(&fixture).pool.real_reserve1, 90);
         assert_eq!(saved_pool(&fixture).pool.fees_accrued, 10);
@@ -89,12 +97,12 @@ fn fresh_factory_sale_modes_apply_live_fees_and_collect_all_to_current_treasury_
         if mode == 0 {
             rejected_without_changes(
                 &mut fixture.state,
-                |state| curve_call(state, &fixture.actors, fixture.pool, &key(49), sell),
+                |state| curve_call(state, fixture.pool, &key(49), sell),
                 "Restricted",
             );
         } else {
             trade(&mut fixture, sell).unwrap();
-            assert_eq!(balance(&fixture.state, id(&key(49)), COLLATERAL), 972);
+            assert_eq!(balance(&fixture.state, id(&key(49)), collateral), 972);
             assert_eq!(balance(&fixture.state, id(&key(49)), fixture.definition), 0);
             assert_eq!(saved_pool(&fixture).pool.real_reserve0, 400);
             assert_eq!(saved_pool(&fixture).pool.real_reserve1, 0);
@@ -113,13 +121,13 @@ fn fresh_factory_sale_modes_apply_live_fees_and_collect_all_to_current_treasury_
         for _ in 0..2 {
             collect(&mut fixture).unwrap();
             assert_eq!(saved_pool(&fixture).pool.fees_accrued, 0);
-            assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 0);
+            assert_eq!(balance(&fixture.state, TREASURY, collateral), 0);
             assert_eq!(
-                balance(&fixture.state, id(&key(48)), COLLATERAL),
+                balance(&fixture.state, id(&key(48)), collateral),
                 if mode == 0 { 1_010 } else { 1_028 }
             );
             assert_eq!(
-                balance(&fixture.state, fixture.pool, COLLATERAL),
+                balance(&fixture.state, fixture.pool, collateral),
                 if mode == 0 { 90 } else { 0 }
             );
         }
@@ -127,9 +135,10 @@ fn fresh_factory_sale_modes_apply_live_fees_and_collect_all_to_current_treasury_
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn failed_swap_and_fee_payout_restore_full_runtime_state_before_successful_retry() {
     let mut fixture = fresh_sale(1, None);
+    let collateral = fixture.collateral;
     admin_call(
         &mut fixture.state,
         &fixture.actors,
@@ -141,34 +150,29 @@ fn failed_swap_and_fee_payout_restore_full_runtime_state_before_successful_retry
     )
     .unwrap();
     let valid = fixture.state.clone();
-    fixture.state = fixture.state.clone().with_public_accounts([account(
-        holding(id(&key(49)), COLLATERAL),
-        borsh::to_vec(&TokenState::Holding {
-            definition: COLLATERAL,
-            owner: id(&key(49)),
-            kind: TokenKind::Fungible,
-            balance: 0,
-        })
-        .unwrap(),
+    fixture.state = fixture.state.clone().with_public_accounts([holding_account(
+        id(&key(49)),
+        collateral,
+        collateral,
+        0,
     )]);
     rejected_without_changes(
         &mut fixture.state,
         |state| {
             curve_call(
                 state,
-                &fixture.actors,
                 fixture.pool,
                 &key(49),
                 curve_core::Message::SwapExactInput {
                     membership: None,
                     amount_in: 100,
                     min_amount_out: 82,
-                    token_in: COLLATERAL,
+                    token_in: collateral,
                     now: 1,
                 },
             )
         },
-        "InsufficientBalance",
+        "insufficient balance",
     );
     fixture.state = valid;
     trade(
@@ -177,52 +181,48 @@ fn failed_swap_and_fee_payout_restore_full_runtime_state_before_successful_retry
             membership: None,
             amount_in: 100,
             min_amount_out: 82,
-            token_in: COLLATERAL,
+            token_in: collateral,
             now: 1,
         },
     )
     .unwrap();
     let valid = fixture.state.clone();
-    fixture.state = fixture.state.clone().with_public_accounts([account(
-        holding(TREASURY, COLLATERAL),
-        borsh::to_vec(&TokenState::Holding {
-            definition: LAUNCH,
-            owner: TREASURY,
-            kind: TokenKind::Fungible,
-            balance: 0,
-        })
-        .unwrap(),
+    let treasury_holding = holding(TREASURY, collateral);
+    assert!(
+        fixture
+            .state
+            .get_account_by_id_ref(treasury_holding.account_id)
+            .is_none()
+    );
+    fixture.state = fixture.state.clone().with_public_accounts([holding_account(
+        TREASURY,
+        collateral,
+        fixture.definition,
+        0,
     )]);
     rejected_without_changes(
         &mut fixture.state,
-        |state| {
-            execute(
-                state,
-                Actor::new(fixture.pool, CURVE),
-                declare(&fixture.actors, &[]),
-                curve_core::Message::CollectFees,
-                &[],
-            )
-        },
-        "WrongDefinition",
+        |state| collect_from(state, fixture.namespace, fixture.pool, collateral),
+        "account already holds another token state",
     );
     fixture.state = valid;
     collect(&mut fixture).unwrap();
-    assert_eq!(balance(&fixture.state, id(&key(49)), COLLATERAL), 900);
+    assert_eq!(balance(&fixture.state, id(&key(49)), collateral), 900);
     assert_eq!(
         balance(&fixture.state, id(&key(49)), fixture.definition),
         82
     );
-    assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 90);
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 10);
+    assert_eq!(balance(&fixture.state, fixture.pool, collateral), 90);
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 10);
     assert_eq!(saved_pool(&fixture).pool.fees_accrued, 0);
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collection() {
     for mode in [0, 1] {
         let mut fixture = fresh_sale(mode, None);
+        let collateral = fixture.collateral;
         let emergency = emergency_key();
         admin_call(
             &mut fixture.state,
@@ -240,7 +240,7 @@ fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collec
                 membership: None,
                 amount_in: 100,
                 min_amount_out: 82,
-                token_in: COLLATERAL,
+                token_in: collateral,
                 now: 1,
             },
         )
@@ -260,7 +260,7 @@ fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collec
                 membership: None,
                 amount_in: 100,
                 min_amount_out: 1,
-                token_in: COLLATERAL,
+                token_in: collateral,
                 now: 1,
             },
             curve_core::Message::SwapExactInput {
@@ -274,13 +274,13 @@ fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collec
                 membership: None,
                 amount_out: 1,
                 max_amount_in: 100,
-                token_in: COLLATERAL,
+                token_in: collateral,
                 now: 1,
             },
         ] {
             rejected_without_changes(
                 &mut fixture.state,
-                |state| curve_call(state, &fixture.actors, fixture.pool, &key(49), message),
+                |state| curve_call(state, fixture.pool, &key(49), message),
                 "Frozen",
             );
         }
@@ -296,44 +296,11 @@ fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collec
         ] {
             admin_call(&mut fixture.state, &fixture.actors, &key(47), message).unwrap();
         }
-        execute(
-            &mut fixture.state,
-            Actor::new(id(&key(48)), AUTHORITY),
-            declare(
-                &fixture.actors,
-                &[
-                    Actor::new(id(&key(48)), AUTHORITY),
-                    Actor::new(id(&key(49)), AUTHORITY),
-                ],
-            ),
-            authority::Message::Transfer {
-                role: factory_core::compute_curve_creator_role_pda(
-                    fixture.namespace,
-                    FACTORY,
-                    SALT,
-                ),
-                successor: id(&key(49)),
-            },
-            &[&key(48), &key(49)],
-        )
-        .unwrap();
+        fixture.handoff_creator(&key(48), &key(49));
         collect(&mut fixture).unwrap();
-        assert_eq!(balance(&fixture.state, id(&key(48)), COLLATERAL), 1_010);
-        assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 90);
+        assert_eq!(balance(&fixture.state, id(&key(48)), collateral), 1_010);
+        assert_eq!(balance(&fixture.state, fixture.pool, collateral), 90);
         assert_eq!(saved_pool(&fixture).pool.fees_accrued, 0);
-        rejected_without_changes(
-            &mut fixture.state,
-            |state| {
-                curve_call(
-                    state,
-                    &fixture.actors,
-                    fixture.pool,
-                    &key(49),
-                    curve_core::Message::ClosePool { now: 1 },
-                )
-            },
-            "Unauthorized",
-        );
         admin_call(
             &mut fixture.state,
             &fixture.actors,
@@ -351,7 +318,7 @@ fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collec
                     membership: None,
                     amount_in: 100,
                     min_amount_out: 63,
-                    token_in: COLLATERAL,
+                    token_in: collateral,
                     now: 1,
                 },
             )
@@ -360,7 +327,7 @@ fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collec
                 balance(&fixture.state, id(&key(49)), fixture.definition),
                 145
             );
-            assert_eq!(balance(&fixture.state, id(&key(49)), COLLATERAL), 800);
+            assert_eq!(balance(&fixture.state, id(&key(49)), collateral), 800);
         } else {
             let definition = fixture.definition;
             trade(
@@ -375,36 +342,24 @@ fn frozen_factory_sales_block_buys_and_sells_but_keep_admin_roles_and_fee_collec
             )
             .unwrap();
             assert_eq!(balance(&fixture.state, id(&key(49)), fixture.definition), 0);
-            assert_eq!(balance(&fixture.state, id(&key(49)), COLLATERAL), 972);
+            assert_eq!(balance(&fixture.state, id(&key(49)), collateral), 972);
         }
     }
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn buying_all_factory_d_closes_both_sale_modes_and_rejects_later_trades() {
     for mode in [0, 1] {
         let mut fixture = fresh_sale(mode, None);
-        rejected_without_changes(
-            &mut fixture.state,
-            |state| {
-                curve_call(
-                    state,
-                    &fixture.actors,
-                    fixture.pool,
-                    &key(48),
-                    curve_core::Message::ClosePool { now: 1 },
-                )
-            },
-            "Unauthorized",
-        );
+        let collateral = fixture.collateral;
         trade(
             &mut fixture,
             curve_core::Message::SwapExactOutput {
                 membership: None,
                 amount_out: 400,
                 max_amount_in: 667,
-                token_in: COLLATERAL,
+                token_in: collateral,
                 now: 1,
             },
         )
@@ -417,9 +372,9 @@ fn buying_all_factory_d_closes_both_sale_modes_and_rejects_later_trades() {
             balance(&fixture.state, id(&key(49)), fixture.definition),
             400
         );
-        assert_eq!(balance(&fixture.state, id(&key(49)), COLLATERAL), 333);
+        assert_eq!(balance(&fixture.state, id(&key(49)), collateral), 333);
         assert_eq!(balance(&fixture.state, fixture.pool, fixture.definition), 0);
-        assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 667);
+        assert_eq!(balance(&fixture.state, fixture.pool, collateral), 667);
         assert_eq!(
             balance(&fixture.state, fixture.factory, fixture.definition),
             0
@@ -429,14 +384,13 @@ fn buying_all_factory_d_closes_both_sale_modes_and_rejects_later_trades() {
             |state| {
                 curve_call(
                     state,
-                    &fixture.actors,
                     fixture.pool,
                     &key(49),
                     curve_core::Message::SwapExactInput {
                         membership: None,
                         amount_in: 1,
                         min_amount_out: 0,
-                        token_in: COLLATERAL,
+                        token_in: collateral,
                         now: 1,
                     },
                 )
@@ -449,7 +403,6 @@ fn buying_all_factory_d_closes_both_sale_modes_and_rejects_later_trades() {
                 |state| {
                     curve_call(
                         state,
-                        &fixture.actors,
                         fixture.pool,
                         &key(49),
                         curve_core::Message::SwapExactInput {
@@ -468,9 +421,10 @@ fn buying_all_factory_d_closes_both_sale_modes_and_rejects_later_trades() {
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn pool_treasury_alias_collects_fees_without_self_transfer_or_reserve_change() {
     let mut fixture = fresh_sale(1, None);
+    let collateral = fixture.collateral;
     admin_call(
         &mut fixture.state,
         &fixture.actors,
@@ -487,7 +441,7 @@ fn pool_treasury_alias_collects_fees_without_self_transfer_or_reserve_change() {
             membership: None,
             amount_in: 100,
             min_amount_out: 82,
-            token_in: COLLATERAL,
+            token_in: collateral,
             now: 1,
         },
     )
@@ -505,8 +459,8 @@ fn pool_treasury_alias_collects_fees_without_self_transfer_or_reserve_change() {
     collect(&mut fixture).unwrap();
     assert_eq!(saved_pool(&fixture).pool.fees_accrued, 0);
     assert_eq!(saved_pool(&fixture).pool.real_reserve1, 90);
-    assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 100);
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 0);
+    assert_eq!(balance(&fixture.state, fixture.pool, collateral), 100);
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 0);
     let collected = fixture.state.clone();
     collect(&mut fixture).unwrap();
     assert!(
@@ -516,23 +470,24 @@ fn pool_treasury_alias_collects_fees_without_self_transfer_or_reserve_change() {
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn factory_expiry_rejects_current_and_stale_trades_and_can_close_while_frozen() {
     let mut fixture = fresh_sale(1, Some(301));
+    let collateral = fixture.collateral;
     trade(
         &mut fixture,
         curve_core::Message::SwapExactInput {
             membership: None,
             amount_in: 100,
             min_amount_out: 90,
-            token_in: COLLATERAL,
+            token_in: collateral,
             now: 1,
         },
     )
     .unwrap();
     fixture.inclusion_timestamp_ms = 301_000;
     for now in [1, 301] {
-        for token_in in [COLLATERAL, fixture.definition] {
+        for token_in in [collateral, fixture.definition] {
             let before = fixture.state.clone();
             let result = trade(
                 &mut fixture,
@@ -587,17 +542,17 @@ fn factory_expiry_rejects_current_and_stale_trades_and_can_close_while_frozen() 
         pool::PoolLifecycle::Withdrawn
     );
     assert_eq!(balance(&fixture.state, fixture.pool, fixture.definition), 0);
-    assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 0);
+    assert_eq!(balance(&fixture.state, fixture.pool, collateral), 0);
     assert_eq!(
         balance(&fixture.state, fixture.factory, fixture.definition),
         310
     );
-    assert_eq!(balance(&fixture.state, fixture.factory, COLLATERAL), 100);
+    assert_eq!(balance(&fixture.state, fixture.factory, collateral), 100);
     assert_eq!(
         balance(&fixture.state, id(&key(49)), fixture.definition),
         90
     );
-    assert_eq!(balance(&fixture.state, id(&key(49)), COLLATERAL), 900);
+    assert_eq!(balance(&fixture.state, id(&key(49)), collateral), 900);
     admin_call(
         &mut fixture.state,
         &fixture.actors,
@@ -608,13 +563,12 @@ fn factory_expiry_rejects_current_and_stale_trades_and_can_close_while_frozen() 
         },
     )
     .unwrap();
-    for token_in in [COLLATERAL, fixture.definition] {
+    for token_in in [collateral, fixture.definition] {
         rejected_without_changes(
             &mut fixture.state,
             |state| {
                 curve_call(
                     state,
-                    &fixture.actors,
                     fixture.pool,
                     &key(49),
                     curve_core::Message::SwapExactInput {
@@ -646,9 +600,10 @@ fn set_sale_paused(
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settlement() {
     let mut fixture = sale_with_pause(1, Some(301), curve_core::PausePolicy::AuthorityControlled);
+    let collateral = fixture.collateral;
     let creator = key(48);
     let successor = key(49);
     fixture.actors.extend([
@@ -671,28 +626,12 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
             membership: None,
             amount_in: 100,
             min_amount_out: 82,
-            token_in: COLLATERAL,
+            token_in: collateral,
             now: 1,
         },
     )
     .unwrap();
-    execute(
-        &mut fixture.state,
-        Actor::new(id(&creator), AUTHORITY),
-        declare(
-            &fixture.actors,
-            &[
-                Actor::new(id(&creator), AUTHORITY),
-                Actor::new(id(&successor), AUTHORITY),
-            ],
-        ),
-        authority::Message::Transfer {
-            role: factory_core::compute_curve_creator_role_pda(fixture.namespace, FACTORY, SALT),
-            successor: id(&successor),
-        },
-        &[&creator, &successor],
-    )
-    .unwrap();
+    fixture.handoff_creator(&creator, &successor);
     for paused in [false, true, true] {
         for signer in [&creator, &key(47), &emergency_key()] {
             let before = fixture.state.clone();
@@ -706,12 +645,12 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
         rejected_without_changes(
             &mut fixture.state,
             |state| {
-                curve_call(
+                execute(
                     state,
-                    &fixture.actors,
-                    fixture.pool,
-                    &successor,
+                    Actor::new(fixture.pool, CURVE),
+                    declare(&fixture.actors, &[Actor::new(id(&successor), CURVE)]),
                     curve_core::Message::SetPaused { paused },
+                    &[&successor],
                 )
             },
             "Unauthorized",
@@ -722,7 +661,7 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
         saved_pool(&fixture).trade_control,
         curve_core::TradeControl::Paused
     );
-    for token_in in [COLLATERAL, fixture.definition] {
+    for token_in in [collateral, fixture.definition] {
         for instruction in [
             curve_core::Message::SwapExactInput {
                 membership: None,
@@ -741,21 +680,13 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
         ] {
             rejected_without_changes(
                 &mut fixture.state,
-                |state| {
-                    curve_call(
-                        state,
-                        &fixture.actors,
-                        fixture.pool,
-                        &successor,
-                        instruction,
-                    )
-                },
+                |state| curve_call(state, fixture.pool, &successor, instruction),
                 "Paused",
             );
         }
     }
     collect(&mut fixture).unwrap();
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 10);
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 10);
     assert_eq!(saved_pool(&fixture).pool.fees_accrued, 0);
     admin_call(
         &mut fixture.state,
@@ -778,14 +709,13 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
         |state| {
             curve_call(
                 state,
-                &fixture.actors,
                 fixture.pool,
                 &successor,
                 curve_core::Message::SwapExactInput {
                     membership: None,
                     amount_in: 1,
                     min_amount_out: 0,
-                    token_in: COLLATERAL,
+                    token_in: collateral,
                     now: 1,
                 },
             )
@@ -820,9 +750,9 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
         saved_pool(&fixture).pool.lifecycle,
         pool::PoolLifecycle::Withdrawn
     );
-    assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 0);
-    assert_eq!(balance(&fixture.state, fixture.factory, COLLATERAL), 0);
-    assert_eq!(balance(&fixture.state, id(&successor), COLLATERAL), 990);
+    assert_eq!(balance(&fixture.state, fixture.pool, collateral), 0);
+    assert_eq!(balance(&fixture.state, fixture.factory, collateral), 0);
+    assert_eq!(balance(&fixture.state, id(&successor), collateral), 990);
     rejected_without_changes(
         &mut fixture.state,
         |state| {
@@ -843,7 +773,7 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn disabled_curve_pause_and_depleted_sale_controls_reject_without_changes() {
     let mut disabled = fresh_sale(1, None);
     let before = disabled.state.clone();
@@ -854,13 +784,14 @@ fn disabled_curve_pause_and_depleted_sale_controls_reject_without_changes() {
     );
     assert!(disabled.state == before);
     let mut depleted = sale_with_pause(1, None, curve_core::PausePolicy::AuthorityControlled);
+    let collateral = depleted.collateral;
     trade(
         &mut depleted,
         curve_core::Message::SwapExactOutput {
             membership: None,
             amount_out: 400,
             max_amount_in: 667,
-            token_in: COLLATERAL,
+            token_in: collateral,
             now: 1,
         },
     )
