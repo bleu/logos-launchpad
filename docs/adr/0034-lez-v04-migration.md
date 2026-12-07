@@ -4,7 +4,7 @@ Status: Accepted; the application and compatibility workspace use LEZ v0.4.1.
 
 ## Decision
 
-Target the official LEZ v0.4.1 release. Keep one supported platform. There are no testnet or production deployments, users or important stored data to migrate; breaking account and interface changes are permitted.
+Target the official LEZ v0.4.1 release. Keep one supported platform. When we selected this release, there was no deployed state to migrate. Testnet state is disposable. Breaking account and interface changes are permitted.
 
 Keep platform adaptation separate from pricing and engine-specific lifecycle rules. Change handlers, source IDLs, generated artifacts, SDK callers and CLI behavior together. Root handlers use `handle(&ReceiveInput) -> Result<Response, Error>` and typed Borsh messages.
 

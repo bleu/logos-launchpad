@@ -155,6 +155,8 @@ Before you replace a pending transaction, run `launchpad tx-status <hash>` again
 
 ## Execution and evidence limits
 
+The [six public programs](system.md#public-testnet-program-instances) are installed on the LEZ v0.4.1 testnet. Deployment checks found successful receipts and immutable headers that match the saved images on the expected zone. This does not prove base-chain finality or check namespace setup, sale creation or trading on testnet.
+
 Add `--execution` to `check-builds.sh` to run the contract and signed SDK guest tests without a node. The script builds the application, Role Authority, Token and ATA guests. It also finds the pinned upstream clock guest. Set `LAUNCHPAD_CLOCK_ELF` to override the clock path. Execution needs local processes and IPC. A sandbox rejection is not a passing result.
 
 The [sale tests](../../methods/tests/actor_sale.rs) and [signed SDK tests](../../crates/launchpad-client/tests/role_authority_guest.rs) load the vendored Token and ATA guests at the local program accounts. The SDK tests issue fresh collateral in disposable state. They check [single-transaction creation](../adr/0031-shared-launch-factory.md#shared-setup) for all three sale types, a first buy into an absent ATA, and weighted funding with surplus. A missing mint grant reply or a failed buyer credit leaves no sale effects. A retry succeeds after the fault is removed.
@@ -187,7 +189,7 @@ The migration is complete for the selected public actor interfaces, not for all 
 
 Each replacement must switch client/program interfaces together, remove superseded temporary code and rerun affected host, wire and guest checks with fresh disposable state. Preserve canonical addresses, token-definition checks, authority, custody, accounting and atomic rollback. No deployed-state conversion or backward compatibility is required.
 
-- [ ] <a id="upstream-token-ata"></a> Replace the [vendored Token and ATA](../../third-party/lez-programs/README.md) when upstream provides versions for the selected LEZ pin and the signed sale checks pass. Verify that the factory can still issue the full launch supply with only the creator's signature. No public deployment pair has been verified for this pin.
+- [ ] <a id="upstream-token-ata"></a> Replace the [vendored Token and ATA](../../third-party/lez-programs/README.md) when upstream provides versions for the selected LEZ pin and the signed sale checks pass. Verify that the factory can still issue the full launch supply with only the creator's signature. No existing upstream deployment pair has been verified as a replacement for the vendored pair.
 - [ ] <a id="upstream-authority"></a> Replace the [vendored LEZ authority slot](../../third-party/lez-authority/README.md) when upstream supports the selected LEZ revision and the signed role tests pass. Preserve Launchpad's role rules in [ADR 0006](../adr/0006-namespaces-and-authority.md).
 - [ ] <a id="upstream-framework"></a> Replace temporary conversion/generation helpers where supported LEZ/SPEL helpers fit. Keep useful repository build, pin, IDL and verification commands; a full framework is not required.
 - [ ] <a id="upstream-wallet"></a> Integrate compatible wallet/provider and module interfaces under [ADR 0029](../adr/0029-wallet-integration.md). Use platform network-fee handling; missing support is a platform dependency, not grounds for a replacement wallet or fee mechanism. Finish package loading and backend smoke checks without replacing the existing shells.
