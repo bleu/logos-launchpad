@@ -25,7 +25,7 @@ check_invalid() {
   fi
 }
 
-default_address=7N9DTgzWP2o7PFW9EYHja9z39EdvnVoDWYqGC1g17a3C
+default_address=3YXat3BA73twQe8ZBrkRbzw3kL6cWs7YUdiu4Rhm9PuT
 export LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT="$(printf '%064x' 1)"
 check_destination "$default_address"
 check_destination 11111111111111111111111111111112 --features standalone-test

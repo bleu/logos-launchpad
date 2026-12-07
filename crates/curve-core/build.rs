@@ -2,8 +2,8 @@ use std::{env, fs, path::PathBuf};
 
 const ROLE_AUTHORITY_SETTING: &str = "LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT";
 const DEFAULT_ROLE_AUTHORITY: [u8; 32] = [
-    94, 144, 155, 106, 14, 146, 62, 120, 135, 16, 55, 144, 76, 89, 251, 81, 15, 154, 235, 51, 72,
-    22, 124, 218, 6, 52, 198, 24, 253, 158, 192, 243,
+    37, 202, 245, 229, 45, 13, 43, 255, 89, 98, 75, 131, 139, 226, 61, 14, 91, 12, 16, 142, 183,
+    159, 124, 79, 240, 117, 131, 193, 184, 219, 233, 122,
 ];
 
 fn parse_account_id(setting: &str, value: &str) -> [u8; 32] {
