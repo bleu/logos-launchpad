@@ -66,6 +66,7 @@ jobs:
           bash verify/tests/check-builds.sh
           bash verify/tests/check-builds.sh missing-artifacts
           bash verify/tests/check-dev.sh
+          bash verify/tests/public-deploy.sh
       - name: Run light host tests
         run: bash verify/check-dev.sh
       - name: Check fixed and standalone role-authority addresses

@@ -71,7 +71,7 @@ PY
 export LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT
 ```
 
-For a Launchpad deployment that will run sales, select separate Token and ATA header accounts. Export their hex addresses as `LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT` and `LAUNCHPAD_ATA_PROGRAM_ACCOUNT` before the build. Deploy the trusted guests with `--kind token` and `--kind ata`; these options use the selected addresses. Deploy the sale programs with `--kind launchpad --token-guest "$TOKEN_BIN" --ata-guest "$ATA_BIN"`. The two paths must point to trusted local guest builds. Before the first deployment write, the helper checks both installed headers against those images. No public Token and ATA pair is verified for this release.
+For a Launchpad deployment that will run sales, select separate Token and ATA header accounts. Export their hex addresses as `LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT` and `LAUNCHPAD_ATA_PROGRAM_ACCOUNT` before the build. Deploy the trusted guests with `--kind token` and `--kind ata`; these options use the selected addresses. Deploy the sale programs with `--kind launchpad --token-guest "$TOKEN_BIN" --ata-guest "$ATA_BIN"`. The two paths must point to trusted local guest builds. Before the first deployment write, the helper checks both installed headers against those images.
 
 Build the application guests with these pins. When you deploy `factory.bin`, pass `--header "$FACTORY_HEADER"` to `deploy_local_guest`. The example rejects a header outside the wallet or already present on the target. It creates a fresh header if you omit the flag. Check that the factory's `program_account_hex` matches the build pin. If you change the factory header, rebuild the curve and LBP guests before deployment.
 
@@ -110,17 +110,61 @@ When done, stop the node with `kill "$node_pid"`, then wait for it to exit. Dele
 
 ## Deploy a guest to a public testnet
 
-Run the [local execution checks](workspace-guide.md#manual-full-checks) before planning a public deployment. Use public mode only for that separate deployment. Verify LEZ v0.4.1 compatibility with the testnet operator first. Get the expected zone ID from a trusted source separate from the RPC response. A zone match checks identity. It does not check the software version. This guide does not identify a compatible public endpoint.
+Run the [local execution checks](workspace-guide.md#manual-full-checks) and select the [pinned tools](workspace-guide.md#build-contexts). Confirm LEZ v0.4.1 support with the testnet operator. Get the expected zone ID from a trusted source separate from the RPC response. A zone match checks identity. It does not check the software version.
 
-Use a dedicated wallet with test funds. Do not use the standalone genesis keys or a wallet with real funds. In the wallet's existing `wallet_config.json`, set `sequencer.sequencer_addr` to the exact HTTPS endpoint. If `zone_id` is set, it must match the expected zone. For an application deployment, point `LEE_WALLET_HOME_DIR` at `PUBLIC_TEST_WALLET_HOME` before using the wallet to [select a new factory header](#select-a-factory-header-before-building). Do not reuse the verification fixture pin. Set `CURVE_EMERGENCY_AUTHORITY` as needed for the build.
+Use a dedicated test wallet. Fund only the payer for deployment. Create separate public accounts for the Token, ATA and Role Authority headers. Use a separate account for the emergency authority. Do not use standalone fixture accounts or a wallet with real funds. In the existing `wallet_config.json`, set `sequencer.sequencer_addr` to the exact HTTPS endpoint. If `zone_id` is set, it must match the expected zone.
 
-Set `PUBLIC_TEST_ENDPOINT`, `EXPECTED_ZONE` (64 hex characters, no prefix), `PUBLIC_TEST_WALLET_HOME`, `PUBLIC_TEST_PAYER` and `GUEST_BIN` for this deployment. For the factory, use the selected header as shown. For other sale programs, omit `--header` unless you selected one. Use `--kind other` without the custody paths only for an unrelated guest, such as Role Authority:
+Create `.local/launchpad/public-deploy.json` in this worktree. This file is ignored by Git. Use these fields and replace the placeholder values. Do not put wallet passwords or keys in this file.
 
-```sh
-SUPPRESS_VERBOSE_PRINTS=1 cargo +1.98.1 run --locked -p launchpad-cli --example deploy_local_guest -- \
-  "$GUEST_BIN" --payer "$PUBLIC_TEST_PAYER" --public-endpoint "$PUBLIC_TEST_ENDPOINT" \
-  --expected-zone "$EXPECTED_ZONE" --test-wallet-home "$PUBLIC_TEST_WALLET_HOME" \
-  --header "$FACTORY_HEADER" --kind launchpad --token-guest "$TOKEN_BIN" --ata-guest "$ATA_BIN"
+```json
+{
+  "endpoint": "https://testnet.example",
+  "zone": "<operator-confirmed zone ID, 64 hex digits>",
+  "wallet_home": "/absolute/path/to/test-wallet",
+  "payer": "<base58 account ID>",
+  "token": "<base58 header ID>",
+  "ata": "<base58 header ID>",
+  "authority": "<base58 Role Authority header ID>",
+  "emergency_authority": "<base58 account ID>"
+}
 ```
 
-The example checks the guest against the v0.4.1 loader limits before it spends fees. It calls `getZoneId` before it opens the wallet or creates keys. A failed or different response stops the deployment. The wallet then uses the same RPC client and signs for the checked zone. The payer pays a separate fee for each segment and for the header. The example reads the installed program back and checks its image ID before it prints the program account. A partial upload can spend fees without installing a program. The ignored standalone checks do not use public mode.
+From the Launchpad root, run `prepare` first. It builds the vendored Token and ATA guests and `compat_authority`. It checks the zone, payer balance and headers without opening wallet storage. Review the output. Run `deploy` yourself in a normal terminal. This command can open the wallet, sign and spend test funds.
+
+```sh
+bash scripts/public-deploy.sh prepare
+bash scripts/public-deploy.sh deploy
+```
+
+`deploy` uses the saved binaries and settings without rebuilding. It checks all headers before any upload. It skips an installed guest only if its immutable loader header has the expected image ID. For each new write, it waits up to five minutes for a successful receipt and matching loader state. It retries timed-out confirmation reads within that limit. It does not resend a write. These checks do not prove base-chain finality. Each segment and header costs a fee. A positive payer balance does not show that it covers all uploads.
+
+### Deploy Factory, Curve and LBP
+
+After the dependency stage passes, add `factory`, `curve` and `lbp` to the JSON file. Use reserved base58 header IDs from the same test wallet. The normal Role Authority pin in [`crates/curve-core/build.rs`](../../crates/curve-core/build.rs) must match the verified Role Authority header. Review and change that pin separately if required. Do not use `standalone-test` to override it. The script checks the installed dependencies against the saved dependency binaries before it builds the application guests.
+
+```sh
+bash scripts/public-deploy.sh prepare launchpad
+bash scripts/public-deploy.sh deploy launchpad
+```
+
+### If an upload stops
+
+Keep `.local/launchpad/attempts/` and the prepared files. An interrupted upload can spend fees without installing a header. `deploy` skips a matching immutable header. If the header is absent after an attempt, it stops. Rebuilding does not clear an attempt. If a stopped process left `public-deploy.lock`, remove only the empty lock directory after you confirm that the script and its helper are no longer running.
+
+For a stopped Factory upload with a saved `upload/` journal, run this command from the Launchpad root. Use `curve` or `lbp` in place of `factory` if that guest stopped.
+
+```sh
+bash scripts/public-deploy.sh resume launchpad factory
+```
+
+The script builds only the host helper and keeps the saved guest binaries. Before it opens the wallet, it checks the recorded transactions and live segments on the expected zone. If any result is unknown or conflicts with the saved plan, it stops. If the header is missing, recovery can sign and spend test funds for the remaining writes. It keeps the original journal and records new writes in `recovery/`.
+
+If recovery stops, keep both journals and ask the testnet operator to check the saved hashes. Do not start a second paid recovery. After the recovered header passes its check, run `bash scripts/public-deploy.sh deploy launchpad` to install the other application guests that are still missing.
+
+Use this command only if the old helper stopped while waiting for the first Token segment. Use the last hash that the helper printed. If you cannot confirm which write was last, ask the testnet operator to check before you proceed.
+
+```sh
+bash scripts/public-deploy.sh resume token <last-submitted-segment-hash>
+```
+
+`resume` checks the receipt and the live segment against the saved Token binary before it opens the wallet. It builds only the host helper. If the Token header is still missing, it reuses the paid segment and sends only the missing Token writes. If recovery stops again, keep the recovery record and check the saved hashes with the operator. Do not start another paid recovery. After Token passes, run `bash scripts/public-deploy.sh deploy` for ATA and Role Authority.

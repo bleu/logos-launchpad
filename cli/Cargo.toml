@@ -40,6 +40,7 @@ lez-compat-core.workspace = true
 program_loader_core.workspace = true
 programs.workspace = true
 risc0-binfmt = "3.0.6"
+risc0-zkos-v1compat = "2.2.3"
 sequencer_service_rpc.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 

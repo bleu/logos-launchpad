@@ -3589,6 +3589,7 @@ dependencies = [
  "program_loader_core",
  "programs",
  "risc0-binfmt",
+ "risc0-zkos-v1compat",
  "sequencer_service_rpc",
  "serde",
  "serde_json",
