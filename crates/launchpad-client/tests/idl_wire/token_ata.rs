@@ -25,6 +25,24 @@ fn initial_holding_grant_follows_the_upstream_token_messages() {
 }
 
 #[test]
+fn token_transfer_encodes_the_destination_holding_before_the_amount() {
+    assert_wire(
+        token::Message::Transfer {
+            to: AccountId::new([0xab; 32]),
+            amount: 0x100f_0e0d_0c0b_0a09_0807_0605_0403_0201,
+        },
+        &format!("02{}0102030405060708090a0b0c0d0e0f10", "ab".repeat(32)),
+    );
+    assert_eq!(
+        variant("token", "Message", "Transfer"),
+        json!({"tag":2,"name":"Transfer","fields":[
+            {"name":"to","type":"AccountId"},
+            {"name":"amount","type":"u128"}
+        ]})
+    );
+}
+
+#[test]
 fn ata_transfer_names_the_destination_holding_and_token_program() {
     assert_wire(
         ata::Message::Transfer {
