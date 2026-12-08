@@ -29,7 +29,6 @@ bash verify/check-builds.sh --actor --preflight
 bash verify/check-pins.sh --actor
 cargo +1.98.1 test --manifest-path packages/lez-compat/Cargo.toml --workspace --locked
 RISC0_BUILD_LOCKED=1 cargo +1.98.1 build --manifest-path packages/lez-compat/methods/Cargo.toml --release --locked
-bash verify/generate-idl.sh --actor
 bash verify/check-idl.sh --actor
 bash verify/check-builds.sh --actor
 ```
@@ -52,7 +51,7 @@ Derive and pin separate role addresses for namespace administrators and sale cre
 
 Renunciation cannot reopen bootstrap.
 
-The generated [IDL](idl/compat.json) describes public message/state types, including internal messages that reject direct calls. `AccountId` and `PdaSeed` are 32 bytes. `Actor` is an account ID followed by a program account ID. Standard Borsh rules apply to enum tags, lengths, options and little-endian integers. The generator reads Rust declarations; the wire fixtures check independently specified bytes. Generate it again after a wire change.
+The generated [IDL](idl/compat.json) describes public message/state types, including internal messages that reject direct calls. `AccountId` and `PdaSeed` are 32 bytes. `Actor` is an account ID followed by a program account ID. Standard Borsh rules apply to enum tags, lengths, options and little-endian integers. The generator reads Rust declarations; the wire fixtures check independently specified bytes. After an intentional wire change, run `bash verify/generate-idl.sh --actor` to update the checked-in schemas.
 
 See the [workspace guide](../../docs/architecture/workspace-guide.md#execution-and-evidence-limits) for test coverage and limits.
 
