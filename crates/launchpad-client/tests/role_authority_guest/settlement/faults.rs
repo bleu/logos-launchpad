@@ -3,11 +3,10 @@ use super::{
     initialize_adapter, manual, manual_events, pool_state, prepare_hook, rejected, saved, supply,
 };
 use crate::fixture::{
-    COLLATERAL, CURVE, FACTORY, FactoryFixture, LAUNCH, SALT, TREASURY, account, balance,
-    factory_fixture, guest, holding, id, key,
+    CURVE, FACTORY, FactoryFixture, SALT, TREASURY, balance, factory_fixture, guest,
+    holding_account, id, key,
 };
 use lee::{AccountId, Actor};
-use lez_compat_core::token::{TokenKind, TokenState};
 
 fn set_holding(
     fixture: &mut FactoryFixture,
@@ -16,20 +15,16 @@ fn set_holding(
     stored_definition: AccountId,
     amount: u128,
 ) {
-    fixture.state = fixture.state.clone().with_public_accounts([account(
-        holding(owner, definition),
-        borsh::to_vec(&TokenState::Holding {
-            definition: stored_definition,
-            owner,
-            kind: TokenKind::Fungible,
-            balance: amount,
-        })
-        .unwrap(),
+    fixture.state = fixture.state.clone().with_public_accounts([holding_account(
+        owner,
+        definition,
+        stored_definition,
+        amount,
     )]);
 }
 
 #[test]
-#[ignore = "requires fresh application, adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_creator_credit_failure_rolls_back_both_destinations_and_retries() {
     let mut fixture = hook_fixture(
         true,
@@ -38,30 +33,36 @@ fn settlement_creator_credit_failure_rolls_back_both_destinations_and_retries() 
             collateral_bps: 7500,
         },
     );
+    let collateral = fixture.collateral;
     let creator = id(&key(48));
-    set_holding(&mut fixture, creator, COLLATERAL, LAUNCH, 1000);
-    rejected(&mut fixture, hook, "WrongDefinition");
+    let definition = fixture.definition;
+    set_holding(&mut fixture, creator, collateral, definition, 1000);
+    rejected(
+        &mut fixture,
+        hook,
+        "account already holds another token state",
+    );
     assert_eq!(
         balance(&fixture.state, custody(&fixture), fixture.definition),
         0
     );
-    assert_eq!(balance(&fixture.state, custody(&fixture), COLLATERAL), 0);
+    assert_eq!(balance(&fixture.state, custody(&fixture), collateral), 0);
     assert_eq!(balance(&fixture.state, creator, fixture.definition), 0);
     assert!(adapter_state(&fixture).receipt.is_none());
     rejected(&mut fixture, manual, "InvalidTerms");
-    set_holding(&mut fixture, creator, COLLATERAL, COLLATERAL, 1000);
+    set_holding(&mut fixture, creator, collateral, collateral, 1000);
     hook(&mut fixture).unwrap();
     assert_eq!(balance(&fixture.state, creator, fixture.definition), 225);
-    assert_eq!(balance(&fixture.state, creator, COLLATERAL), 1028);
+    assert_eq!(balance(&fixture.state, creator, collateral), 1028);
     assert_eq!(
         balance(&fixture.state, custody(&fixture), fixture.definition),
         75
     );
-    assert_eq!(balance(&fixture.state, custody(&fixture), COLLATERAL), 84);
+    assert_eq!(balance(&fixture.state, custody(&fixture), collateral), 84);
 }
 
 #[test]
-#[ignore = "requires fresh application, adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_callback_failure_restores_payouts_and_preserves_required_route() {
     let mut fixture = fault_hook_fixture(b"reject-callback".to_vec());
     rejected(&mut fixture, hook, "callback rejected after transfers");
@@ -85,7 +86,7 @@ fn settlement_callback_failure_restores_payouts_and_preserves_required_route() {
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_manual_credit_failure_is_atomic_and_retry_keeps_surplus() {
     let mut fixture = closed_sale(
         None,
@@ -93,26 +94,33 @@ fn settlement_manual_credit_failure_is_atomic_and_retry_keeps_surplus() {
         launchpad_client::GraduationPolicy::default(),
         true,
     );
+    let collateral = fixture.collateral;
     manual(&mut fixture).unwrap();
     manual(&mut fixture).unwrap();
     let factory = fixture.factory;
-    set_holding(&mut fixture, factory, COLLATERAL, COLLATERAL, 129);
+    set_holding(&mut fixture, factory, collateral, collateral, 129);
     let creator = id(&key(48));
-    set_holding(&mut fixture, creator, COLLATERAL, LAUNCH, 1000);
-    rejected(&mut fixture, manual, "WrongDefinition");
+    let definition = fixture.definition;
+    set_holding(&mut fixture, creator, collateral, definition, 1000);
+    rejected(
+        &mut fixture,
+        manual,
+        "account already holds another token state",
+    );
     assert_eq!(balance(&fixture.state, creator, fixture.definition), 0);
-    set_holding(&mut fixture, creator, COLLATERAL, COLLATERAL, 1000);
+    set_holding(&mut fixture, creator, collateral, collateral, 1000);
     finish_manual(&mut fixture);
     assert_eq!(balance(&fixture.state, creator, fixture.definition), 300);
-    assert_eq!(balance(&fixture.state, creator, COLLATERAL), 1112);
-    assert_eq!(balance(&fixture.state, factory, COLLATERAL), 17);
+    assert_eq!(balance(&fixture.state, creator, collateral), 1112);
+    assert_eq!(balance(&fixture.state, factory, collateral), 17);
     assert_eq!(supply(&fixture), 450);
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
     let mut fixture = factory_fixture();
+    let collateral = fixture.collateral;
     let creator = key(48);
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: curve_core::BuyPolicy::Open,
@@ -135,7 +143,7 @@ fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
         virtual_collateral_reserve: 1_000,
         end_timestamp: Some(301),
         curve_program_id: CURVE,
-        collateral_definition_id: COLLATERAL,
+        collateral_definition_id: collateral,
         creator: id(&creator),
         now: 1,
     };
@@ -169,7 +177,7 @@ fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
     assert!(pool_state(&fixture).funded);
     assert_eq!(balance(&fixture.state, fixture.factory, definition), 0);
     assert_eq!(balance(&fixture.state, pool, definition), 400);
-    assert_eq!(balance(&fixture.state, pool, COLLATERAL), 0);
+    assert_eq!(balance(&fixture.state, pool, collateral), 0);
     assert_eq!(
         balance(&fixture.state, sale.creator_escrow_id, definition),
         50
@@ -186,7 +194,7 @@ fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_reserve0_credit_failure_restores_fees_and_reserves() {
     let mut fixture = closed_sale(
         None,
@@ -194,23 +202,24 @@ fn settlement_reserve0_credit_failure_restores_fees_and_reserves() {
         launchpad_client::GraduationPolicy::default(),
         true,
     );
+    let collateral = fixture.collateral;
     manual(&mut fixture).unwrap();
     let factory = fixture.factory;
     let definition = fixture.definition;
     set_holding(&mut fixture, factory, definition, definition, u128::MAX);
-    rejected(&mut fixture, manual, "Overflow");
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 0);
+    rejected(&mut fixture, manual, "balance overflow");
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 0);
     assert_eq!(balance(&fixture.state, fixture.pool, definition), 300);
     set_holding(&mut fixture, factory, definition, definition, 0);
     manual(&mut fixture).unwrap();
     assert_eq!(balance(&fixture.state, factory, definition), 300);
-    assert_eq!(balance(&fixture.state, factory, COLLATERAL), 112);
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 13);
+    assert_eq!(balance(&fixture.state, factory, collateral), 112);
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 13);
     assert_eq!(balance(&fixture.state, fixture.pool, definition), 0);
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_reserve1_credit_failure_restores_prior_reserve0_and_fee_payments() {
     let mut fixture = closed_sale(
         None,
@@ -218,26 +227,27 @@ fn settlement_reserve1_credit_failure_restores_prior_reserve0_and_fee_payments()
         launchpad_client::GraduationPolicy::default(),
         true,
     );
+    let collateral = fixture.collateral;
     manual(&mut fixture).unwrap();
     let factory = fixture.factory;
-    set_holding(&mut fixture, factory, COLLATERAL, COLLATERAL, u128::MAX);
-    rejected(&mut fixture, manual, "Overflow");
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 0);
+    set_holding(&mut fixture, factory, collateral, collateral, u128::MAX);
+    rejected(&mut fixture, manual, "balance overflow");
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 0);
     assert_eq!(
         balance(&fixture.state, fixture.pool, fixture.definition),
         300
     );
     assert_eq!(balance(&fixture.state, factory, fixture.definition), 0);
-    set_holding(&mut fixture, factory, COLLATERAL, COLLATERAL, 0);
+    set_holding(&mut fixture, factory, collateral, collateral, 0);
     manual(&mut fixture).unwrap();
     assert_eq!(balance(&fixture.state, factory, fixture.definition), 300);
-    assert_eq!(balance(&fixture.state, factory, COLLATERAL), 112);
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 13);
-    assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 0);
+    assert_eq!(balance(&fixture.state, factory, collateral), 112);
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 13);
+    assert_eq!(balance(&fixture.state, fixture.pool, collateral), 0);
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_fee_transfer_failure_rolls_back_and_retry_collects_once() {
     let mut fixture = closed_sale(
         None,
@@ -245,18 +255,24 @@ fn settlement_fee_transfer_failure_rolls_back_and_retry_collects_once() {
         launchpad_client::GraduationPolicy::default(),
         true,
     );
+    let collateral = fixture.collateral;
     let mut events = manual_events(&mut fixture).unwrap();
     assert_eq!(
         saved(&fixture).settlement_stage,
         factory_core::SettlementStage::Ready
     );
-    set_holding(&mut fixture, TREASURY, COLLATERAL, LAUNCH, 0);
-    rejected(&mut fixture, manual_events, "WrongDefinition");
+    let definition = fixture.definition;
+    set_holding(&mut fixture, TREASURY, collateral, definition, 0);
+    rejected(
+        &mut fixture,
+        manual_events,
+        "account already holds another token state",
+    );
     assert_eq!(pool_state(&fixture).pool.fees_accrued, 13);
-    set_holding(&mut fixture, TREASURY, COLLATERAL, COLLATERAL, 0);
+    set_holding(&mut fixture, TREASURY, collateral, collateral, 0);
     events.extend(manual_events(&mut fixture).unwrap());
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 13);
-    assert_eq!(balance(&fixture.state, fixture.factory, COLLATERAL), 112);
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 13);
+    assert_eq!(balance(&fixture.state, fixture.factory, collateral), 112);
     assert_eq!(pool_state(&fixture).pool.fees_accrued, 0);
     assert_eq!(
         saved(&fixture).settlement_stage,
@@ -287,7 +303,7 @@ fn fault_hook_fixture(configuration: Vec<u8>) -> FactoryFixture {
 }
 
 #[test]
-#[ignore = "requires fresh application and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_allocation_credit_failure_preserves_escrow_and_retry_pays_once() {
     let mut fixture = closed_sale(
         None,
@@ -295,10 +311,15 @@ fn settlement_allocation_credit_failure_preserves_escrow_and_retry_pays_once() {
         launchpad_client::GraduationPolicy::default(),
         true,
     );
+    let collateral = fixture.collateral;
     let creator = id(&key(48));
     let definition = fixture.definition;
-    set_holding(&mut fixture, creator, definition, COLLATERAL, 0);
-    rejected(&mut fixture, claim, "WrongDefinition");
+    set_holding(&mut fixture, creator, definition, collateral, 0);
+    rejected(
+        &mut fixture,
+        claim,
+        "account already holds another token state",
+    );
     assert!(!saved(&fixture).creator_allocation_claimed);
     assert_eq!(
         balance(
@@ -325,7 +346,7 @@ fn settlement_allocation_credit_failure_preserves_escrow_and_retry_pays_once() {
 }
 
 #[test]
-#[ignore = "requires fresh application, fault adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, fault adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_final_ack_failure_rolls_back_adapter_receipt_payouts_and_graduated_marker() {
     let mut fixture = fault_hook_fixture(b"corrupt-final-ack".to_vec());
     rejected(&mut fixture, hook, "InvalidState");
@@ -340,9 +361,9 @@ fn settlement_final_ack_failure_rolls_back_adapter_receipt_payouts_and_graduated
 }
 
 #[test]
-#[ignore = "requires fresh application, adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_adapter_credit_failures_restore_both_assets_and_retry_once() {
-    for collateral in [false, true] {
+    for corrupt_collateral in [false, true] {
         let mut fixture = hook_fixture(
             true,
             launchpad_client::GraduationPolicy {
@@ -350,17 +371,26 @@ fn settlement_adapter_credit_failures_restore_both_assets_and_retry_once() {
                 collateral_bps: 7500,
             },
         );
+        let collateral = fixture.collateral;
         let adapter = custody(&fixture);
-        let definition = if collateral {
-            COLLATERAL
+        let definition = if corrupt_collateral {
+            collateral
         } else {
             fixture.definition
         };
-        let wrong = if collateral { LAUNCH } else { COLLATERAL };
+        let wrong = if corrupt_collateral {
+            fixture.definition
+        } else {
+            collateral
+        };
         set_holding(&mut fixture, adapter, definition, wrong, 0);
-        rejected(&mut fixture, hook, "WrongDefinition");
-        assert_hook_custody(&fixture, false);
+        rejected(
+            &mut fixture,
+            hook,
+            "account already holds another token state",
+        );
         set_holding(&mut fixture, adapter, definition, definition, 0);
+        assert_hook_custody(&fixture, false);
         hook(&mut fixture).unwrap();
         assert_hook_custody(&fixture, true);
     }
@@ -384,6 +414,7 @@ fn creator_hook(fixture: &mut FactoryFixture) -> Result<(), lee::error::LeeError
 }
 
 fn assert_hook_custody(fixture: &FactoryFixture, graduated: bool) {
+    let collateral = fixture.collateral;
     let adapter = custody(fixture);
     assert_eq!(
         saved(fixture).settlement_stage,
@@ -402,7 +433,7 @@ fn assert_hook_custody(fixture: &FactoryFixture, graduated: bool) {
         if graduated { 75 } else { 0 }
     );
     assert_eq!(
-        balance(&fixture.state, adapter, COLLATERAL),
+        balance(&fixture.state, adapter, collateral),
         if graduated { 84 } else { 0 }
     );
     assert_eq!(
@@ -410,7 +441,7 @@ fn assert_hook_custody(fixture: &FactoryFixture, graduated: bool) {
         if graduated { 0 } else { 300 }
     );
     assert_eq!(
-        balance(&fixture.state, fixture.factory, COLLATERAL),
+        balance(&fixture.state, fixture.factory, collateral),
         if graduated { 0 } else { 112 }
     );
     assert_eq!(
@@ -418,7 +449,7 @@ fn assert_hook_custody(fixture: &FactoryFixture, graduated: bool) {
         if graduated { 225 } else { 0 }
     );
     assert_eq!(
-        balance(&fixture.state, id(&key(48)), COLLATERAL),
+        balance(&fixture.state, id(&key(48)), collateral),
         if graduated { 1_028 } else { 1_000 }
     );
     assert_eq!(
@@ -430,19 +461,19 @@ fn assert_hook_custody(fixture: &FactoryFixture, graduated: bool) {
         50
     );
     assert!(!saved(fixture).creator_allocation_claimed);
-    assert_eq!(balance(&fixture.state, TREASURY, COLLATERAL), 13);
+    assert_eq!(balance(&fixture.state, TREASURY, collateral), 13);
     assert_eq!(balance(&fixture.state, fixture.pool, fixture.definition), 0);
-    assert_eq!(balance(&fixture.state, fixture.pool, COLLATERAL), 0);
+    assert_eq!(balance(&fixture.state, fixture.pool, collateral), 0);
     assert_eq!(supply(fixture), 450);
 }
 
 #[test]
-#[ignore = "requires fresh application, fault adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, fault adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_nested_adapter_calls_roll_back_and_repaired_retry_pays_once() {
-    let namespace = id(&key(47));
-    let factory = factory_core::compute_factory_pda(namespace, FACTORY, SALT);
-    let definition = factory_core::compute_definition_pda(namespace, FACTORY, SALT);
-    let pool = curve_core::compute_pool_pda(namespace, CURVE, definition, COLLATERAL, factory);
+    let baseline = factory_fixture();
+    let namespace = baseline.namespace;
+    let factory = baseline.factory;
+    let pool = baseline.pool;
     let factory_actor = Actor::new(factory, FACTORY);
     let mut attempts = vec![];
     for message in [
@@ -479,15 +510,13 @@ fn settlement_nested_adapter_calls_roll_back_and_repaired_retry_pays_once() {
         ),
         "InvalidState",
     ));
-    for message in [
-        curve_core::Message::ClosePool { now: 301 },
-        curve_core::Message::WithdrawReserves { now: 301 },
-    ] {
-        attempts.push((
-            nested_configuration(Actor::new(pool, CURVE), message),
-            "Unauthorized",
-        ));
-    }
+    attempts.push((
+        nested_configuration(
+            Actor::new(pool, CURVE),
+            curve_core::Message::WithdrawReserves { now: 301 },
+        ),
+        "Unauthorized",
+    ));
     attempts.push((
         nested_configuration(
             Actor::new(curve_core::compute_config_pda(namespace, CURVE), CURVE),
@@ -521,12 +550,9 @@ fn settlement_nested_adapter_calls_roll_back_and_repaired_retry_pays_once() {
 }
 
 #[test]
-#[ignore = "requires fresh application, fault adapter and compatibility ELFs and the pinned clock ELF"]
+#[ignore = "requires fresh application, fault adapter, Role Authority, Token/ATA and clock ELFs"]
 fn settlement_nested_zero_fee_collection_permits_graduation() {
-    let namespace = id(&key(47));
-    let factory = factory_core::compute_factory_pda(namespace, FACTORY, SALT);
-    let definition = factory_core::compute_definition_pda(namespace, FACTORY, SALT);
-    let pool = curve_core::compute_pool_pda(namespace, CURVE, definition, COLLATERAL, factory);
+    let pool = factory_fixture().pool;
     let configuration =
         nested_configuration(Actor::new(pool, CURVE), curve_core::Message::CollectFees);
     let mut fixture = fault_hook_fixture(configuration);

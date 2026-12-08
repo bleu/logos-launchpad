@@ -19,24 +19,28 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
     if !state.funded {
         return Err(Error::PendingFunding);
     }
-    if matches!(message, Message::WithdrawReserves { .. }) {
-        let (authority, mut queries) = crate::authority::owner(input, &state)?;
-        queries.extend([Query::Namespace, Query::Vault0, Query::Vault1]);
-        return Pending::new(state, message, authority, queries).begin(input);
+    match message {
+        Message::WithdrawReserves { .. } => {
+            let owner = crate::authority::owner(input, &state)?;
+            Pending::new(
+                state,
+                message,
+                owner,
+                vec![Query::Namespace, Query::Vault0, Query::Vault1],
+            )
+        }
+        Message::SetPaused { .. } => {
+            let owner = crate::authority::owner(input, &state)?;
+            Pending::new(state, message, owner, vec![])
+        }
+        Message::CollectFees => Pending::new(
+            state,
+            message,
+            input.receiver.account_id,
+            vec![Query::Namespace, Query::Vault1],
+        ),
+        _ => return Err(Error::InvalidMessage),
     }
-    if matches!(
-        message,
-        Message::ClosePool { .. } | Message::SetPaused { .. }
-    ) {
-        let (authority, queries) = crate::authority::owner(input, &state)?;
-        return Pending::new(state, message, authority, queries).begin(input);
-    }
-    Pending::new(
-        state,
-        message,
-        input.receiver.account_id,
-        vec![Query::Namespace, Query::Vault1],
-    )
     .advance(input.receiver)
 }
 pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, Error> {
@@ -63,31 +67,6 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
                     .state
                     .event(receiver, SaleEventKindV1::PauseChanged { paused }),
             )
-        } else {
-            response
-        });
-    }
-    if let Message::ClosePool { now } = pending.message {
-        let bounds = pending
-            .state
-            .pool
-            .trade_bounds()
-            .map_err(|_| Error::Closed)?;
-        pending
-            .state
-            .pool
-            .close_pool(now)
-            .map_err(|_| Error::Closed)?;
-        let event = pending
-            .state
-            .observe_closure(receiver, ClosureReasonV1::Manual, bounds);
-        let response = crate::with_time_bounds(
-            Response::set_state(borsh::to_vec(&pending.state).unwrap()),
-            bounds.at_least,
-            bounds.before,
-        )?;
-        return Ok(if let Some(event) = event {
-            response.event(event)
         } else {
             response
         });

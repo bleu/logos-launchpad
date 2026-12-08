@@ -3,13 +3,13 @@ use lee::AccountId;
 use lee_core::account::Actor;
 
 use crate::curve::{factory_pool_addresses, validate_factory_state};
-use crate::invocation::associated_token_account;
 use crate::{
     AllowlistPolicy, BuyPolicy, ClientError, ExactInputTradeTerms, ExactOutputTradeTerms,
     GraduationPolicy, build_buy_invocation, build_buy_with_collateral_invocation,
     build_create_sale_invocation, build_sell_invocation, curve_buy_policy,
     next_creation_invocation,
 };
+use curve_core::token_custody::{ata_actor, holding_address};
 
 use super::fixtures::{CURVE_PROGRAM_ID, FACTORY_PROGRAM_ID, creation, sale, valid_factory_state};
 
@@ -222,7 +222,7 @@ fn factory_creation_admits_derived_launch_accounts_and_canonical_holdings() {
             sale().factory_program_id,
             sale().launch_salt,
         ),
-        associated_token_account(
+        holding_address(
             factory_core::compute_mint_pda(
                 sale().namespace,
                 sale().factory_program_id,
@@ -230,7 +230,7 @@ fn factory_creation_admits_derived_launch_accounts_and_canonical_holdings() {
             ),
             a.token_definition,
         ),
-        associated_token_account(a.creator_escrow, a.token_definition),
+        holding_address(a.creator_escrow, a.token_definition),
         factory_core::compute_curve_creator_role_pda(
             sale().namespace,
             FACTORY_PROGRAM_ID,
@@ -326,7 +326,7 @@ fn creation_and_trade_builders_use_one_factory_sale_context() {
         exact_output.signer_grants(),
         [
             Actor::new(participant, CURVE_PROGRAM_ID),
-            Actor::new(participant, curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+            ata_actor(participant)
         ]
     );
 }

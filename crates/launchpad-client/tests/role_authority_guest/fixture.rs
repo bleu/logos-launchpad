@@ -1,25 +1,47 @@
+use crate::atomic_creation::upstream_token::issue_collateral;
+pub(super) use curve_core::token_custody::TOKEN_PROGRAM_ACCOUNT_ID as TOKEN;
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID as ATA, ata, ata_actor, holding_address, holding_seed, token,
+    token_actor,
+};
+use launchpad_client::{
+    ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale, PublicInvocation,
+    build_buy_invocation, build_buy_with_collateral_invocation, build_sell_invocation,
+};
 use lee::{
-    AccountId, Actor, PublicTransaction, V03State,
+    AccountId, Actor, PublicAccountEvidence, PublicTransaction, V03State,
     program::Program,
     public_transaction::Message,
     test_utils::{TestSigner, witness_for_zone},
 };
 use lee_core::{account::Account, execution_state::Authority};
-use lez_compat_core::token::{self, TokenKind, TokenState};
 use std::{borrow::Cow, collections::BTreeMap};
 
 pub(super) const AUTHORITY: AccountId = curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
-pub(super) const TOKEN: AccountId = curve_core::TOKEN_PROGRAM_ACCOUNT_ID;
 pub(super) const CURVE: AccountId = AccountId::new([7; 32]);
-pub(super) const FACTORY: AccountId = AccountId::new([8; 32]);
+pub(super) const FACTORY: AccountId = AccountId::new([17; 32]);
 pub(super) const SALT: [u8; 32] = [51; 32];
-pub(super) const LAUNCH: AccountId = AccountId::new([10; 32]);
-pub(super) const COLLATERAL: AccountId = AccountId::new([11; 32]);
 pub(super) const TREASURY: AccountId = AccountId::new([15; 32]);
 pub(super) const ZONE: [u8; 32] = [1; 32];
 
 pub(super) fn holding(owner: AccountId, definition: AccountId) -> Actor {
-    Actor::new(token::holding_address(TOKEN, owner, definition), TOKEN)
+    token_actor(holding_address(owner, definition))
+}
+
+pub(super) fn holding_account(
+    owner: AccountId,
+    definition: AccountId,
+    stored_definition: AccountId,
+    balance: u128,
+) -> (AccountId, Account) {
+    account(
+        holding(owner, definition),
+        token::TokenState::Holding(token::TokenHolding {
+            definition_id: stored_definition,
+            balance,
+        })
+        .encode(),
+    )
 }
 
 pub(super) fn account(actor: Actor, bytes: Vec<u8>) -> (AccountId, Account) {
@@ -30,17 +52,61 @@ pub(super) fn account(actor: Actor, bytes: Vec<u8>) -> (AccountId, Account) {
 }
 
 pub(super) fn balance(state: &V03State, owner: AccountId, definition: AccountId) -> u128 {
-    match TokenState::decode(
-        state
-            .get_account_by_id(holding(owner, definition).account_id)
-            .data
-            .actor_state(TOKEN),
-    )
-    .unwrap()
-    {
-        TokenState::Holding { balance, .. } => balance,
-        _ => panic!("expected token holding"),
+    let account = state.get_account_by_id(holding(owner, definition).account_id);
+    let bytes = account.data.actor_state(TOKEN);
+    if bytes.is_empty() {
+        return 0;
     }
+    match token::TokenState::decode(bytes) {
+        Some(token::TokenState::Holding(holding)) => {
+            assert_eq!(holding.definition_id, definition);
+            holding.balance
+        }
+        _ => panic!("expected a Token holding for {owner} and {definition}"),
+    }
+}
+
+pub(super) fn transfer_tokens(
+    state: &mut V03State,
+    sender: &TestSigner,
+    recipient: AccountId,
+    definition: AccountId,
+    amount: u128,
+) {
+    let create = ata_actor(ATA);
+    let recipient_holding = holding(recipient, definition);
+    execute_with_evidence(
+        state,
+        create,
+        declare(&[create, token_actor(definition), recipient_holding], &[]),
+        ata::Message::Create {
+            token_program_id: TOKEN,
+            owner: recipient,
+            definition,
+        },
+        &[],
+        vec![PublicAccountEvidence::Pda {
+            program: ATA,
+            seed: holding_seed(recipient, definition),
+        }],
+        1_000,
+    )
+    .unwrap();
+    let owner = id(sender);
+    let spender = ata_actor(owner);
+    execute(
+        state,
+        spender,
+        declare(&[holding(owner, definition), recipient_holding], &[spender]),
+        ata::Message::Transfer {
+            token_program_id: TOKEN,
+            definition,
+            to: recipient_holding.account_id,
+            amount,
+        },
+        &[sender],
+    )
+    .unwrap();
 }
 
 pub(super) fn base_state(namespace: &TestSigner, holders: &[AccountId]) -> (V03State, Vec<Actor>) {
@@ -55,44 +121,9 @@ pub(super) fn base_state(namespace: &TestSigner, holders: &[AccountId]) -> (V03S
         ),
         clock_core::clock_actor(),
     ];
-    let mut accounts = vec![account(
-        actors[4],
-        clock_core::ClockAccountData {
-            block_id: 1,
-            timestamp: 1_000,
-        }
-        .to_bytes(),
-    )];
-    for definition in [LAUNCH, COLLATERAL] {
-        actors.push(Actor::new(definition, TOKEN));
-        accounts.push(account(
-            Actor::new(definition, TOKEN),
-            borsh::to_vec(&TokenState::Definition {
-                name: "fixture".into(),
-                kind: TokenKind::Fungible,
-                supply: 100_000,
-                metadata: None,
-            })
-            .unwrap(),
-        ));
-        for owner in holders {
-            actors.extend([
-                Actor::new(*owner, CURVE),
-                Actor::new(*owner, TOKEN),
-                Actor::new(*owner, AUTHORITY),
-                holding(*owner, definition),
-            ]);
-            accounts.push(account(
-                holding(*owner, definition),
-                borsh::to_vec(&TokenState::Holding {
-                    definition,
-                    owner: *owner,
-                    kind: TokenKind::Fungible,
-                    balance: 1_000,
-                })
-                .unwrap(),
-            ));
-        }
+    let clock = clock_core::clock_actor();
+    for owner in holders {
+        actors.extend([Actor::new(*owner, CURVE), Actor::new(*owner, AUTHORITY)]);
     }
     actors.sort();
     actors.dedup();
@@ -101,13 +132,19 @@ pub(super) fn base_state(namespace: &TestSigner, holders: &[AccountId]) -> (V03S
         .with_programs_at(
             [
                 (CURVE, guest("LAUNCHPAD_CURVE_ELF")),
-                (TOKEN, guest("LAUNCHPAD_TOKEN_ELF")),
                 (AUTHORITY, guest("LAUNCHPAD_AUTHORITY_ELF")),
-                (clock_core::clock_account_id(), guest("LAUNCHPAD_CLOCK_ELF")),
+                (clock.program_account_id, guest("LAUNCHPAD_CLOCK_ELF")),
             ]
             .map(|(address, program)| (address, program, true)),
         )
-        .with_public_accounts(accounts);
+        .with_public_accounts([account(
+            clock,
+            clock_core::ClockAccountData {
+                block_id: 1,
+                timestamp: 1_000,
+            }
+            .to_bytes(),
+        )]);
     execute(
         &mut state,
         Actor::new(namespace_id, CURVE),
@@ -131,58 +168,84 @@ pub(super) fn base_state(namespace: &TestSigner, holders: &[AccountId]) -> (V03S
 
 pub(super) fn curve_call(
     state: &mut V03State,
-    actors: &[Actor],
     pool: AccountId,
     signer: &TestSigner,
     instruction: curve_core::Message,
 ) -> Result<(), lee::error::LeeError> {
-    curve_call_at(state, actors, pool, signer, instruction, 1_000)
+    curve_call_at(state, pool, signer, instruction, 1_000)
 }
 
 pub(super) fn curve_call_at(
     state: &mut V03State,
-    actors: &[Actor],
     pool: AccountId,
     signer: &TestSigner,
     instruction: curve_core::Message,
     inclusion_timestamp_ms: u64,
 ) -> Result<(), lee::error::LeeError> {
-    let signer_id = id(signer);
-    let receiver = Actor::new(signer_id, CURVE);
-    let mut grants = vec![receiver];
-    match &instruction {
-        curve_core::Message::CreatePool { defer_funding, .. } => {
-            grants.push(Actor::new(signer_id, AUTHORITY));
-            if !defer_funding {
-                grants.push(Actor::new(signer_id, TOKEN));
+    let saved =
+        curve_core::PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE))
+            .unwrap();
+    let sale = FactorySale {
+        namespace: saved.namespace,
+        factory_program_id: FACTORY,
+        curve_program_id: CURVE,
+        launch_salt: SALT,
+        collateral_definition: saved.token1_definition_id,
+    };
+    let trader = id(signer);
+    let call = match instruction {
+        curve_core::Message::SwapExactInput {
+            token_in,
+            membership,
+            amount_in,
+            min_amount_out,
+            now,
+        } => {
+            let terms = ExactInputTradeTerms {
+                amount_in,
+                min_amount_out,
+            };
+            if token_in == sale.collateral_definition {
+                build_buy_with_collateral_invocation(sale, trader, terms, membership, now)
+            } else {
+                assert_eq!(token_in, saved.token0_definition_id);
+                assert!(membership.is_none());
+                build_sell_invocation(sale, trader, terms, now)
             }
         }
-        curve_core::Message::ActivatePool { .. } => grants.extend([
-            Actor::new(signer_id, AUTHORITY),
-            Actor::new(signer_id, TOKEN),
-        ]),
-        curve_core::Message::ClosePool { .. }
-        | curve_core::Message::SetPaused { .. }
-        | curve_core::Message::WithdrawReserves { .. } => {
-            grants.push(Actor::new(signer_id, AUTHORITY));
+        curve_core::Message::SwapExactOutput {
+            token_in,
+            membership,
+            amount_out,
+            max_amount_in,
+            now,
+        } => {
+            let mut call = build_buy_invocation(
+                sale,
+                trader,
+                ExactOutputTradeTerms {
+                    amount_out,
+                    max_amount_in,
+                },
+                membership,
+                now,
+            );
+            // Keep the raw exact-output sell for the pause rejection case.
+            let curve_core::Message::Execute { instruction, .. } = &mut call.instruction else {
+                unreachable!();
+            };
+            let curve_core::Message::SwapExactOutput {
+                token_in: asset, ..
+            } = instruction.as_mut()
+            else {
+                unreachable!();
+            };
+            *asset = token_in;
+            call
         }
-        curve_core::Message::SwapExactInput { .. }
-        | curve_core::Message::SwapExactOutput { .. } => {
-            grants.push(Actor::new(signer_id, TOKEN));
-        }
-        _ => {}
-    }
-    execute_at(
-        state,
-        receiver,
-        declare(actors, &grants),
-        curve_core::Message::Execute {
-            pool,
-            instruction: Box::new(instruction),
-        },
-        &[signer],
-        inclusion_timestamp_ms,
-    )
+        _ => panic!("expected a curve trade"),
+    };
+    execute_invocation(state, &call, &[signer], inclusion_timestamp_ms)
 }
 
 pub(super) fn rejected_without_changes(
@@ -210,11 +273,27 @@ pub(super) fn id(key: &TestSigner) -> AccountId {
     key.account_id()
 }
 
-pub(super) fn initial_key(signer: &TestSigner) -> [u8; 33] {
-    borsh::to_vec(&signer.key_state(lee_core::account::Nonce(0)))
-        .unwrap()
-        .try_into()
-        .unwrap()
+pub(super) fn role_holder(state: &V03State, role: AccountId) -> AccountId {
+    lez_compat_core::authority::current_holder(
+        state.get_account_by_id(role).data.actor_state(AUTHORITY),
+    )
+    .unwrap()
+}
+
+pub(super) fn signed_role_call(
+    state: &mut V03State,
+    actors: &[Actor],
+    signer: &TestSigner,
+    instruction: lez_compat_core::authority::Message,
+) -> Result<(), lee::error::LeeError> {
+    let seat = Actor::new(id(signer), AUTHORITY);
+    execute(
+        state,
+        seat,
+        declare(actors, &[seat]),
+        instruction,
+        &[signer],
+    )
 }
 
 pub(super) fn declare(actors: &[Actor], grants: &[Actor]) -> Vec<(Actor, Authority)> {
@@ -244,6 +323,55 @@ pub(super) fn declare_mentions(mentions: &[wallet::AccountMention]) -> Vec<(Acto
             (mention.actor(), authority)
         })
         .collect()
+}
+
+pub(super) fn invocation_evidence(
+    state: &V03State,
+    mentions: &[wallet::AccountMention],
+) -> Vec<PublicAccountEvidence> {
+    mentions
+        .iter()
+        .filter(|mention| {
+            state
+                .get_account_by_id_ref(mention.actor().account_id)
+                .is_none()
+        })
+        .filter_map(|mention| match mention.identity {
+            wallet::AccountIdentity::PublicPda { program, seed } => {
+                Some(PublicAccountEvidence::Pda { program, seed })
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+pub(super) fn execute_invocation(
+    state: &mut V03State,
+    call: &PublicInvocation<impl borsh::BorshSerialize>,
+    signers: &[&TestSigner],
+    inclusion_timestamp_ms: u64,
+) -> Result<(), lee::error::LeeError> {
+    let mentions = call.account_mentions();
+    let nonces = signers
+        .iter()
+        .map(|signer| (id(signer), state.get_account_by_id(id(signer)).nonce))
+        .collect();
+    let message = Message::new(
+        call.destination,
+        call.message_bytes().unwrap(),
+        declare_mentions(&mentions),
+        nonces,
+        None,
+        invocation_evidence(state, &mentions),
+    );
+    let witnesses = witness_for_zone(&message, &state.zone(), signers);
+    state
+        .transition_from_public_transaction(
+            &PublicTransaction::new(message, witnesses),
+            1,
+            inclusion_timestamp_ms,
+        )
+        .map(|_| ())
 }
 
 pub(super) fn guest(variable: &str) -> Program {
@@ -336,9 +464,56 @@ pub(super) struct FactoryFixture {
     pub(super) factory: AccountId,
     pub(super) pool: AccountId,
     pub(super) definition: AccountId,
+    pub(super) collateral: AccountId,
+    evidence: Vec<PublicAccountEvidence>,
 }
 
 impl FactoryFixture {
+    pub(super) fn handoff_creator(&mut self, current: &TestSigner, next: &TestSigner) {
+        use lez_compat_core::authority::Message;
+
+        let role = factory_core::compute_curve_creator_role_pda(self.namespace, FACTORY, SALT);
+        signed_role_call(
+            &mut self.state,
+            &self.actors,
+            current,
+            Message::Nominate {
+                role,
+                next: id(next),
+            },
+        )
+        .unwrap();
+        signed_role_call(
+            &mut self.state,
+            &self.actors,
+            next,
+            Message::Accept {
+                role,
+                pda_seed: None,
+            },
+        )
+        .unwrap();
+    }
+
+    pub(super) fn include_holding(&mut self, owner: AccountId, definition: AccountId) {
+        self.actors
+            .extend([ata_actor(owner), holding(owner, definition)]);
+        self.evidence.push(PublicAccountEvidence::Pda {
+            program: ATA,
+            seed: curve_core::token_custody::holding_seed(owner, definition),
+        });
+    }
+
+    pub(super) fn sale(&self) -> FactorySale {
+        FactorySale {
+            namespace: self.namespace,
+            factory_program_id: FACTORY,
+            curve_program_id: CURVE,
+            launch_salt: SALT,
+            collateral_definition: self.collateral,
+        }
+    }
+
     pub(super) fn call(
         &mut self,
         signer: &TestSigner,
@@ -368,10 +543,7 @@ impl FactoryFixture {
             declare(&self.actors, &grants),
             command,
             &[signer],
-            vec![lee::PublicAccountEvidence::Pda {
-                program: FACTORY,
-                seed: factory_core::compute_factory_seed(self.namespace, SALT),
-            }],
+            self.evidence.clone(),
             self.inclusion_timestamp_ms,
         )
     }
@@ -379,47 +551,78 @@ impl FactoryFixture {
 
 pub(super) fn factory_fixture() -> FactoryFixture {
     let namespace = key(47);
-    let creator = key(48);
-    let successor = key(49);
-    let namespace_id = id(&namespace);
-    let (state, mut actors) = base_state(&namespace, &[id(&creator), id(&successor)]);
-    let factory = factory_core::compute_factory_pda(namespace_id, FACTORY, SALT);
-    let definition = factory_core::compute_definition_pda(namespace_id, FACTORY, SALT);
-    let pool = curve_core::compute_pool_pda(namespace_id, CURVE, definition, COLLATERAL, factory);
-    let mint = factory_core::compute_mint_pda(namespace_id, FACTORY, SALT);
-    let escrow = factory_core::compute_escrow_pda(namespace_id, FACTORY, SALT);
+    let holders = [id(&key(48)), id(&key(49))];
+    let (state, actors) = base_state(&namespace, &holders);
+    let mut state = state.with_programs_at(
+        [
+            (FACTORY, guest("LAUNCHPAD_FACTORY_ELF")),
+            (TOKEN, guest("LAUNCHPAD_UPSTREAM_TOKEN_ELF")),
+            (ATA, guest("LAUNCHPAD_ATA_ELF")),
+        ]
+        .map(|(address, program)| (address, program, true)),
+    );
+    let collateral = issue_collateral(&mut state, &holders.map(|owner| (owner, 1_000)));
+    curve_sale_fixture(state, actors, id(&namespace), collateral, &holders)
+}
+
+pub(super) fn curve_sale_fixture(
+    state: V03State,
+    mut actors: Vec<Actor>,
+    namespace: AccountId,
+    collateral: AccountId,
+    holders: &[AccountId],
+) -> FactoryFixture {
+    let factory = factory_core::compute_factory_pda(namespace, FACTORY, SALT);
+    let definition = factory_core::compute_definition_pda(namespace, FACTORY, SALT);
+    let pool = curve_core::compute_pool_pda(namespace, CURVE, definition, collateral, factory);
+    let mint = factory_core::compute_mint_pda(namespace, FACTORY, SALT);
+    let escrow = factory_core::compute_escrow_pda(namespace, FACTORY, SALT);
     actors.extend([
         Actor::new(factory, FACTORY),
         Actor::new(factory, CURVE),
-        Actor::new(factory, TOKEN),
-        Actor::new(definition, TOKEN),
-        Actor::new(mint, TOKEN),
-        Actor::new(escrow, TOKEN),
         Actor::new(pool, CURVE),
-        Actor::new(pool, TOKEN),
         Actor::new(
-            factory_core::compute_curve_creator_role_pda(namespace_id, FACTORY, SALT),
+            factory_core::compute_curve_creator_role_pda(namespace, FACTORY, SALT),
             AUTHORITY,
         ),
-        holding(mint, definition),
-        holding(escrow, definition),
-        holding(factory, definition),
-        holding(factory, COLLATERAL),
-        holding(pool, definition),
-        holding(pool, COLLATERAL),
-        holding(id(&creator), definition),
-        holding(id(&successor), definition),
+        token_actor(definition),
+        token_actor(collateral),
+        token_actor(mint),
+        ata_actor(ATA),
     ]);
-    FactoryFixture {
-        state: state.with_programs_at(
-            [(FACTORY, guest("LAUNCHPAD_FACTORY_ELF"))]
-                .map(|(address, program)| (address, program, true)),
-        ),
+    let mut fixture = FactoryFixture {
+        state,
         inclusion_timestamp_ms: 1_000,
         actors,
-        namespace: namespace_id,
+        namespace,
         factory,
         pool,
         definition,
+        collateral,
+        evidence: [
+            factory_core::compute_factory_seed(namespace, SALT),
+            factory_core::compute_curve_creator_role_seed(namespace, SALT),
+            factory_core::compute_definition_seed(namespace, SALT),
+            factory_core::compute_mint_seed(namespace, SALT),
+            factory_core::compute_escrow_seed(namespace, SALT),
+        ]
+        .map(|seed| PublicAccountEvidence::Pda {
+            program: FACTORY,
+            seed,
+        })
+        .into_iter()
+        .chain([PublicAccountEvidence::Pda {
+            program: CURVE,
+            seed: curve_core::compute_pool_pda_seed(namespace, definition, collateral, factory),
+        }])
+        .collect(),
+    };
+    fixture.include_holding(mint, definition);
+    fixture.include_holding(escrow, definition);
+    fixture.include_holding(TREASURY, collateral);
+    for owner in [factory, pool].into_iter().chain(holders.iter().copied()) {
+        fixture.include_holding(owner, definition);
+        fixture.include_holding(owner, collateral);
     }
+    fixture
 }

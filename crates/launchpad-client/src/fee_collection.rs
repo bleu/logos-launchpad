@@ -1,5 +1,8 @@
 use common::HashType;
-use curve_core::compute_config_pda;
+use curve_core::{
+    compute_config_pda,
+    token_custody::{ATA_PROGRAM_ACCOUNT_ID, ata_actor, token_actor},
+};
 use factory_core::{
     CreationStage, FactoryState, LbpCreationStage, LbpLaunchState, MAX_FEE_COLLECTION_SALES,
     Message, compute_factory_pda,
@@ -9,7 +12,7 @@ use lee_core::account::Actor;
 use wallet::WalletSequencerClient;
 
 use crate::curve::{read_curve_config, validate_factory_pool};
-use crate::invocation::{associated_token_account, invocation, token_actor};
+use crate::invocation::invocation;
 use crate::lbp::validate_lbp_factory_state;
 use crate::sale_info::load_lbp_pool;
 use crate::wallet_ops::read_actor_with_client;
@@ -68,13 +71,9 @@ pub async fn collect_fees(
         compute_config_pda(namespace, namespace_program),
         namespace_program,
     ));
+    actors.push(ata_actor(ATA_PROGRAM_ACCOUNT_ID));
     for &(pool, collateral) in &pools {
-        actors.extend([
-            pool,
-            token_actor(pool.account_id),
-            token_actor(associated_token_account(pool.account_id, collateral)),
-            token_actor(associated_token_account(config.treasury, collateral)),
-        ]);
+        actors.extend([pool, ata_actor(pool.account_id), token_actor(collateral)]);
     }
     let mut call = invocation(
         Actor::new(first, factory.account_id),
@@ -86,8 +85,10 @@ pub async fn collect_fees(
             sales: sales.to_vec(),
         },
     );
-    for (_, collateral) in pools {
-        call = call.with_holding(config.treasury, collateral);
+    for (pool, collateral) in pools {
+        call = call
+            .with_ata_holding(pool.account_id, collateral)
+            .with_ata_holding(config.treasury, collateral);
     }
     call.fee_payer = Some(fee_payer);
     let transaction_hash = submit_public_invocation(wallet, factory, call).await?;

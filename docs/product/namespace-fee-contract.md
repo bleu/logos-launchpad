@@ -9,16 +9,14 @@ Anyone can create a namespace with an administrator, fee rate and treasury. Each
 | Action | Authority |
 | --- | --- |
 | Change fee or treasury in separate operations | Current namespace administrator |
-| Transfer administration to a signing-key account | Current namespace administrator only; no successor consent |
-| Transfer administration to a PDA | Current namespace administrator, with PDA owner-program approval and a runtime seed grant |
+| Nominate a new holder or cancel a nomination | Current holder of that role |
+| Accept a nomination | Nominee, with a signature or a runtime seed grant from its deriving program |
 | Renounce administration permanently | Current administrator |
-| Create a sale or authorize manual payouts without an adapter | Sale creator role |
+| Create a sale or authorize manual payouts after a valid ending without an adapter | Sale creator role |
 | Execute a configured graduation hook | Anyone, after the selected ending condition |
 | Collect namespace fees | Anyone; payment goes to the current treasury |
 
-For a signing-key successor, the successor's public initial signing-key descriptor must match its address. It does not prove possession of the signing key. See [role authority](../adr/0006-namespaces-and-authority.md) for bootstrap and transfer rules.
-
-Namespace, creator and direct pool-owner roles remain separate. See [settlement routes](../adr/0020-settlement-and-graduation.md).
+The current holder keeps all rights until the nominee accepts. See [role authority](../adr/0006-namespaces-and-authority.md) for creation and handover rules.
 
 ## Funds
 

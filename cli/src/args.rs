@@ -46,19 +46,6 @@ impl Cli {
             };
             args.ending_policy().validate(start, args.end_timestamp)?;
         }
-        if let Command::TransferAuthority(args) = &self.command
-            && (args.from.is_private() || args.to.is_private())
-        {
-            return Err(launchpad_client::ClientError::UnsupportedPrivateAuthority.into());
-        }
-        if matches!(
-            self.command,
-            Command::CreateAuthority(_) | Command::TransferAuthority(_)
-        ) {
-            eyre::bail!(
-                "legacy NFT authority commands are unsupported; launch roles use role authority"
-            );
-        }
         let creator = match &self.command {
             Command::CreateSale(args) => Some(args.creator),
             _ => None,
@@ -95,8 +82,10 @@ pub(super) enum Command {
     PauseSale(SaleCreatorArgs),
     /// Resume trades on one factory sale, subject to its ending rules.
     ResumeSale(SaleCreatorArgs),
-    /// Transfer a funded curve sale to another signing account in the same wallet.
-    TransferCreator(TransferCreatorArgs),
+    /// Nominate a new creator for a funded curve sale or cancel the current nomination.
+    NominateCreator(NominateCreatorArgs),
+    /// Accept a funded curve sale's creator nomination with the nominee's signing key.
+    AcceptCreator(AcceptCreatorArgs),
     Withdraw(SaleCreatorArgs),
     /// Execute or retry one public post-close graduation stage.
     Graduate(GraduationArgs),
@@ -132,10 +121,6 @@ pub(super) enum Command {
     CollectFees(CollectFeesArgs),
     /// Initialize a namespace once, using its signing AccountId as administrator.
     Configure(ConfigArgs),
-    /// Unsupported legacy NFT command. Launch roles use role authority.
-    CreateAuthority(CreateAuthorityArgs),
-    /// Unsupported legacy NFT command. Launch roles use role authority.
-    TransferAuthority(TransferAuthorityArgs),
     NamespaceInfo(NamespaceReadArgs),
     /// Freeze trading across a namespace with its emergency authority.
     FreezeNamespace(NamespaceProgramArgs),
@@ -145,8 +130,10 @@ pub(super) enum Command {
     UpdateFee(UpdateFeeArgs),
     /// Change the account that receives namespace protocol fees.
     UpdateTreasury(UpdateTreasuryArgs),
-    /// Transfer namespace administration with the current administrator's signature.
-    TransferAdmin(TransferAdminArgs),
+    /// Nominate a namespace administrator or cancel the current nomination.
+    NominateAdmin(NominateAdminArgs),
+    /// Accept a namespace administrator nomination with the nominee's signing key.
+    AcceptAdmin(AcceptAdminArgs),
     /// Permanently remove the namespace administrator. The emergency role stays in place.
     RenounceAdmin(RenounceAdminArgs),
 }
@@ -197,29 +184,6 @@ pub(super) enum DistributionKind {
 }
 
 #[derive(Debug, Args)]
-pub(super) struct CreateAuthorityArgs {
-    #[arg(long)]
-    token_program_path: PathBuf,
-    #[arg(long, value_parser = parse_public_account_id)]
-    fee_payer: lee::AccountId,
-    #[arg(long)]
-    name: String,
-    #[arg(long)]
-    uri: String,
-}
-#[derive(Debug, Args)]
-pub(super) struct TransferAuthorityArgs {
-    #[arg(long)]
-    token_program_path: PathBuf,
-    #[arg(long, value_parser = parse_public_account_id)]
-    definition: lee::AccountId,
-    #[arg(long, value_parser = parse_account_location)]
-    from: AccountLocation,
-    #[arg(long, value_parser = parse_account_location)]
-    to: AccountLocation,
-}
-
-#[derive(Debug, Args)]
 pub(super) struct NamespaceReadArgs {
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) curve_program_account: lee::AccountId,
@@ -259,14 +223,54 @@ pub(super) struct UpdateTreasuryArgs {
 }
 
 #[derive(Debug, Args)]
-pub(super) struct TransferAdminArgs {
-    #[command(flatten)]
-    pub(super) authority: NamespaceAdminArgs,
+pub(super) struct NamespaceHandoverArgs {
+    /// Deployed Curve account used to derive the namespace administrator role.
     #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) new_admin: lee::AccountId,
-    /// New administrator's public initial signing key descriptor (66 hex characters).
-    #[arg(long, value_parser = parse_admin_initial_key)]
-    pub(super) new_admin_initial_key: [u8; 33],
+    pub(super) curve_program_account: lee::AccountId,
+    /// Trusted Role Authority guest binary.
+    #[arg(long)]
+    pub(super) role_authority_program_path: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct NominateAdminArgs {
+    #[command(flatten)]
+    pub(super) handover: NamespaceHandoverArgs,
+    /// Current administrator whose signing key authorizes this step.
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) admin: lee::AccountId,
+    #[command(flatten)]
+    pub(super) nomination: NominationArgs,
+}
+
+#[derive(Debug, Args)]
+#[command(group(clap::ArgGroup::new("nomination").required(true).args(["nominee", "cancel"])))]
+pub(super) struct NominationArgs {
+    /// Account to nominate. The current holder keeps the role until the nominee accepts.
+    #[arg(long, value_parser = parse_nominee)]
+    nominee: Option<lee::AccountId>,
+    /// Clear the current nomination without changing the role holder.
+    #[arg(long)]
+    cancel: bool,
+}
+
+impl NominationArgs {
+    pub(super) fn next(self) -> lee::AccountId {
+        if self.cancel {
+            lee::AccountId::default()
+        } else {
+            self.nominee.expect("clap requires --nominee or --cancel")
+        }
+    }
+}
+
+#[derive(Debug, Args)]
+pub(super) struct AcceptAdminArgs {
+    #[command(flatten)]
+    pub(super) handover: NamespaceHandoverArgs,
+    /// Nominated account whose signing key authorizes acceptance.
+    #[arg(long, value_parser = parse_nominee)]
+    pub(super) nominee: lee::AccountId,
 }
 
 #[derive(Debug, Args)]
@@ -757,17 +761,34 @@ pub(super) struct SaleCreatorArgs {
 }
 
 #[derive(Debug, Args)]
-pub(super) struct TransferCreatorArgs {
+pub(super) struct CreatorHandoverArgs {
     #[command(flatten)]
     pub(super) launch: LaunchArgs,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) factory_program_account: lee::AccountId,
+    /// Trusted Role Authority guest binary.
     #[arg(long)]
-    pub(super) authority_program_path: PathBuf,
+    pub(super) role_authority_program_path: PathBuf,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct NominateCreatorArgs {
+    #[command(flatten)]
+    pub(super) handover: CreatorHandoverArgs,
+    /// Current creator whose signing key authorizes this step.
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) creator: lee::AccountId,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) new_creator: lee::AccountId,
+    #[command(flatten)]
+    pub(super) nomination: NominationArgs,
+}
+
+#[derive(Debug, Args)]
+pub(super) struct AcceptCreatorArgs {
+    #[command(flatten)]
+    pub(super) handover: CreatorHandoverArgs,
+    /// Nominated account whose signing key authorizes acceptance.
+    #[arg(long, value_parser = parse_nominee)]
+    pub(super) nominee: lee::AccountId,
 }
 
 #[derive(Debug, Args)]
@@ -899,11 +920,12 @@ fn parse_allowlist_root(raw: &str) -> Result<[u8; 32], String> {
     Ok(root)
 }
 
-fn parse_admin_initial_key(raw: &str) -> Result<[u8; 33], String> {
-    let mut key = [0; 33];
-    hex::decode_to_slice(raw, &mut key)
-        .map_err(|_| "initial signing key descriptor must contain 66 hex characters".to_owned())?;
-    Ok(key)
+fn parse_nominee(raw: &str) -> Result<lee::AccountId, String> {
+    let account = parse_public_account_id(raw)?;
+    if account == lee::AccountId::default() {
+        return Err("the nominee must be a nonzero public account".to_owned());
+    }
+    Ok(account)
 }
 
 pub(super) fn parse_launch_salt(raw: &str) -> Result<[u8; 32], String> {

@@ -3,13 +3,14 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
+source verify/token-ata-fixtures.env
 export CURVE_EMERGENCY_AUTHORITY="$(< crates/curve-core/tests/fixtures/emergency-authority.hex)"
 
 check_destination() {
   local expected="$1"
   shift
   EXPECTED_LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT="$expected" cargo test -p curve-core --locked "$@" \
-    --test namespace_admin namespace_signer_creates_its_config_without_an_authority_nft -- --exact
+    --test namespace_admin namespace_signer_creates_its_config_and_admin_role -- --exact
 }
 
 check_invalid() {
@@ -24,7 +25,7 @@ check_invalid() {
   fi
 }
 
-default_address=7N9DTgzWP2o7PFW9EYHja9z39EdvnVoDWYqGC1g17a3C
+default_address=3YXat3BA73twQe8ZBrkRbzw3kL6cWs7YUdiu4Rhm9PuT
 export LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT="$(printf '%064x' 1)"
 check_destination "$default_address"
 check_destination 11111111111111111111111111111112 --features standalone-test

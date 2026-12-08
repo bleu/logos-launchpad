@@ -1,4 +1,7 @@
-use launchpad_client::{TOKEN_PROGRAM_ACCOUNT_ID, distribution::*};
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, ata_actor, holding_address, holding_seed, token_actor,
+};
+use launchpad_client::distribution::*;
 use lee_core::account::AccountId;
 fn id(n: u8) -> AccountId {
     AccountId::new([n; 32])
@@ -26,6 +29,9 @@ fn destination_admission_covers_holdings_and_never_grants_signatures() {
     };
     let call = admit_destinations(call, &config, custody, [id(30), id(31)]).unwrap();
     assert!(call.signer_grants().is_empty());
+    assert!(call.actors.contains(&ata_actor(ATA_PROGRAM_ACCOUNT_ID)));
+    assert!(call.actors.contains(&ata_actor(custody)));
+    assert!(!call.actors.contains(&ata_actor(id(80))));
     for (owner, asset) in [
         (id(80), id(30)),
         (id(81), id(30)),
@@ -33,14 +39,14 @@ fn destination_admission_covers_holdings_and_never_grants_signatures() {
         (custody, id(30)),
         (custody, id(31)),
     ] {
-        let address =
-            lez_compat_core::token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, asset);
-        assert!(call.actors.iter().any(|actor| actor.account_id == address
-            && actor.program_account_id == TOKEN_PROGRAM_ACCOUNT_ID));
-        assert!(call.pda_accounts.contains(&(
-            TOKEN_PROGRAM_ACCOUNT_ID,
-            lez_compat_core::token::holding_seed(owner, asset)
-        )));
+        assert!(
+            call.actors
+                .contains(&token_actor(holding_address(owner, asset)))
+        );
+        assert!(
+            call.pda_accounts
+                .contains(&(ATA_PROGRAM_ACCOUNT_ID, holding_seed(owner, asset)))
+        );
     }
     assert_eq!(
         Configuration::decode(&encode_configuration(&config).unwrap()).unwrap(),

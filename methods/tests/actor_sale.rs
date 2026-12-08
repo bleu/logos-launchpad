@@ -3,7 +3,11 @@ use curve_core::events::{
     PricingEngineV1, SaleEventKindV1, SaleEventV1, SettlementEffectV1, SettlementRouteV1,
     SettlementStepV1, TradeFormV1, WeightedPauseChanged,
 };
-use curve_core::{Message as CurveMessage, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID};
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address,
+    holding_seed, token, token_actor,
+};
+use curve_core::{Message as CurveMessage, PoolAccount};
 use lee::{
     AccountId, Actor, Authority, PublicTransaction, V03State,
     program::Program,
@@ -12,18 +16,18 @@ use lee::{
 };
 use lee_core::program::TransactionEvent;
 use lee_core::{account::Account, signing_key::KeyType};
-use lez_compat_core::token::{self, TokenKind, TokenState};
 use std::{borrow::Cow, collections::BTreeMap};
+use token::{TokenDefinition, TokenHolding, TokenState};
 
 const TEST_ZONE: [u8; 32] = [1; 32];
 const CURVE: AccountId = AccountId::new([7; 32]);
 const NAMESPACE: AccountId = AccountId::new([8; 32]);
-const OWNER: AccountId = AccountId::new([9; 32]);
 const LAUNCH: AccountId = AccountId::new([10; 32]);
 const COLLATERAL: AccountId = AccountId::new([11; 32]);
 const LBP: AccountId = AccountId::new([14; 32]);
 const TREASURY: AccountId = AccountId::new([15; 32]);
 const NEXT_TREASURY: AccountId = AccountId::new([16; 32]);
+const FACTORY: AccountId = AccountId::new([17; 32]);
 
 #[path = "actor_sale/allowlist.rs"]
 mod allowlist;

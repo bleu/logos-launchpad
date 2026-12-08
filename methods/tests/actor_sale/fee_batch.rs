@@ -75,7 +75,14 @@ fn fee_batch_collects_from_all_three_pricing_engines() {
 fn fee_batch_uses_the_current_treasury_for_fees_already_accrued() {
     let (mut state, sales) = fixed_and_weighted();
     let stale = fee_transaction(&state, &sales, TREASURY);
-    state = fixed_config(state, 100, NEXT_TREASURY, true);
+    let next_treasury = AccountId::new([29; 32]);
+    let next_holding = holding(next_treasury, COLLATERAL);
+    state = fixed_config(state, 100, next_treasury, true);
+    assert!(
+        state
+            .get_account_by_id_ref(next_holding.account_id)
+            .is_none()
+    );
 
     assert!(
         state
@@ -83,16 +90,20 @@ fn fee_batch_uses_the_current_treasury_for_fees_already_accrued() {
             .is_err()
     );
     assert_eq!(balance(&state, TREASURY, COLLATERAL), 0);
-    assert_eq!(balance(&state, NEXT_TREASURY, COLLATERAL), 0);
+    assert!(
+        state
+            .get_account_by_id_ref(next_holding.account_id)
+            .is_none()
+    );
     assert_eq!(fixed_pool(&state, sales[0].1.account_id).accrued_fees, 6);
     assert_eq!(fixed_pool(&state, sales[1].1.account_id).accrued_fees, 1);
 
-    let current = fee_transaction(&state, &sales, NEXT_TREASURY);
+    let current = fee_transaction(&state, &sales, next_treasury);
     state
         .transition_from_public_transaction(&current, 1, 150_000)
         .unwrap();
     assert_eq!(balance(&state, TREASURY, COLLATERAL), 0);
-    assert_eq!(balance(&state, NEXT_TREASURY, COLLATERAL), 7);
+    assert_eq!(balance(&state, next_treasury, COLLATERAL), 7);
 }
 
 #[test]
@@ -231,16 +242,18 @@ fn fee_transaction(
 ) -> PublicTransaction {
     let payer_key = fee_payer_key();
     let payer = public_account_id(&payer_key);
-    let root = Actor::new(sales[0].0, LBP_FACTORY_PROGRAM);
+    let root = Actor::new(sales[0].0, FACTORY);
     let mut actors = vec![
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
         holding(treasury, COLLATERAL),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        token_actor(COLLATERAL),
     ];
     for &(sale, pool) in sales {
         for actor in [
-            Actor::new(sale, LBP_FACTORY_PROGRAM),
+            Actor::new(sale, FACTORY),
             pool,
-            Actor::new(pool.account_id, TOKEN_PROGRAM_ACCOUNT_ID),
+            ata_actor(pool.account_id),
             holding(pool.account_id, COLLATERAL),
         ] {
             if !actors.contains(&actor) {
@@ -261,10 +274,7 @@ fn fee_transaction(
     .unwrap();
     message
         .admission_evidence
-        .push(lee::PublicAccountEvidence::Pda {
-            program: TOKEN_PROGRAM_ACCOUNT_ID,
-            seed: token::holding_seed(treasury, COLLATERAL),
-        });
+        .push(holding_evidence(treasury, COLLATERAL));
     let witnesses = test_witnesses(&message, &[&payer_key]);
     PublicTransaction::new(message, witnesses)
 }

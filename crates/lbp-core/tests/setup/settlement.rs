@@ -1,8 +1,10 @@
+use super::fixture::transfers;
 use super::fixture::{
-    config, exact_in, funded, holding, id, namespace_state, operation, prepare, reply, settle,
-    state_of,
+    config, exact_in, funded, handle, holding, id, namespace_state, operation, prepare, reply,
+    settle, state_of,
 };
-use lbp_core::{Message, handle};
+use curve_core::token_custody::{TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address};
+use lbp_core::Message;
 use lee_core::account::{AccountId, Actor};
 
 #[test]
@@ -15,23 +17,18 @@ fn sellout_settlement_collects_fees_and_pays_all_recorded_creator_proceeds() {
     let next = state_of(&response);
     assert!(next.settlement_progress.is_complete());
     assert_eq!((next.recorded_collateral, next.accrued_fees), (0, 0));
-    assert_eq!(response.sync_messages.len(), 2);
+    assert_eq!(response.sync_messages.len(), 4);
     for (call, recipient, amount) in [
-        (&response.sync_messages[0], id(43), 13),
-        (&response.sync_messages[1], id(60), 1_200),
+        (&response.sync_messages[1], id(43), 13),
+        (&response.sync_messages[3], id(60), 1_200),
     ] {
+        assert_eq!(call.to, ata_actor(input.receiver.account_id));
         assert_eq!(
-            call.to,
-            Actor::new(
-                input.receiver.account_id,
-                curve_core::TOKEN_PROGRAM_ACCOUNT_ID
-            )
-        );
-        assert_eq!(
-            borsh::from_slice::<lez_compat_core::token::Message>(&call.message).unwrap(),
-            lez_compat_core::token::Message::Transfer {
+            borsh::from_slice::<ata::Message>(&call.message).unwrap(),
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(42),
-                recipient,
+                to: holding_address(recipient, id(42)),
                 amount,
             }
         );
@@ -66,20 +63,15 @@ fn expiry_pays_unsold_inventory_to_creator_and_excludes_donations() {
     state.recorded_collateral = 4;
     state.accrued_fees = 1;
     let response = settle(&input, &state, 200, config(100, id(43), false), [22, 814]).unwrap();
-    assert_eq!(response.sync_messages.len(), 3);
-    let launch_payout = &response.sync_messages[1];
+    assert_eq!(response.sync_messages.len(), 6);
+    let launch_payout = &response.sync_messages[3];
+    assert_eq!(launch_payout.to, ata_actor(input.receiver.account_id));
     assert_eq!(
-        launch_payout.to,
-        Actor::new(
-            input.receiver.account_id,
-            curve_core::TOKEN_PROGRAM_ACCOUNT_ID
-        )
-    );
-    assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(&launch_payout.message).unwrap(),
-        lez_compat_core::token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&launch_payout.message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: id(41),
-            recipient: id(60),
+            to: holding_address(id(60), id(41)),
             amount: 797
         }
     );
@@ -95,11 +87,11 @@ fn expiry_pays_unsold_inventory_to_creator_and_excludes_donations() {
         .collect()
     );
     assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(&response.sync_messages[2].message)
-            .unwrap(),
-        lez_compat_core::token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&response.sync_messages[5].message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: id(42),
-            recipient: id(60),
+            to: holding_address(id(60), id(42)),
             amount: 4
         }
     );
@@ -219,15 +211,13 @@ fn prior_fee_collection_preserves_proceeds_and_leaves_collected_self_treasury_fe
             [balance_after_collection, 17],
         )
         .unwrap();
-        assert_eq!(response.sync_messages.len(), 1);
+        assert_eq!(response.sync_messages.len(), 2);
         assert_eq!(
-            borsh::from_slice::<lez_compat_core::token::Message>(
-                &response.sync_messages[0].message
-            )
-            .unwrap(),
-            lez_compat_core::token::Message::Transfer {
+            borsh::from_slice::<ata::Message>(&response.sync_messages[1].message).unwrap(),
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(42),
-                recipient: id(60),
+                to: holding_address(id(60), id(42)),
                 amount: 1_200
             }
         );
@@ -302,23 +292,21 @@ fn terminal_fees_use_the_current_treasury_without_repricing_proceeds_while_froze
             [1_230, 17],
         )
         .unwrap();
-        let calls: Vec<lez_compat_core::token::Message> = response
-            .sync_messages
-            .iter()
-            .map(|call| borsh::from_slice(&call.message).unwrap())
-            .collect();
-        let creator_payout = lez_compat_core::token::Message::Transfer {
+        let calls: Vec<ata::Message> = transfers(&response);
+        let creator_payout = ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: id(42),
-            recipient: id(60),
+            to: holding_address(id(60), id(42)),
             amount: 1_200,
         };
         let expected = if treasury == input.receiver.account_id {
             vec![creator_payout]
         } else {
             vec![
-                lez_compat_core::token::Message::Transfer {
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition: id(42),
-                    recipient: id(70),
+                    to: holding_address(id(70), id(42)),
                     amount: 13,
                 },
                 creator_payout,
@@ -348,8 +336,8 @@ fn settlement_callbacks_require_the_saved_namespace_and_canonical_vaults() {
     let mut response = handle(&input).unwrap();
     for (step, bytes) in [
         config(100, id(43), false),
-        holding(input.receiver.account_id, id(42), 0),
-        holding(input.receiver.account_id, id(41), 800),
+        holding(id(42), 0),
+        holding(id(41), 800),
     ]
     .into_iter()
     .enumerate()
@@ -376,7 +364,7 @@ fn settlement_callbacks_require_the_saved_namespace_and_canonical_vaults() {
             namespace.namespace = id(99);
             borsh::to_vec(&namespace).unwrap()
         } else {
-            holding(id(99), id(99), 800)
+            holding(id(99), 800)
         };
         assert!(handle(&reply(&input, &response, source, invalid)).is_err());
         response = handle(&input).unwrap();
@@ -450,7 +438,6 @@ fn fixed_selected_ending_separates_empty_inventory_from_scheduled_close() {
 #[test]
 fn fixed_atomic_settlement_records_accounted_balances_once() {
     use lbp_core::SettlementProgress;
-    use lez_compat_core::token::Message as TokenMessage;
     let (input, original) = funded();
     for (proceeds, fees, inventory) in [(0, 0, 800), (0, 1, 800), (4, 1, 797), (4, 0, 0), (0, 0, 0)]
     {
@@ -482,34 +469,30 @@ fn fixed_atomic_settlement_records_accounted_balances_once() {
         );
         let mut calls = vec![];
         if fees != 0 {
-            calls.push(TokenMessage::Transfer {
+            calls.push(ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(42),
-                recipient: id(43),
+                to: holding_address(id(43), id(42)),
                 amount: fees,
             });
         }
         if inventory != 0 {
-            calls.push(TokenMessage::Transfer {
+            calls.push(ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(41),
-                recipient: id(60),
+                to: holding_address(id(60), id(41)),
                 amount: inventory,
             });
         }
         if proceeds != 0 {
-            calls.push(TokenMessage::Transfer {
+            calls.push(ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(42),
-                recipient: id(60),
+                to: holding_address(id(60), id(42)),
                 amount: proceeds,
             });
         }
-        assert_eq!(
-            response
-                .sync_messages
-                .iter()
-                .map(|call| borsh::from_slice::<TokenMessage>(&call.message).unwrap())
-                .collect::<Vec<_>>(),
-            calls
-        );
+        assert_eq!(transfers(&response), calls);
         let retry = settle(&input, &expected, 0, config(0, id(70), false), [0, 0]).unwrap();
         assert_eq!(retry.post_state, response.post_state);
         assert!(retry.sync_messages.is_empty());
@@ -573,8 +556,8 @@ fn receipt_settlement_requires_saved_namespace_and_canonical_vault_replies() {
     let mut response = handle(&input).unwrap();
     for (step, bytes) in [
         config(100, id(43), false),
-        holding(input.receiver.account_id, id(42), 1000),
-        holding(input.receiver.account_id, id(41), 900),
+        holding(id(42), 1000),
+        holding(id(41), 900),
     ]
     .into_iter()
     .enumerate()
@@ -591,11 +574,8 @@ fn receipt_settlement_requires_saved_namespace_and_canonical_vault_replies() {
             assert_eq!(handle(&wrong).err(), Some(lbp_core::Error::Unauthorized));
         }
         if step > 0 {
-            for (owner, definition) in [
-                (id(99), if step == 1 { id(42) } else { id(41) }),
-                (input.receiver.account_id, id(99)),
-            ] {
-                let wrong = reply(&input, &response, source, holding(owner, definition, 1000));
+            for invalid in [holding(id(99), 1000), vec![0xff]] {
+                let wrong = reply(&input, &response, source, invalid);
                 assert_eq!(
                     handle(&wrong).err(),
                     Some(lbp_core::Error::InvalidDefinition)

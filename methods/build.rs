@@ -2,6 +2,9 @@
 
 fn main() {
     println!("cargo:rerun-if-env-changed=CURVE_EMERGENCY_AUTHORITY");
+    println!("cargo:rerun-if-env-changed=LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT");
+    println!("cargo:rerun-if-env-changed=LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT");
+    println!("cargo:rerun-if-env-changed=LAUNCHPAD_ATA_PROGRAM_ACCOUNT");
     if cfg!(feature = "standalone-test") {
         println!("cargo:rerun-if-env-changed=LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT");
         let mut guest = risc0_build::GuestOptions::default();

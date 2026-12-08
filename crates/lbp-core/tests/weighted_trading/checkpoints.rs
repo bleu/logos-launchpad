@@ -1,7 +1,7 @@
 use super::fixture::{
-    checkpoint_events, config, funded, id, operation_at, prepared, state_of, weight,
+    checkpoint_events, config, funded, handle, id, operation_at, prepared, state_of, weight,
 };
-use lbp_core::{Message, compute_pool_pda, handle};
+use lbp_core::{Message, compute_pool_pda};
 use lee_core::account::{AccountId, Actor};
 use lee_core::program::{PdaSeed, ReceiveInput};
 use weighted_math_core::{calc_in_given_out, interpolate_weight};

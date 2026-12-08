@@ -1,18 +1,21 @@
+use super::fixture::ata_transfers;
 use super::fixture::{
-    HOLDER, OWNER, TOKEN0, TOKEN1, answer_reads, create_message, create_request, event_kinds,
-    namespace, pool_id, pool_state, start,
+    HOLDER, TOKEN0, TOKEN1, answer_reads, create_message, create_request, event_kinds, handle,
+    namespace, owner, pool_id, pool_state, start,
 };
-use crate::{Config, Message, PoolAccount, handle};
+use crate::token_custody::ata;
+use crate::{Config, Message, PoolAccount};
 use lee_core::account::ActorState;
 
 #[test]
 fn creation_events_separate_preparation_from_activation() {
     use crate::events::{EventPoliciesV1, SaleEventKindV1};
-    for deferred in [false, true] {
-        let pending = handle(&create_request(create_message(deferred))).unwrap();
-        let created = answer_reads(pending, &pool_state(), namespace(), [0, 0]).unwrap();
-        let prepared = SaleEventKindV1::Prepared {
-            owner: *OWNER.value(),
+    let pending = handle(&create_request(create_message())).unwrap();
+    let created = answer_reads(pending, &pool_state(), namespace(), [0, 0]).unwrap();
+    assert_eq!(
+        event_kinds(&created),
+        vec![SaleEventKindV1::Prepared {
+            owner: *owner().value(),
             token0_definition: *TOKEN0.value(),
             token1_definition: *TOKEN1.value(),
             reserve0: 800,
@@ -22,37 +25,29 @@ fn creation_events_separate_preparation_from_activation() {
                 pause: crate::PausePolicy::Disabled,
                 sell_fee_bps: 0,
             },
-        };
-        let activated = SaleEventKindV1::Activated {
+        }]
+    );
+    let state = PoolAccount::decode(created.post_state.as_ref().unwrap()).unwrap();
+    assert!(!state.closure_observed);
+    let response = answer_reads(
+        start(&state, Message::ActivatePool { now: 1 }).unwrap(),
+        &state,
+        namespace(),
+        [800, 25],
+    )
+    .unwrap();
+    assert_eq!(
+        event_kinds(&response),
+        vec![SaleEventKindV1::Activated {
             reserve0: 800,
             reserve1: 25,
             collateral_seed: 0,
-        };
-        assert_eq!(
-            event_kinds(&created),
-            if deferred {
-                vec![prepared]
-            } else {
-                vec![prepared, activated.clone()]
-            }
-        );
-        let state = PoolAccount::decode(created.post_state.as_ref().unwrap()).unwrap();
-        assert!(!state.closure_observed);
-        if deferred {
-            let response = answer_reads(
-                start(&state, Message::ActivatePool { now: 1 }).unwrap(),
-                &state,
-                namespace(),
-                [0, 0],
-            )
-            .unwrap();
-            assert_eq!(event_kinds(&response), vec![activated]);
-        }
-    }
+        }]
+    );
 }
 
 #[test]
-fn trade_events_copy_quotes_and_actual_direct_pool_definitions() {
+fn trade_events_copy_quotes_and_pool_token_definitions() {
     use crate::events::{SaleEventKindV1, TradeFormV1};
     let state = pool_state();
     for (side, definition, output, form) in [
@@ -204,28 +199,29 @@ fn fee_events_distinguish_liability_from_self_transfer_and_skip_zero_retry() {
 }
 
 #[test]
-fn manual_close_is_stored_once_and_withdrawal_reports_reserve_effects() {
+fn scheduled_close_is_stored_once_and_withdrawal_reports_reserve_effects() {
     use crate::events::{
         ClosureReasonV1, EventTimeBoundsV1, PayoutPurposeV1, SaleEventKindV1, SettlementEffectV1,
         SettlementStepV1,
     };
-    let state = pool_state();
+    let mut state = pool_state();
+    state.funded = false;
     let response = answer_reads(
-        start(&state, Message::ClosePool { now: 1 }).unwrap(),
+        start(&state, Message::ActivatePool { now: 42 }).unwrap(),
         &state,
         namespace(),
         [800, 100],
     )
     .unwrap();
     assert_eq!(
-        event_kinds(&response),
-        vec![SaleEventKindV1::Closed {
-            reason: ClosureReasonV1::Manual,
+        event_kinds(&response)[1],
+        SaleEventKindV1::Closed {
+            reason: ClosureReasonV1::ScheduledEnd { timestamp: 42 },
             inclusion_bounds: EventTimeBoundsV1 {
-                at_least: None,
-                before: Some(42)
+                at_least: Some(42),
+                before: None
             },
-        }]
+        }
     );
     let closed = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert!(closed.closure_observed);
@@ -245,7 +241,7 @@ fn manual_close_is_stored_once_and_withdrawal_reports_reserve_effects() {
                 .into_iter()
                 .map(|(definition, amount)| SettlementEffectV1::Payout {
                     definition: *definition.value(),
-                    recipient: *HOLDER.value(),
+                    recipient: *owner().value(),
                     purpose: PayoutPurposeV1::Reserve,
                     liability_discharged: amount,
                     tokens_transferred: amount,
@@ -433,20 +429,16 @@ fn retained_sell_event_and_transfers_keep_collateral_in_reserves() {
             ..
         }]
     ));
-    let transfers: Vec<lez_compat_core::token::Message> = response
-        .sync_messages
-        .iter()
-        .map(|call| borsh::from_slice(&call.message).unwrap())
-        .collect();
+    let transfers = ata_transfers(&response);
     assert!(matches!(
         transfers.as_slice(),
         [
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
                 definition: TOKEN0,
                 amount: 250,
                 ..
             },
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
                 definition: TOKEN1,
                 amount: 18,
                 ..

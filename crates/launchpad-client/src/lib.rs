@@ -28,14 +28,14 @@ pub mod distribution;
 pub use curve::{
     CreateSaleRequest, build_buy_invocation, build_buy_with_collateral_invocation,
     build_claim_creator_allocation_invocation, build_collect_fees_invocation,
-    build_create_sale_invocation, build_sell_invocation, build_set_curve_paused_invocation,
-    build_set_factory_paused_invocation, build_withdraw_factory_proceeds_invocation,
-    curve_buy_policy, load_curve_config, load_factory_pool, load_factory_state,
-    prepare_buy_invocation, prepare_buy_with_collateral_invocation, prepare_sell_invocation,
+    build_create_sale_invocation, build_sell_invocation, build_set_factory_paused_invocation,
+    build_withdraw_factory_proceeds_invocation, curve_buy_policy, load_curve_config,
+    load_factory_pool, load_factory_state, prepare_buy_invocation,
+    prepare_buy_with_collateral_invocation, prepare_sell_invocation,
 };
+pub use curve_core::token_custody::{ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID};
 pub use curve_core::{
-    AllowlistPolicy, BuyPolicy, EndingPolicy, MembershipPath, PausePolicy,
-    TOKEN_PROGRAM_ACCOUNT_ID, TradeControl,
+    AllowlistPolicy, BuyPolicy, EndingPolicy, MembershipPath, PausePolicy, TradeControl,
 };
 pub use error::{ClientError, Result};
 pub use factory_core::{
@@ -53,7 +53,9 @@ pub use graduation::{
     GraduationReceipt, GraduationRequest, GraduationStage, GraduationTarget,
     build_graduation_invocation, graduate,
 };
-pub use invocation::PublicInvocation;
+pub use invocation::{
+    PublicInvocation, build_accept_role_invocation, build_nominate_role_invocation,
+};
 pub use lbp::{
     build_create_fixed_price_invocation, build_create_weighted_invocation,
     build_fixed_price_buy_invocation, build_fixed_price_buy_with_collateral_invocation,
@@ -63,14 +65,18 @@ pub use lbp::{
     build_weighted_sell_invocation, lbp_buy_policy,
 };
 pub use lifecycle::{
-    FactorySession, LbpCreateRequest, LifecycleReceipt, build_transfer_creator_invocation,
+    CreatorHandoverAction, FactorySession, LbpCreateRequest, LifecycleReceipt,
     claim_creator_allocation, create_lbp_sale, next_creation_invocation, set_sale_paused,
-    transfer_creator, withdraw_factory_proceeds,
+    submit_creator_handover, withdraw_factory_proceeds,
 };
-pub use namespace::{NamespaceAction, NamespaceReceipt, submit_namespace_action};
+pub use namespace::{
+    AdminHandover, NamespaceAction, NamespaceHandoverAction, NamespaceReceipt,
+    submit_namespace_action, submit_namespace_handover,
+};
 pub use namespace_builders::{
-    build_initialize_namespace_invocation, build_renounce_admin_invocation,
-    build_transfer_admin_invocation, build_update_fee_invocation, build_update_treasury_invocation,
+    build_accept_admin_invocation, build_initialize_namespace_invocation,
+    build_nominate_admin_invocation, build_renounce_admin_invocation, build_update_fee_invocation,
+    build_update_treasury_invocation,
 };
 pub use quotes::{quote_buy, quote_buy_with_collateral, quote_lbp_trade, quote_sell};
 pub use sale_info::{
@@ -89,10 +95,8 @@ pub use types::{
 
 pub use wallet_ops::{
     LaunchpadWallet, PrivateBuyReceipt, PrivateBuyRequest, PrivateBuyRoute, PrivateInstruction,
-    build_create_authority_invocation, build_private_authority_instruction,
-    build_transfer_authority_invocation, load_authority_identity, load_clock_block_id,
-    submit_private_authority, submit_private_buy, submit_public_invocation, transfer_authority,
-    validate_private_buy_request,
+    build_private_authority_instruction, load_clock_block_id, submit_private_authority,
+    submit_private_buy, submit_public_invocation, validate_private_buy_request,
 };
 pub use write_transport::{PublicWriteWallet, WriteTransport};
 

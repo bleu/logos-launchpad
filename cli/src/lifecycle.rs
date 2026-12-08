@@ -2,13 +2,14 @@ use std::io::Write;
 
 use eyre::Result;
 use launchpad_client::{
-    BuyPolicy, CreateSaleRequest, FactorySale, LbpCreateRequest, PublicWriteWallet, SaleSelection,
+    BuyPolicy, CreateSaleRequest, CreatorHandoverAction, FactorySale, LbpCreateRequest,
+    PublicWriteWallet, SaleSelection,
 };
 use wallet::WalletSequencerClient;
 
 use super::{
     allowlist::creation_policy,
-    args::{CollectFeesArgs, CreateSaleArgs, GraduationArgs, SaleCreatorArgs, TransferCreatorArgs},
+    args::{CollectFeesArgs, CreateSaleArgs, CreatorHandoverArgs, GraduationArgs, SaleCreatorArgs},
     current_time,
     distribution::read_distribution_configuration,
     load_deployment,
@@ -126,22 +127,22 @@ pub(super) async fn set_sale_paused<C: WalletSequencerClient>(
     Ok(WriteSuccess::single(hash, Some(salt)))
 }
 
-pub(super) async fn transfer_creator<C: WalletSequencerClient>(
+pub(super) async fn creator_handover<C: WalletSequencerClient>(
     namespace: lee::AccountId,
-    args: TransferCreatorArgs,
+    args: CreatorHandoverArgs,
+    action: CreatorHandoverAction,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
 ) -> Result<WriteSuccess> {
-    let authority_image = launchpad_client::load_program(&args.authority_program_path)?;
+    let authority_image = launchpad_client::load_program(&args.role_authority_program_path)?;
     let wallet = open_wallet()?;
     let salt = args.launch.launch_salt;
-    let hash = launchpad_client::transfer_creator(
+    let hash = launchpad_client::submit_creator_handover(
         &wallet,
         args.factory_program_account,
         namespace,
         salt,
         &authority_image,
-        args.creator,
-        args.new_creator,
+        action,
     )
     .await?;
     Ok(WriteSuccess::single(hash, Some(salt)))

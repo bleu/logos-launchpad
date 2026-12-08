@@ -4,19 +4,21 @@ use factory_core::{
     CreationStage, CreatorAllocationRelease, FactoryState, FixedPriceInputs, LbpCreationStage,
     Message as FactoryInstruction, SaleStart, WeightedInputs, compute_factory_pda,
 };
-use lee::AccountId;
+use lee::{AccountId, program::Program};
 use wallet::WalletSequencerClient;
 
 use crate::curve::{factory_pool_addresses, validate_factory_pool, validate_factory_state};
 use crate::invocation::authority_actor;
 use crate::lbp::{fixed_price_sale, lbp_addresses, weighted_sale};
 use crate::sale_info::{SavedFactorySale, load_funded_sale};
+use crate::wallet_ops::submit_pinned_invocation;
 use crate::{
     AccountLocation, ClientError, CreateSaleRequest, EndingPolicy, FactorySale, ProgramHandle,
     PublicInvocation, PublicWriteWallet, Result, SaleInfo, SaleSelection,
-    build_create_fixed_price_invocation, build_create_sale_invocation,
-    build_create_weighted_invocation, build_withdraw_factory_proceeds_invocation,
-    load_curve_config, load_factory_pool, load_sale_info, submit_public_invocation,
+    build_accept_role_invocation, build_create_fixed_price_invocation,
+    build_create_sale_invocation, build_create_weighted_invocation, build_nominate_role_invocation,
+    build_withdraw_factory_proceeds_invocation, load_curve_config, load_factory_pool,
+    load_sale_info, submit_public_invocation,
 };
 
 impl SaleSelection {
@@ -216,49 +218,41 @@ async fn validate_creator(
     Ok(())
 }
 
-/// Build a transfer of the saved curve creator role. Both holders must sign.
-pub fn build_transfer_creator_invocation(
-    state: &FactoryState,
-    creator: AccountId,
-    successor: AccountId,
-) -> Result<PublicInvocation<lez_compat_core::authority::Message>> {
-    if creator == successor {
-        return Err(ClientError::SameAuthoritySourceAndDestination);
-    }
-    let current = authority_actor(creator);
-    let next = authority_actor(successor);
-    Ok(crate::invocation::invocation(
-        current,
-        vec![authority_actor(state.creator_role_id), next],
-        vec![current, next],
-        lez_compat_core::authority::Message::Transfer {
-            role: state.creator_role_id,
-            successor,
-        },
-    ))
+#[derive(Debug, Clone, Copy)]
+pub enum CreatorHandoverAction {
+    /// Signed by the current creator. An all-zero `next` cancels the nomination.
+    Nominate { creator: AccountId, next: AccountId },
+    /// Signed by the nominee.
+    Accept { nominee: AccountId },
 }
 
-/// Transfer a funded curve sale's creator role between two accounts in the wallet.
-pub async fn transfer_creator(
+/// Submit one creator handover step for a funded bonding-curve sale.
+pub async fn submit_creator_handover(
     wallet: &PublicWriteWallet<impl WalletSequencerClient>,
     factory_program: AccountId,
     namespace: AccountId,
     launch_salt: [u8; 32],
-    authority_image: &lee::program::Program,
-    creator: AccountId,
-    successor: AccountId,
+    authority_image: &Program,
+    action: CreatorHandoverAction,
 ) -> Result<HashType> {
     let SavedFactorySale::Curve(_, state) =
         load_funded_sale(wallet.client(), namespace, factory_program, launch_salt).await?
     else {
         return Err(ClientError::SaleEngineMismatch);
     };
-    let call = build_transfer_creator_invocation(&state, creator, successor)?;
-    validate_creator(wallet, state.creator_role_id, creator).await?;
-    wallet
-        .get_account_initial_key(successor)
-        .ok_or(ClientError::PublicSigningKeyUnavailable(successor))?;
-    crate::wallet_ops::submit_pinned_invocation(
+    let call = match action {
+        CreatorHandoverAction::Nominate { creator, next } => {
+            validate_creator(wallet, state.creator_role_id, creator).await?;
+            build_nominate_role_invocation(state.creator_role_id, creator, next)
+        }
+        CreatorHandoverAction::Accept { nominee } => {
+            wallet
+                .get_account_initial_key(nominee)
+                .ok_or(ClientError::PublicSigningKeyUnavailable(nominee))?;
+            build_accept_role_invocation(state.creator_role_id, nominee)
+        }
+    };
+    submit_pinned_invocation(
         wallet,
         curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
         authority_image.id(),
@@ -360,24 +354,14 @@ pub async fn withdraw_factory_proceeds(
                     FactoryInstruction::WithdrawWeightedProceeds { creator }
                 }
             };
-            let mut call = crate::lbp::lbp_setup_invocation(
+            let call = crate::lbp::lbp_setup_invocation(
                 sale,
                 creator,
                 vec![authority_actor(creator)],
                 instruction,
-            );
-            let treasury_holding = crate::invocation::token_actor(
-                crate::invocation::associated_token_account(treasury, sale.collateral_definition),
-            );
-            if !call.actors.contains(&treasury_holding) {
-                call.actors.push(treasury_holding);
-            }
-            let hash = submit_public_invocation(
-                wallet,
-                factory,
-                call.with_holding(treasury, sale.collateral_definition),
             )
-            .await?;
+            .with_ata_holding(treasury, sale.collateral_definition);
+            let hash = submit_public_invocation(wallet, factory, call).await?;
             Ok(LifecycleReceipt {
                 transaction_hashes: vec![hash],
                 authority_holders: vec![creator],

@@ -1,3 +1,4 @@
+use curve_core::token_custody::{ata_actor, token, token_actor};
 use factory_core::{LbpCreationStage, Message};
 use lee_core::{
     account::Actor,
@@ -58,7 +59,7 @@ impl Creation {
         };
         assert!(read.grants.is_empty());
         let role_actor = Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID);
-        let token_actor = Actor::new(creator, factory_core::TOKEN_PROGRAM_ACCOUNT_ID);
+        let funding_actor = ata_actor(creator);
         let role_grants: std::collections::BTreeSet<_> =
             input.grants.get(&role_actor).copied().into_iter().collect();
         assert_eq!(mint.to, input.receiver);
@@ -84,7 +85,7 @@ impl Creation {
                     ..
                 }
             ) {
-                grants.extend(input.grants.get(&token_actor).copied());
+                grants.extend(input.grants.get(&funding_actor).copied());
             }
             assert_eq!(call.grants, grants);
         }
@@ -110,7 +111,42 @@ impl Creation {
     }
 
     pub fn finish_mint(&self, ready: &Response) -> Response {
-        Self::finish_call(self.factory, &self.mint, ready).unwrap()
+        let mut response = Self::finish_call(self.factory, &self.mint, ready).unwrap();
+        let request = response.sync_messages.last().unwrap();
+        if matches!(
+            borsh::from_slice(&request.message),
+            Ok(token::Message::LendInitialHoldingGrant { .. })
+        ) {
+            let issued =
+                factory_core::handle(&Self::holding_grant_reply(self.factory, &response)).unwrap();
+            response.validity = response.validity.intersect(issued.validity).unwrap();
+            response.sync_messages.extend(issued.sync_messages);
+            response.events.extend(issued.events);
+            response.post_state = issued.post_state.or(response.post_state);
+        }
+        response
+    }
+
+    pub fn holding_grant_reply(factory: Actor, response: &Response) -> ReceiveInput {
+        use lee_core::account::AccountId;
+
+        let request = response.sync_messages.last().unwrap();
+        let token::Message::LendInitialHoldingGrant { seed } =
+            borsh::from_slice(&request.message).unwrap()
+        else {
+            panic!("expected raw mint holding grant request");
+        };
+        let holding = AccountId::for_public_pda(&factory.program_account_id, &seed);
+        assert_eq!(request.to, token_actor(holding));
+        assert_eq!(request.pda_seeds, [seed].into_iter().collect());
+        assert!(request.grants.is_empty());
+        ReceiveInput {
+            receiver: factory,
+            from: Some(request.to),
+            grants: [request.to].into(),
+            pre_state: response.post_state.clone().unwrap(),
+            message: borsh::to_vec(&token::InitialHoldingGrant { holding }).unwrap(),
+        }
     }
 
     pub fn finish_call(

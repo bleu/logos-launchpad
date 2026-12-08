@@ -20,10 +20,13 @@ export CURVE_EMERGENCY_AUTHORITY="$(< crates/curve-core/tests/fixtures/emergency
 
 The built guest contains that selection; transaction callers cannot replace it. See [ADR 0028](../adr/0028-token-custody-and-freeze.md).
 
+Application builds require separate `LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT` and `LAUNCHPAD_ATA_PROGRAM_ACCOUNT` pins. For a manual local build, run `source verify/token-ata-fixtures.env`. Curve and LBP guest builds also require `LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT`. Use nonzero 64-digit hex account addresses with no prefix. Use the actual program accounts for [public deployment](public-testnet-deploy.md#deployment-stages). The [local namespace check](local-node-checks.md#configure-a-namespace) uses the Factory test address.
+
 | Workspace | Contents | Command from the repository root |
 | --- | --- | --- |
 | Root `Cargo.toml` | Curve math, pool, handlers, client and CLI | `cargo +1.98.1 test --workspace --locked` |
-| `packages/lez-compat/` | Temporary token, ATA and role-authority support | See the [development base guide](../../packages/lez-compat/README.md) |
+| `packages/lez-compat/` | Temporary role authority, clock helpers and IDL tools | See the [development base guide](../../packages/lez-compat/README.md) |
+| `third-party/lez-programs/` | Vendored fungible Token and ATA handlers and guests | See the [vendor notes](../../third-party/lez-programs/README.md) |
 | `packages/weighted-math/` | Independent kernel, harness and numerical fixtures | `cargo +1.98.1 test --manifest-path packages/weighted-math/Cargo.toml --workspace --locked` |
 | Launchpad core workspaces | Separate logic and native adapter workspaces | See the [package README](../../packages/launchpad/README.md) |
 | `methods/guest/` | Application actor guest entry points | `RISC0_BUILD_LOCKED=1 cargo +1.98.1 build --manifest-path methods/Cargo.toml --release --locked` |
@@ -42,7 +45,7 @@ bash verify/check-builds.sh --execution
 bash verify/check-idl.sh
 ```
 
-The build script selects locked host/client/CLI tests, application and compatibility guest builds, weighted-math checks, math guest parity and release-overflow checks. It checks that lockfiles stay unchanged. The old `--actor` flag is an alias for the same platform, not a separate foundation-only lane.
+The build script runs locked host and guest checks and verifies that lockfiles stay unchanged. `check-builds.sh` and `check-weighted-clock.sh` select the local factory, Token and ATA accounts for tests. Do not use these accounts for release builds. For `check-builds.sh --release`, supply the three deployment accounts.
 
 `check-pins.sh` checks application and compatibility dependencies against the selected actor revision. `generate-idl.sh` generates the actor schemas from Rust declarations. `check-idl.sh` checks drift and Borsh wire fixtures. The application schema is [`idl/launchpad.json`](../../idl/launchpad.json); the compatibility schema is separate. The application schema includes serialized private types. Schema `imports` lists parent modules to search when a type is not defined in the current module. The old SPEL instruction schemas are not supported. Regenerate after changing message types; do not edit generated output by hand.
 
@@ -56,9 +59,7 @@ Run upstream private-route probes by hand only when evaluating a candidate depen
 
 ## CLI namespace administration
 
-For `transfer-admin`, pass the successor address with `--new-admin`. Pass its public initial signing-key descriptor with `--new-admin-initial-key` as 66 hex characters (33 bytes). Use the initial descriptor even if the signing key has rotated.
-
-The current namespace administrator authorizes the transfer. The successor does not need to sign or be in the local wallet. See [ADR 0006](../adr/0006-namespaces-and-authority.md) for what the descriptor check proves.
+The current administrator signs `nominate-admin --admin <ID> --nominee <ID>`. Use `--cancel` in place of `--nominee` to clear the nomination. The nominee signs `accept-admin --nominee <ID>` in a separate transaction. Both commands also need `--namespace`, `--curve-program-account` and `--role-authority-program-path`. Use the trusted Role Authority binary at that path. See [ADR 0006](../adr/0006-namespaces-and-authority.md) for the handover rules.
 
 Recreate disposable state that uses the old role format. There is no stored-state migration.
 
@@ -74,7 +75,7 @@ Use `--namespace`, `--factory-program-account`, `--factory-program-path` and `--
 
 The saved [ending rules](../adr/0025-sale-closing.md) apply at the inclusion block. There is no `close` command. Pause and freeze do not stop weighted sale time or extend the end. Resume does not lift a freeze or reopen a sale after its end. Eligible fee collection, claims and settlement can proceed during a freeze. A saved open state does not establish that trading is still open.
 
-`transfer-creator` takes `--namespace`, `--factory-program-account`, `--launch-salt`, `--authority-program-path`, `--creator` and `--new-creator`. Use the trusted compatibility authority binary for `--authority-program-path`. The command applies to a funded bonding-curve sale. Both accounts must be distinct public signing accounts in the selected wallet. The transfer keeps the saved role, sale terms and factory custody. Only the new holder has creator rights after transfer.
+For a funded bonding-curve sale, the current Creator signs `nominate-creator --creator <ID> --nominee <ID>`. Use `--cancel` in place of `--nominee` to clear the nomination. The nominee signs `accept-creator --nominee <ID>` in a separate transaction. Both commands need `--namespace`, `--factory-program-account`, `--launch-salt` and `--role-authority-program-path`. Use the trusted Role Authority binary at that path. See [ADR 0006](../adr/0006-namespaces-and-authority.md).
 
 `claim` pays the creator allocation when eligible. `withdraw` pays manual proceeds and can take several transactions for a bonding curve. If the sale has a saved adapter, use `graduate` even when the adapter shares are zero. Manual withdrawal cannot replace that route.
 
@@ -154,13 +155,17 @@ Before you replace a pending transaction, run `launchpad tx-status <hash>` again
 
 ## Execution and evidence limits
 
-Add `--execution` to `check-builds.sh` to select the optional node-free token, seeded sale and role-authority fixtures. The script builds the application and compatibility guests and locates the pinned upstream clock guest; `LAUNCHPAD_CLOCK_ELF` can override that path. Execution needs local processes and IPC. A sandbox rejection is not a passing result. Token-only rollback checks do not prove sale rollback.
+The [six public programs](system.md#public-testnet-program-instances) are installed on the LEZ v0.4.1 testnet. Deployment checks found successful receipts and immutable headers that match the saved images on the expected zone. This does not prove base-chain finality or check namespace setup, sale creation or trading on testnet.
 
-The [sale tests](../../methods/tests/actor_sale.rs) and [SDK builder tests](../../crates/launchpad-client/tests/role_authority_guest/atomic_creation.rs) check [single-transaction creation](../adr/0031-shared-launch-factory.md#shared-setup) for all three sale types. The sale tests also check creation rollback, retry and [allowlisted buys](../../methods/tests/actor_sale/allowlist.rs). Other [guest tests](../../crates/launchpad-client/tests/role_authority_guest.rs) cover trades, curve controls, role transfer and settlement. Use disposable state; replacing a test fault adapter does not establish live adapter replacement.
+Add `--execution` to `check-builds.sh` to run the contract and signed SDK guest tests without a node. The script builds the application, Role Authority, Token and ATA guests. It also finds the pinned upstream clock guest. Set `LAUNCHPAD_CLOCK_ELF` to override the clock path. Execution needs local processes and IPC. A sandbox rejection is not a passing result.
 
-The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) use a scripted transport to check that only the current administrator signs and that a descriptor mismatch prevents submission. They do not establish live CLI-to-sequencer transfer.
+The [sale tests](../../methods/tests/actor_sale.rs) and [signed SDK tests](../../crates/launchpad-client/tests/role_authority_guest.rs) load the vendored Token and ATA guests at the local program accounts. The SDK tests issue fresh collateral in disposable state. They check [single-transaction creation](../adr/0031-shared-launch-factory.md#shared-setup) for all three sale types, a first buy into an absent ATA, and weighted funding with surplus. A failed buyer credit leaves balances and sale state unchanged. A retry succeeds after the fault is removed.
 
-Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet/service integration, package loading or DEX liquidity. Adapter-initiated reentry lacks focused guest tests. General adapter size/cost and live DEX integration remain unverified. Private routes are unsupported because compatibility token holdings are public only. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
+The contract tests cover trades, fee collection, settlement, graduation, distribution and [allowlisted buys](../../methods/tests/actor_sale/allowlist.rs). They check payouts to first-use treasury and distribution ATAs. The old Token guest and its state format are not used. Replacing a guest to inject a test fault does not establish live adapter replacement.
+
+The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) check that the current administrator signs the nomination and the nominee signs acceptance. They also check that the SDK stops before submission if the nominee's key is missing or the Role Authority image does not match. These tests use a scripted transport.
+
+Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. The sale tests check nested calls during pending graduation. They do not cover an adapter that never sends its graduation reply. Adapter size and cost remain unverified. Private routes remain unsupported. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
 
 Ordinary post-close settlement has local execution coverage. The separate delayed-settlement scope item remains unresolved. SDK and CLI tests for public creation and trades use scripted node replies. The live CLI-to-sequencer paths remain unverified.
 
@@ -184,8 +189,8 @@ The migration is complete for the selected public actor interfaces, not for all 
 
 Each replacement must switch client/program interfaces together, remove superseded temporary code and rerun affected host, wire and guest checks with fresh disposable state. Preserve canonical addresses, token-definition checks, authority, custody, accounting and atomic rollback. No deployed-state conversion or backward compatibility is required.
 
-- [ ] <a id="upstream-token-ata"></a> Replace temporary token/ATA support when actor-compatible upstream versions cover required definitions, exact supply, metadata, holdings, minting, transfers and burns with signer/PDA authority and checked balances. Do not build a general token product.
-- [ ] <a id="upstream-authority"></a> Replace temporary role authority when compatible support exists. Preserve bootstrap consent, current-holder checks, each role's transfer and renunciation rules, and PDA owner approval under [ADR 0006](../adr/0006-namespaces-and-authority.md).
+- [ ] <a id="upstream-token-ata"></a> Replace the [vendored Token and ATA](../../third-party/lez-programs/README.md) when upstream provides versions for the selected LEZ pin and the signed sale checks pass. Verify that the factory can still issue the full launch supply with only the creator's signature. No existing upstream deployment pair has been verified as a replacement for the vendored pair.
+- [ ] <a id="upstream-authority"></a> Replace the [vendored LEZ authority slot](../../third-party/lez-authority/README.md) when upstream supports the selected LEZ revision and the signed role tests pass. Preserve Launchpad's role rules in [ADR 0006](../adr/0006-namespaces-and-authority.md).
 - [ ] <a id="upstream-framework"></a> Replace temporary conversion/generation helpers where supported LEZ/SPEL helpers fit. Keep useful repository build, pin, IDL and verification commands; a full framework is not required.
 - [ ] <a id="upstream-wallet"></a> Integrate compatible wallet/provider and module interfaces under [ADR 0029](../adr/0029-wallet-integration.md). Use platform network-fee handling; missing support is a platform dependency, not grounds for a replacement wallet or fee mechanism. Finish package loading and backend smoke checks without replacing the existing shells.
 - [x] <a id="release-check"></a> Select the stable LEZ v0.4.1 release and verify its dependency pins, generated artifacts and node-free execution.
@@ -195,16 +200,14 @@ Each replacement must switch client/program interfaces together, remove supersed
 
 The handler is in `crates/distribution-adapter/`. The guest is `methods/guest/src/bin/distribution_adapter.rs`. It registers as `DISTRIBUTION_ADAPTER_ELF` in the methods crate. `distribution_fault_adapter` and `distribution_fault_token` are test fixtures; do not deploy them. The SDK owns configuration validation, previews and transaction account declarations.
 
-After selecting the emergency-authority fixture above, run:
+After you select the [local build settings](#build-contexts), run:
 
 ```sh
 cargo +1.98.1 test -p distribution-adapter --locked
 cargo +1.98.1 test -p launchpad-client --test distribution --locked
-RISC0_BUILD_LOCKED=1 cargo +1.98.1 test --manifest-path methods/Cargo.toml --locked --features actor-execution-tests --test actor_sale distribution
-bash verify/check-idl.sh
 ```
 
-The focused tests run the factory, pool, authority, token and distribution guests. They replace named programs only to inject and repair faults in disposable state. This is not a live adapter replacement path.
+The [full execution check](#manual-full-checks) runs distribution against the real factory, pool, Role Authority, Token, and ATA guests. It swaps test guests to inject and repair faults in disposable state. This does not verify live adapter replacement.
 
 The CLI accepts `distribution encode --file rules.json` and `distribution preview --file rules.json --launch-balance 101 --collateral-balance 11` without a wallet or namespace. These commands check structure and percentages only. JSON uses `version: 1` and the two rule lists; each rule has `destination` as a base58 string and `bps` as an integer. Preview balances are explicit inputs and are estimates until execution.
 
@@ -216,6 +219,6 @@ Use `distribution initialize` with the adapter deployment, factory deployment, l
 
 Creation accepts `graduation_reserve` for each sale type. CLI creation uses `--graduation-reserve`, with zero as the default. Status output includes the saved reserve. The reserve remains in the existing mint custody after allocation. It does not enter the pool or change prices. ADR 0020 owns the [reserve rules](../adr/0020-settlement-and-graduation.md#graduation-reserve).
 
-Run the distribution guest command above to include reserve setup, sellout, manual payouts, surplus, pricing isolation and callback rollback checks. Rebuild all guests and SDK clients after the changed creation, factory-state, event and request encoding. Existing local state must be recreated; no deployed-state migration is required.
+The distribution execution tests also cover reserve setup, sellout, manual payouts, surplus, pricing isolation and callback rollback. Rebuild guests and clients after a wire change. Recreate disposable local state.
 
 All sale types use the live namespace fee and can set `per_block_token_limit`. CLI creation uses `--per-block-token-limit` in the smallest launch-token units. Capped buys require a canonical block-ID reply and an exact following-block inclusion window. The LBP launch-state format is version 8. Recreate local sale state and rebuild guests and clients after the wire changes. Private-route proof validity and live inclusion success remain unverified.

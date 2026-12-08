@@ -13,7 +13,6 @@ use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, StateReply},
 };
-use lez_compat_core::token::{TokenKind, TokenState};
 
 #[path = "weighted/allocation.rs"]
 mod allocation;

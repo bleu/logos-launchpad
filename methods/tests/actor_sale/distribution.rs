@@ -107,7 +107,7 @@ fn call(
     let receiver = if adapter_call {
         lbp_adapter(env)
     } else {
-        Actor::new(env.factory, LBP_FACTORY_PROGRAM)
+        Actor::new(env.factory, FACTORY)
     };
     let instruction = if adapter_call {
         borsh::to_vec(&DistributionMessage::DistributeRemaining).unwrap()
@@ -125,7 +125,7 @@ fn call(
     let curve = env.actors.contains(&Actor::new(env.pool, CURVE));
     message.admission_evidence = vec![
         lee::PublicAccountEvidence::Pda {
-            program: LBP_FACTORY_PROGRAM,
+            program: FACTORY,
             seed: factory_core::compute_factory_seed(NAMESPACE, env.salt),
         },
         lee::PublicAccountEvidence::Pda {
@@ -150,15 +150,12 @@ fn call(
         lbp_adapter(env).account_id,
         RECIPIENT_A,
         RECIPIENT_B,
-        factory_core::compute_mint_pda(NAMESPACE, LBP_FACTORY_PROGRAM, env.salt),
+        factory_core::compute_mint_pda(NAMESPACE, FACTORY, env.salt),
     ] {
         for definition in [env.launch, COLLATERAL] {
             message
                 .admission_evidence
-                .push(lee::PublicAccountEvidence::Pda {
-                    program: TOKEN_PROGRAM_ACCOUNT_ID,
-                    seed: token::holding_seed(owner, definition),
-                });
+                .push(holding_evidence(owner, definition));
         }
     }
     let configuration = adapter_state(env).configuration;
@@ -167,12 +164,10 @@ fn call(
         .enumerate()
     {
         for rule in rules {
-            message
-                .admission_evidence
-                .push(lee::PublicAccountEvidence::Pda {
-                    program: TOKEN_PROGRAM_ACCOUNT_ID,
-                    seed: token::holding_seed(rule.destination, [env.launch, COLLATERAL][side]),
-                });
+            message.admission_evidence.push(holding_evidence(
+                rule.destination,
+                [env.launch, COLLATERAL][side],
+            ));
         }
     }
     let witnesses = test_witnesses(&message, &[&key]);
@@ -192,24 +187,9 @@ fn graduate(env: &mut FixedFactoryEnv) {
     panic!("graduation did not finish");
 }
 fn donate(env: &mut FixedFactoryEnv, asset: AccountId, amount: u128) {
-    let creator = env.creator();
     let custody = lbp_adapter(env).account_id;
     let key = PublicAccountSecret::new([23; 32]);
-    lbp_signed_call(
-        env,
-        Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-        token::Message::Transfer {
-            definition: asset,
-            recipient: custody,
-            amount,
-        },
-        &[&key],
-        vec![lee::PublicAccountEvidence::Pda {
-            program: TOKEN_PROGRAM_ACCOUNT_ID,
-            seed: token::holding_seed(custody, asset),
-        }],
-    )
-    .unwrap();
+    transfer_tokens(&mut env.state, &key, asset, custody, amount);
 }
 fn maybe_balance(env: &FixedFactoryEnv, owner: AccountId, asset: AccountId) -> u128 {
     let bytes = env
@@ -354,13 +334,14 @@ fn distribution_failures_restore_balances_receipts_progress_and_nonce_then_retry
                 (
                     LBP_HOOK_PROGRAM,
                     launchpad_methods::DISTRIBUTION_FAULT_ADAPTER_ELF,
-                    launchpad_methods::DISTRIBUTION_ADAPTER_ELF,
+                    Program::new(Cow::Borrowed(launchpad_methods::DISTRIBUTION_ADAPTER_ELF))
+                        .unwrap(),
                 )
             } else {
                 (
                     TOKEN_PROGRAM_ACCOUNT_ID,
                     launchpad_methods::DISTRIBUTION_FAULT_TOKEN_ELF,
-                    lez_compat_methods::COMPAT_TOKEN_ELF,
+                    guest_program("LAUNCHPAD_UPSTREAM_TOKEN_ELF"),
                 )
             };
             env.state = env.state.with_programs_at(
@@ -369,9 +350,14 @@ fn distribution_failures_restore_balances_receipts_progress_and_nonce_then_retry
             );
             let before = env.state.clone();
             let result = call(&mut env, false);
+            let reason = if callback_fault {
+                "InvalidState"
+            } else {
+                "distribution credit fault"
+            };
             assert!(
-                result.is_err(),
-                "fault did not reject: {kind:?}, callback={callback_fault}"
+                matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains(reason)),
+                "expected {reason}: {kind:?}, got {result:?}"
             );
             assert!(
                 env.state == before,
@@ -382,8 +368,7 @@ fn distribution_failures_restore_balances_receipts_progress_and_nonce_then_retry
             assert!(call(&mut env, true).is_err());
             assert!(env.state == before);
             env.state = env.state.with_programs_at(
-                ([(program, Program::new(Cow::Borrowed(repaired)).unwrap())])
-                    .map(|(address, program)| (address, program, true)),
+                ([(program, repaired)]).map(|(address, program)| (address, program, true)),
             );
             graduate(&mut env);
             assert_eq!(adapter_state(&env).distribution_count, 1);
@@ -400,13 +385,17 @@ fn distribution_failures_restore_balances_receipts_progress_and_nonce_then_retry
                 .map(|(address, program)| (address, program, true)),
             );
             let before = env.state.clone();
-            assert!(call(&mut env, true).is_err());
+            let result = call(&mut env, true);
+            assert!(
+                matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("distribution credit fault")),
+                "{result:?}"
+            );
             assert!(env.state == before);
             assert_eq!(adapter_state(&env).distribution_count, 1);
             env.state = env.state.with_programs_at(
                 ([(
                     TOKEN_PROGRAM_ACCOUNT_ID,
-                    Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_TOKEN_ELF)).unwrap(),
+                    guest_program("LAUNCHPAD_UPSTREAM_TOKEN_ELF"),
                 )])
                 .map(|(address, program)| (address, program, true)),
             );
@@ -458,13 +447,11 @@ fn distribution_destination_preparation_failure_rolls_back_new_holdings_and_retr
     let launch = env.launch;
     env.state = env.state.with_public_accounts([account(
         holding(RECIPIENT_B, launch),
-        borsh::to_vec(&TokenState::Holding {
-            owner: RECIPIENT_B,
-            definition: COLLATERAL,
-            kind: TokenKind::Fungible,
+        TokenState::Holding(TokenHolding {
+            definition_id: COLLATERAL,
             balance: 0,
         })
-        .unwrap(),
+        .encode(),
     )]);
     let before = env.state.clone();
     assert!(call(&mut env, false).is_err());
@@ -493,8 +480,7 @@ fn graduation_reserve_stays_outside_trading_and_pays_only_recorded_amount_all_en
     ] {
         let baseline = env(kind, false);
         let mut reserved = env_configuration_with_reserve(kind, false, configuration(), 120);
-        let reserve_owner =
-            factory_core::compute_mint_pda(NAMESPACE, LBP_FACTORY_PROGRAM, reserved.salt);
+        let reserve_owner = factory_core::compute_mint_pda(NAMESPACE, FACTORY, reserved.salt);
         assert_eq!(
             balance(&reserved.state, reserve_owner, reserved.launch),
             120
@@ -528,7 +514,7 @@ fn graduation_reserve_stays_outside_trading_and_pays_only_recorded_amount_all_en
             let key = PublicAccountSecret::new([23; 32]);
             lbp_signed_call_with_grants(
                 &mut reserved,
-                Actor::new(factory, LBP_FACTORY_PROGRAM),
+                Actor::new(factory, FACTORY),
                 lbp_allocation_message(
                     kind == factory_core::GraduationIntentKind::Weighted,
                     creator,
@@ -542,24 +528,9 @@ fn graduation_reserve_stays_outside_trading_and_pays_only_recorded_amount_all_en
             )
             .unwrap();
         }
-        let creator = reserved.creator();
         let launch = reserved.launch;
         let key = PublicAccountSecret::new([23; 32]);
-        lbp_signed_call(
-            &mut reserved,
-            Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-            token::Message::Transfer {
-                definition: launch,
-                recipient: reserve_owner,
-                amount: 7,
-            },
-            &[&key],
-            vec![lee::PublicAccountEvidence::Pda {
-                program: TOKEN_PROGRAM_ACCOUNT_ID,
-                seed: token::holding_seed(reserve_owner, launch),
-            }],
-        )
-        .unwrap();
+        transfer_tokens(&mut reserved.state, &key, launch, reserve_owner, 7);
         graduate(&mut reserved);
         let saved = adapter_state(&reserved);
         let request = saved.receipt.unwrap();
@@ -666,18 +637,29 @@ fn graduation_reserve_manual_settlement_returns_to_creator_once_all_engines() {
         };
         reserved.actors.extend([
             Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            Actor::new(next_creator, TOKEN_PROGRAM_ACCOUNT_ID),
+            ata_actor(next_creator),
             holding(next_creator, reserved.launch),
             holding(next_creator, COLLATERAL),
         ]);
         lbp_signed_call(
             &mut reserved,
             Actor::new(old_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            authority::Message::Transfer {
+            authority::Message::Nominate {
                 role,
-                successor: next_creator,
+                next: next_creator,
             },
-            &[&old_key, &next_key],
+            &[&old_key],
+            vec![],
+        )
+        .unwrap();
+        lbp_signed_call(
+            &mut reserved,
+            Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            authority::Message::Accept {
+                role,
+                pda_seed: None,
+            },
+            &[&next_key],
             vec![],
         )
         .unwrap();
@@ -697,7 +679,7 @@ fn graduation_reserve_manual_settlement_returns_to_creator_once_all_engines() {
         reserved.key = next_key;
         let creator = reserved.creator();
         let launch = reserved.launch;
-        let custody = factory_core::compute_mint_pda(NAMESPACE, LBP_FACTORY_PROGRAM, reserved.salt);
+        let custody = factory_core::compute_mint_pda(NAMESPACE, FACTORY, reserved.salt);
         let before = maybe_balance(&reserved, creator, launch);
         let inventory = if kind == factory_core::GraduationIntentKind::Curve {
             3000
@@ -773,7 +755,7 @@ fn graduation_reserve_debit_failure_rolls_back_other_payouts_and_can_retry() {
                 call(&mut reserved, false).unwrap();
             }
         }
-        let custody = factory_core::compute_mint_pda(NAMESPACE, LBP_FACTORY_PROGRAM, reserved.salt);
+        let custody = factory_core::compute_mint_pda(NAMESPACE, FACTORY, reserved.salt);
         let launch = reserved.launch;
         reserved.state = reserved
             .state

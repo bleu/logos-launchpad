@@ -2,7 +2,7 @@
 
 Status: Product and recovery requirements accepted; platform, wallet and proof verification pending.
 
-This specification covers exact-input and exact-output buys and permitted exact-input sells in bonding-curve, fixed-price and weighted sales. Private execution is unsupported. The selected actor revision's temporary token support has no private holdings. Existing private purchase and authority helpers return explicit unsupported errors. See [ADR 0018](../adr/0018-private-participation.md), [migration limits](../adr/0034-lez-v04-migration.md) and [allowlist policy](../adr/0021-modes-and-open-limits.md).
+This specification covers exact-input and exact-output buys and permitted exact-input sells in bonding-curve, fixed-price and weighted sales. Private execution is unsupported. Launchpad uses public Token holdings. Existing private purchase and authority helpers return explicit unsupported errors. See [ADR 0018](../adr/0018-private-participation.md), [migration limits](../adr/0034-lez-v04-migration.md) and [allowlist policy](../adr/0021-modes-and-open-limits.md).
 
 ## Transaction contract
 

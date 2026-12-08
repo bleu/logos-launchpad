@@ -57,21 +57,14 @@ fn curve_allowlist_signed_buy_checks_actual_trader_and_reuses_membership() {
             .is_err()
     );
     assert!(state == before);
-    let mut failed = state.clone().with_public_accounts([account(
-        holding(trader, LAUNCH),
-        borsh::to_vec(&TokenState::Holding {
-            owner: trader,
-            definition: LAUNCH,
-            kind: TokenKind::Fungible,
-            balance: u128::MAX,
-        })
-        .unwrap(),
-    )]);
+    let mut failed = state
+        .clone()
+        .with_public_accounts([token_holding(trader, LAUNCH, u128::MAX)]);
     let before = failed.clone();
     let late = transaction(&failed, &key, Some(path.clone()));
     let rejected = failed.transition_from_public_transaction(&late, 1, 0);
     assert!(
-        matches!(&rejected, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Overflow")),
+        matches!(&rejected, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("balance overflow")),
         "expected late output overflow, got {rejected:?}"
     );
     assert!(
@@ -125,15 +118,10 @@ fn fixed_allowlist_signed_buy_requires_trader_control_and_keeps_repeat_permissio
     let other = public_account_id(&other_key);
     let (state, pool) = fixed_state(trader, Some(200));
     let state = state.with_public_accounts([COLLATERAL, LAUNCH].map(|definition| {
-        account(
-            holding(other, definition),
-            borsh::to_vec(&TokenState::Holding {
-                owner: other,
-                definition,
-                kind: TokenKind::Fungible,
-                balance: if definition == COLLATERAL { 2_000 } else { 0 },
-            })
-            .unwrap(),
+        token_holding(
+            other,
+            definition,
+            if definition == COLLATERAL { 2_000 } else { 0 },
         )
     }));
     let mut sale = fixed_pool(&state, pool);
@@ -243,17 +231,8 @@ fn fixed_allowlist_signed_buy_requires_trader_control_and_keeps_repeat_permissio
     assert_eq!(balance(&state, trader, LAUNCH), 42);
     assert_eq!(balance(&state, trader, COLLATERAL), 1934);
     assert_eq!(fixed_pool(&state, pool).buy_policy, policy);
-    let mut failed = state.with_public_accounts([account(
-        holding(trader, LAUNCH),
-        borsh::to_vec(&TokenState::Holding {
-            owner: trader,
-            definition: LAUNCH,
-            kind: TokenKind::Fungible,
-            balance: u128::MAX,
-        })
-        .unwrap(),
-    )]);
-    fixed_rejected(&mut failed, pool, &key, buy, "Overflow");
+    let mut failed = state.with_public_accounts([token_holding(trader, LAUNCH, u128::MAX)]);
+    fixed_rejected(&mut failed, pool, &key, buy, "balance overflow");
 }
 
 #[test]
@@ -318,15 +297,10 @@ fn weighted_allowlist_signed_buy_checks_control_replay_reuse_and_rollback() {
         borsh::to_vec(&sale).unwrap(),
     )]);
     state = state.with_public_accounts([COLLATERAL, LAUNCH].map(|definition| {
-        account(
-            holding(other, definition),
-            borsh::to_vec(&TokenState::Holding {
-                owner: other,
-                definition,
-                kind: TokenKind::Fungible,
-                balance: if definition == COLLATERAL { 2_000 } else { 0 },
-            })
-            .unwrap(),
+        token_holding(
+            other,
+            definition,
+            if definition == COLLATERAL { 2_000 } else { 0 },
         )
     }));
     let buy = lbp_core::Message::BuyWeightedExactInput {
@@ -451,16 +425,7 @@ fn weighted_allowlist_signed_buy_checks_control_replay_reuse_and_rollback() {
     assert_eq!(balance(&state, trader, COLLATERAL), 1923);
     assert_eq!(balance(&state, other, LAUNCH), 0);
     assert_eq!(fixed_pool(&state, pool).buy_policy, policy);
-    let mut failed = state.with_public_accounts([account(
-        holding(trader, LAUNCH),
-        borsh::to_vec(&TokenState::Holding {
-            owner: trader,
-            definition: LAUNCH,
-            kind: TokenKind::Fungible,
-            balance: u128::MAX,
-        })
-        .unwrap(),
-    )]);
+    let mut failed = state.with_public_accounts([token_holding(trader, LAUNCH, u128::MAX)]);
     fixed_rejected(
         &mut failed,
         pool,
@@ -470,6 +435,6 @@ fn weighted_allowlist_signed_buy_checks_control_replay_reuse_and_rollback() {
             amount_in: 50,
             min_amount_out: 1,
         },
-        "Overflow",
+        "balance overflow",
     );
 }

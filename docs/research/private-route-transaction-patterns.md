@@ -2,7 +2,7 @@
 
 Date: 2026-10-01. This is source research, not proof that the route works. No builds, tests or live transactions were run for this research.
 
-The findings use LEZ revision `a58fbce2ff48c58b7bb5001b1a27e64b9596ee3a`, pinned by the application at the time. They are historical and do not describe the selected actor revision. The [actor migration](../adr/0034-lez-v04-migration.md) replaces private helper execution with explicit unsupported errors because temporary token support has no private holdings. Code links below refer to the pre-migration implementation. The selected product rules remain in [ADR 0018](../adr/0018-private-participation.md).
+The findings use LEZ revision `a58fbce2ff48c58b7bb5001b1a27e64b9596ee3a`, pinned by the application at the time. They are historical and do not describe the selected actor revision. The [actor migration](../adr/0034-lez-v04-migration.md) replaces private helper execution with explicit unsupported errors. Code links below refer to the pre-migration implementation. The selected product rules remain in [ADR 0018](../adr/0018-private-participation.md).
 
 ## What changes when we split the transaction?
 

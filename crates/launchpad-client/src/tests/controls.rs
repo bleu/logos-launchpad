@@ -1,13 +1,19 @@
-use lee::AccountId;
-use lee_core::account::Actor;
+use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
+use lee::{AccountId, SignedTransaction as _};
+use lee_core::{account::Actor, execution_state::Authority};
+use lez_compat_core::authority::Message as RoleInstruction;
+use wallet::WalletSequencerClient;
 
-use crate::invocation::clock_actor;
+use crate::curve::factory_pool_addresses;
 use crate::{
-    build_set_curve_paused_invocation, build_set_factory_paused_invocation,
-    build_set_lbp_paused_invocation,
+    ClientError, CreatorHandoverAction, WriteTransport, build_set_factory_paused_invocation,
+    build_set_lbp_paused_invocation, submit_creator_handover,
 };
 
-use super::fixtures::{CURVE_PROGRAM_ID, lbp_sale, sale};
+use super::{
+    fixtures::{lbp_sale, matching_factory_pool, sale, valid_factory_state},
+    launchpad_transport::{FixtureTransport, creator_role_state, write_wallet},
+};
 
 #[test]
 fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
@@ -75,31 +81,91 @@ fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
     }
 }
 
-#[test]
-fn direct_pause_builder_uses_owner_role_and_signed_curve_envelope() {
-    let owner = AccountId::new([9; 32]);
-    let pool = AccountId::new([10; 32]);
-    let call =
-        build_set_curve_paused_invocation(sale().namespace, CURVE_PROGRAM_ID, pool, owner, false);
-    assert_eq!(call.destination, Actor::new(owner, CURVE_PROGRAM_ID));
-    assert_eq!(
-        call.signer_grants(),
-        [
-            Actor::new(owner, CURVE_PROGRAM_ID),
-            Actor::new(owner, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
-        ]
+#[tokio::test]
+async fn creator_handover_uses_only_the_key_for_each_step() {
+    let sale = sale();
+    let state = valid_factory_state(sale);
+    let factory = Actor::new(
+        factory_pool_addresses(sale).factory,
+        sale.factory_program_id,
     );
-    assert_eq!(
-        call.instruction,
-        curve_core::Message::Execute {
-            pool,
-            instruction: Box::new(curve_core::Message::SetPaused { paused: false })
-        }
-    );
-    let role = curve_core::compute_pool_owner_role(sale().namespace, pool, CURVE_PROGRAM_ID);
-    assert!(call.account_mentions().iter().any(|mention| mention.actor()
-        == Actor::new(role, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)
-        && !mention.authorizes
-        && matches!(mention.identity, wallet::AccountIdentity::PublicPda { .. })));
-    assert!(call.actors.contains(&clock_actor()));
+    let pool = Actor::new(state.pool_id, sale.curve_program_id);
+    let role_program = curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
+    let role = Actor::new(state.creator_role_id, role_program);
+    let image = programs::clock();
+    let other = AccountId::new([73; 32]);
+
+    for nominate in [true, false] {
+        let mut transport = FixtureTransport::default();
+        transport.deploy(role_program, image.id());
+        transport.save(factory, borsh::to_vec(&state).unwrap());
+        transport.save(pool, borsh::to_vec(&matching_factory_pool(&state)).unwrap());
+        let home = tempfile::tempdir().unwrap();
+        let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
+        let submit = |action| {
+            submit_creator_handover(
+                &wallet,
+                sale.factory_program_id,
+                sale.namespace,
+                sale.launch_salt,
+                &image,
+                action,
+            )
+        };
+        assert!(wallet.get_account_initial_key(other).is_none());
+        transport.save_live(
+            role,
+            creator_role_state(role, factory, if nominate { signer } else { other }),
+        );
+        assert!(matches!(
+            submit(CreatorHandoverAction::Accept { nominee: other }).await,
+            Err(ClientError::PublicSigningKeyUnavailable(id)) if id == other
+        ));
+        let (action, message) = if nominate {
+            (
+                CreatorHandoverAction::Nominate {
+                    creator: signer,
+                    next: other,
+                },
+                RoleInstruction::Nominate {
+                    role: role.account_id,
+                    next: other,
+                },
+            )
+        } else {
+            (
+                CreatorHandoverAction::Accept { nominee: signer },
+                RoleInstruction::Accept {
+                    role: role.account_id,
+                    pda_seed: None,
+                },
+            )
+        };
+        let hash = HashType([44; 32]);
+        transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+        assert_eq!(submit(action).await.unwrap(), hash);
+        let Some((LeeTransaction::Public(tx), _)) = transport.get_transaction(hash).await.unwrap()
+        else {
+            panic!("expected a public handover transaction");
+        };
+        let seat = Actor::new(signer, role_program);
+        assert_eq!(tx.check_stateless().unwrap(), [signer]);
+        assert_eq!(tx.message().execution.root.to, seat);
+        assert_eq!(
+            tx.message().public_context.actors,
+            [(seat, Authority::Signer), (role, Authority::None)].into(),
+        );
+        assert_eq!(
+            borsh::from_slice::<RoleInstruction>(&tx.message().execution.root.message).unwrap(),
+            message,
+        );
+        let mut unfunded = matching_factory_pool(&state);
+        unfunded.funded = false;
+        transport.save_live(pool, borsh::to_vec(&unfunded).unwrap());
+        assert!(matches!(
+            submit(action).await,
+            Err(ClientError::PoolFundingPending)
+        ));
+        assert_eq!(transport.sent_count(), 1);
+    }
 }

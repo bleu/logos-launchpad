@@ -23,6 +23,7 @@
     }
   },
   "imports": {
+    "ata": [],
     "block_allocation": [],
     "controls": [],
     "curve": [
@@ -33,7 +34,9 @@
       "sale_policy"
     ],
     "distribution_adapter": [
-      "factory"
+      "curve",
+      "factory",
+      "token"
     ],
     "eligibility_policy": [],
     "events": [
@@ -49,13 +52,16 @@
       "lbp_setup"
     ],
     "hook": [
-      "factory"
+      "curve",
+      "factory",
+      "token"
     ],
     "lbp": [
       "block_allocation",
       "curve",
       "lbp_settlement",
-      "sale_policy"
+      "sale_policy",
+      "token"
     ],
     "lbp_settlement": [
       "lbp"
@@ -63,7 +69,8 @@
     "lbp_setup": [
       "curve",
       "factory",
-      "lbp"
+      "lbp",
+      "token"
     ],
     "pool": [
       "sale_policy"
@@ -76,9 +83,74 @@
       "terms"
     ],
     "settlement": [],
-    "terms": []
+    "terms": [],
+    "token": []
   },
   "modules": {
+    "ata": {
+      "Message": {
+        "variants": [
+          {
+            "fields": [
+              {
+                "name": "token_program_id",
+                "type": "AccountId"
+              },
+              {
+                "name": "owner",
+                "type": "AccountId"
+              },
+              {
+                "name": "definition",
+                "type": "AccountId"
+              }
+            ],
+            "name": "Create",
+            "tag": 0
+          },
+          {
+            "fields": [
+              {
+                "name": "token_program_id",
+                "type": "AccountId"
+              },
+              {
+                "name": "definition",
+                "type": "AccountId"
+              },
+              {
+                "name": "to",
+                "type": "AccountId"
+              },
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "Transfer",
+            "tag": 1
+          },
+          {
+            "fields": [
+              {
+                "name": "token_program_id",
+                "type": "AccountId"
+              },
+              {
+                "name": "definition",
+                "type": "AccountId"
+              },
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "Burn",
+            "tag": 2
+          }
+        ]
+      }
+    },
     "block_allocation": {
       "BlockAllocation": {
         "fields": [
@@ -133,34 +205,6 @@
       }
     },
     "curve": {
-      "AdminCandidate": {
-        "variants": [
-          {
-            "fields": [
-              {
-                "name": "initial_key",
-                "type": "[u8;33]"
-              }
-            ],
-            "name": "Signer",
-            "tag": 0
-          },
-          {
-            "fields": [
-              {
-                "name": "program_id",
-                "type": "AccountId"
-              },
-              {
-                "name": "seed",
-                "type": "[u8;32]"
-              }
-            ],
-            "name": "Pda",
-            "tag": 1
-          }
-        ]
-      },
       "Config": {
         "fields": [
           {
@@ -219,19 +263,9 @@
             "tag": 1
           },
           {
-            "fields": [
-              {
-                "name": "now",
-                "type": "u64"
-              }
-            ],
-            "name": "ClosePool",
-            "tag": 2
-          },
-          {
             "fields": [],
             "name": "CollectFees",
-            "tag": 3
+            "tag": 2
           },
           {
             "fields": [
@@ -257,7 +291,7 @@
               }
             ],
             "name": "SwapExactOutput",
-            "tag": 4
+            "tag": 3
           },
           {
             "fields": [
@@ -283,7 +317,7 @@
               }
             ],
             "name": "SwapExactInput",
-            "tag": 5
+            "tag": 4
           },
           {
             "fields": [
@@ -293,7 +327,7 @@
               }
             ],
             "name": "ActivatePool",
-            "tag": 6
+            "tag": 5
           },
           {
             "fields": [
@@ -307,7 +341,7 @@
               }
             ],
             "name": "Execute",
-            "tag": 7
+            "tag": 6
           },
           {
             "fields": [
@@ -348,10 +382,6 @@
                 "type": "Option<u8>"
               },
               {
-                "name": "defer_funding",
-                "type": "bool"
-              },
-              {
                 "name": "token0_amount",
                 "type": "u128"
               },
@@ -376,28 +406,12 @@
                 "type": "Option<u8>"
               },
               {
-                "name": "owner",
-                "type": "AccountId"
-              },
-              {
-                "name": "owner_program_id",
-                "type": "Option<AccountId>"
-              },
-              {
-                "name": "owner_program_seed",
-                "type": "Option<[u8;32]>"
-              },
-              {
-                "name": "curve_program_id",
-                "type": "AccountId"
-              },
-              {
-                "name": "now",
-                "type": "u64"
+                "name": "factory_seed",
+                "type": "[u8;32]"
               }
             ],
             "name": "CreatePool",
-            "tag": 8
+            "tag": 7
           },
           {
             "fields": [
@@ -411,7 +425,7 @@
               }
             ],
             "name": "TransferEmergencyAuthority",
-            "tag": 9
+            "tag": 8
           },
           {
             "fields": [
@@ -425,7 +439,7 @@
               }
             ],
             "name": "SetFrozen",
-            "tag": 10
+            "tag": 9
           },
           {
             "fields": [
@@ -435,7 +449,7 @@
               }
             ],
             "name": "RenounceAdmin",
-            "tag": 11
+            "tag": 10
           },
           {
             "fields": [
@@ -445,25 +459,7 @@
               }
             ],
             "name": "ReadNamespace",
-            "tag": 12
-          },
-          {
-            "fields": [
-              {
-                "name": "namespace",
-                "type": "AccountId"
-              },
-              {
-                "name": "new_admin",
-                "type": "AccountId"
-              },
-              {
-                "name": "candidate",
-                "type": "AdminCandidate"
-              }
-            ],
-            "name": "TransferAdmin",
-            "tag": 13
+            "tag": 11
           },
           {
             "fields": [
@@ -477,7 +473,7 @@
               }
             ],
             "name": "UpdateTreasury",
-            "tag": 14
+            "tag": 12
           },
           {
             "fields": [
@@ -491,7 +487,7 @@
               }
             ],
             "name": "UpdateFee",
-            "tag": 15
+            "tag": 13
           },
           {
             "fields": [
@@ -509,7 +505,7 @@
               }
             ],
             "name": "InitializeNamespace",
-            "tag": 16
+            "tag": 14
           },
           {
             "fields": [
@@ -519,7 +515,7 @@
               }
             ],
             "name": "SetPaused",
-            "tag": 17
+            "tag": 15
           },
           {
             "fields": [
@@ -537,7 +533,7 @@
               }
             ],
             "name": "SellExactOutput",
-            "tag": 18
+            "tag": 16
           }
         ]
       },
@@ -581,7 +577,7 @@
           },
           {
             "name": "owner_program",
-            "type": "Option<(AccountId,[u8;32])>"
+            "type": "(AccountId,[u8;32])"
           },
           {
             "name": "pool",
@@ -3701,6 +3697,246 @@
           {
             "fields": [],
             "name": "BuyAndSell",
+            "tag": 1
+          }
+        ]
+      }
+    },
+    "token": {
+      "InitialHoldingGrant": {
+        "fields": [
+          {
+            "name": "holding",
+            "type": "AccountId"
+          }
+        ]
+      },
+      "Internal": {
+        "variants": [
+          {
+            "fields": [
+              {
+                "name": "definition",
+                "type": "AccountId"
+              },
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "IncreaseBalance",
+            "tag": 0
+          },
+          {
+            "fields": [],
+            "name": "RequestHolding",
+            "tag": 1
+          },
+          {
+            "fields": [
+              {
+                "name": "definition",
+                "type": "AccountId"
+              },
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "InitHolding",
+            "tag": 2
+          },
+          {
+            "fields": [
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "DecreaseSupply",
+            "tag": 3
+          },
+          {
+            "fields": [
+              {
+                "name": "to",
+                "type": "AccountId"
+              },
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "IncreaseSupply",
+            "tag": 4
+          },
+          {
+            "fields": [
+              {
+                "name": "new_authority",
+                "type": "Option<AccountId>"
+              }
+            ],
+            "name": "ChangeAuthority",
+            "tag": 5
+          }
+        ]
+      },
+      "Message": {
+        "variants": [
+          {
+            "fields": [
+              {
+                "name": "name",
+                "type": "String"
+              },
+              {
+                "name": "total_supply",
+                "type": "u128"
+              },
+              {
+                "name": "mint_authority",
+                "type": "Option<AccountId>"
+              },
+              {
+                "name": "holding",
+                "type": "AccountId"
+              }
+            ],
+            "name": "NewDefinition",
+            "tag": 0
+          },
+          {
+            "fields": [
+              {
+                "name": "definition",
+                "type": "AccountId"
+              }
+            ],
+            "name": "InitializeHolding",
+            "tag": 1
+          },
+          {
+            "fields": [
+              {
+                "name": "to",
+                "type": "AccountId"
+              },
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "Transfer",
+            "tag": 2
+          },
+          {
+            "fields": [
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "Burn",
+            "tag": 3
+          },
+          {
+            "fields": [
+              {
+                "name": "definition",
+                "type": "AccountId"
+              },
+              {
+                "name": "to",
+                "type": "AccountId"
+              },
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "Mint",
+            "tag": 4
+          },
+          {
+            "fields": [
+              {
+                "name": "definition",
+                "type": "AccountId"
+              },
+              {
+                "name": "new_authority",
+                "type": "Option<AccountId>"
+              }
+            ],
+            "name": "SetAuthority",
+            "tag": 5
+          },
+          {
+            "fields": [],
+            "name": "ReadState",
+            "tag": 6
+          },
+          {
+            "fields": [
+              {
+                "name": "seed",
+                "type": "PdaSeed"
+              }
+            ],
+            "name": "LendInitialHoldingGrant",
+            "tag": 7
+          }
+        ]
+      },
+      "TokenDefinition": {
+        "fields": [
+          {
+            "name": "name",
+            "type": "String"
+          },
+          {
+            "name": "total_supply",
+            "type": "u128"
+          },
+          {
+            "name": "authority",
+            "type": "Option<AccountId>"
+          }
+        ]
+      },
+      "TokenHolding": {
+        "fields": [
+          {
+            "name": "definition_id",
+            "type": "AccountId"
+          },
+          {
+            "name": "balance",
+            "type": "u128"
+          }
+        ]
+      },
+      "TokenState": {
+        "variants": [
+          {
+            "fields": [
+              {
+                "name": "0",
+                "type": "TokenDefinition"
+              }
+            ],
+            "name": "Definition",
+            "tag": 0
+          },
+          {
+            "fields": [
+              {
+                "name": "0",
+                "type": "TokenHolding"
+              }
+            ],
+            "name": "Holding",
             "tag": 1
           }
         ]

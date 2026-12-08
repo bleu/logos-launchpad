@@ -8,7 +8,7 @@ Status: Accepted; shared policies and public paths implemented; private routes a
 
 Use the launch factory for common new-token creation, allocation, namespace binding and setup validation when rules match. Keep typed bonding-curve, fixed-price and weighted inputs separate. Namespace state is logical per-namespace configuration; this does not select a registry, shared physical schema, cross-factory account owner or deployment layout.
 
-Keep each engine's pricing, pool state, custody and lifecycle effects separate. The neutral ordered-pair curve pool owns pricing, real-reserve solvency, trading, custody and neutral lifecycle operations. The curve factory owns launch supply, allocations, creator rights and settlement policy. Product curve sales use the factory; direct curve pools are internal primitives and test surfaces. Keep launch vocabulary outside pure curve math and neutral APIs.
+Keep each engine's pricing, pool state, custody and lifecycle effects separate. The ordered-pair curve pool owns pricing, real-reserve solvency, trading and token custody. The factory controls curve pool setup, pause and reserve recovery for settlement. It also owns launch supply, allocations, creator rights and settlement policy. Keep launch vocabulary outside pure curve math.
 
 Reuse libraries, platform adapters, serialization and errors only where behavior matches. Do not force engines into a generic pool-state model. Each engine keeps its own custody, backing and account checks.
 
@@ -16,21 +16,23 @@ Reuse libraries, platform adapters, serialization and errors only where behavior
 
 Each fresh public sale uses one creator-signed transaction. Minting, role initialization, allocation, pool preparation and funding are internal stages. Success leaves a funded sale, subject to its trading schedule. Failure rolls back sale state, token changes and sale events. No partial setup persists, and the creator cannot resume creation across transactions.
 
-Curve setup transfers `D` from factory custody to the pool, keeps `R` in mint custody and keeps the separate creator allocation in escrow. See [curve allocations](0008-curve-allocation-and-close.md) and [fixed-price setup](0032-fixed-price-lbp-setup.md) for their custody rules.
+Only the pinned factory can prepare a sale pool. The curve and LBP guests bind to the factory program account at build time. Setup checks both that program account and the canonical factory sale sender. The public pool `Execute` entry point handles trades only. See [build contexts](../architecture/workspace-guide.md#build-contexts) for the pin and deployment order.
+
+Curve setup prepares an unfunded pool, transfers `D` from factory custody, then activates the pool after checking vault backing. It keeps `R` in mint custody and the separate creator allocation in escrow. See [curve allocations](0008-curve-allocation-and-close.md) and [fixed-price setup](0032-fixed-price-lbp-setup.md) for their custody rules.
 
 Weighted setup transfers inventory from factory custody and the full collateral seed from the creator. A vault donation cannot replace the seed. Check creator balance and vault capacity before transfer. Activate only with backed inventory and seed. Pay an `AfterSetup` allocation in the same transaction; keep an `AfterEnd` allocation in escrow. [ADR 0026](0026-lbp-clock-and-poke.md) defines weighted start and weights.
 
 ## Policy contract
 
-Treat the calculations as pricing engines. Share ending, fee and optional eligibility policies through small typed configurations, not a runtime plugin system. `crates/sale-policy` owns common decisions; each caller owns custody accounting. Creation saves supported choices. Setup and pool entry reject substitutions. Policies must hold at the pool boundary even when callers bypass the factory or SDK. Direct pools can use explicit open defaults.
+Treat the calculations as pricing engines. Share ending, fee and optional eligibility policies through small typed configurations, not a runtime plugin system. `crates/sale-policy` owns common decisions; each caller owns custody accounting. Creation saves supported choices. Setup and pool entry reject substitutions. Policies must hold at the pool boundary even when callers bypass the factory or SDK.
 
-Separate permission to trade from permission to settle. Preserve authority, freeze, inclusion-time bounds, allocations, seed backing, vault coverage and retries. Shared [ending rules](0025-sale-closing.md) keep inclusive starts and exclusive ends. Selected depletion is final and needs no scheduled-end payout bound; `Scheduled` ignores depletion for payouts. Empty inventory blocks buys. Settlement payouts cannot create depletion evidence. Direct curve `Manual` pools retain owner close rights and their supported depletion-side choices.
+Separate permission to trade from permission to settle. Preserve authority, freeze, inclusion-time bounds, allocations, seed backing, vault coverage and retries. Shared [ending rules](0025-sale-closing.md) keep inclusive starts and exclusive ends. Selected depletion is final and needs no scheduled-end payout bound; `Scheduled` ignores depletion for payouts. Empty inventory blocks buys. Settlement payouts cannot create depletion evidence.
 
 All engines use collateral namespace fees and immutable factory trade modes. See [fees](0015-fee-accounting.md), [modes](0021-modes-and-open-limits.md), [weighted accounting](0030-lbp-pricing-collateral.md) and [settlement routes](0020-settlement-and-graduation.md). New policy choices require explicit accounting rules. All engines save the shared immutable graduation policy at creation.
 
 The shared buy allowlist uses `crates/eligibility-policy`, pre-approved public account batches and repeated authorized purchases. Setup preserves the initial policy. [Public execution evidence](../architecture/allowlist-proof.md#public-execution-evidence) does not supply private holdings or complete private routes; normal weighted builds use the pinned upstream clock under [ADR 0026](0026-lbp-clock-and-poke.md).
 
-Creation fixes `PausePolicy` as disabled or authority-controlled. The current creator controls factory sales; the current owner controls direct pools. Authenticate every call, including retries. Pause blocks swaps but permits fees and safe settlement. Resume cannot move the schedule, clear emergency freeze or reopen an ended sale. Authorized unchanged controls emit no change event.
+Creation fixes `PausePolicy` as disabled or creator-controlled. The current creator requests pause through the factory. Authenticate every call, including retries. Pause blocks swaps but permits fees and safe settlement. Resume cannot move the schedule, clear emergency freeze or reopen an ended sale. Authorized unchanged controls emit no change event.
 
 ## Program events
 

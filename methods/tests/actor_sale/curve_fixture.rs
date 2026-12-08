@@ -5,18 +5,11 @@ pub(super) fn seeded_state(
     bob: AccountId,
     close_timestamp: Option<u64>,
 ) -> (V03State, AccountId) {
-    seeded_state_with_sell_fee(alice, bob, close_timestamp, 0)
-}
-
-pub(super) fn seeded_state_with_sell_fee(
-    alice: AccountId,
-    bob: AccountId,
-    close_timestamp: Option<u64>,
-    sell_fee_bps: u16,
-) -> (V03State, AccountId) {
-    let pool = curve_core::compute_pool_pda(NAMESPACE, CURVE, LAUNCH, COLLATERAL, OWNER);
+    let salt = [24; 32];
+    let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
+    let factory_seed = factory_core::compute_factory_seed(NAMESPACE, salt);
+    let pool = curve_core::compute_pool_pda(NAMESPACE, CURVE, LAUNCH, COLLATERAL, factory);
     let curve = Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap();
-    let token = Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_TOKEN_ELF)).unwrap();
     let pool_state = PoolAccount {
         buy_policy: curve_core::BuyPolicy::Open,
         trade_control: curve_core::TradeControl::Unrestricted,
@@ -27,8 +20,8 @@ pub(super) fn seeded_state_with_sell_fee(
         namespace: NAMESPACE,
         token0_definition_id: LAUNCH,
         token1_definition_id: COLLATERAL,
-        owner: OWNER,
-        owner_program: None,
+        owner: factory,
+        owner_program: (FACTORY, *factory_seed.as_bytes()),
         pool: pool::Pool::create(pool::PoolCreateParams {
             token0_amount: 4_000,
             token1_amount: 0,
@@ -39,7 +32,7 @@ pub(super) fn seeded_state_with_sell_fee(
             } else {
                 curve_core::EndingPolicy::Depletion
             },
-            sell_fee_bps,
+            sell_fee_bps: 0,
             close_timestamp,
             close_on_depletion: Some(pool::TokenSide::Token0),
         })
@@ -58,6 +51,8 @@ pub(super) fn seeded_state_with_sell_fee(
     curve_core::Config::decode(&config).unwrap();
     let mut accounts = vec![
         account(Actor::new(pool, CURVE), borsh::to_vec(&pool_state).unwrap()),
+        token_definition(LAUNCH, "Launch", 4_000),
+        token_definition(COLLATERAL, "Collateral", 10_000),
         account(
             Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
             config,
@@ -71,24 +66,15 @@ pub(super) fn seeded_state_with_sell_fee(
         (bob, LAUNCH, 0),
         (bob, COLLATERAL, 200),
     ] {
-        accounts.push(account(
-            holding(owner, definition),
-            borsh::to_vec(&TokenState::Holding {
-                definition,
-                owner,
-                kind: TokenKind::Fungible,
-                balance,
-            })
-            .unwrap(),
-        ));
+        accounts.push(token_holding(owner, definition, balance));
     }
     (
         V03State::new()
             .with_zone(TEST_ZONE)
+            .with_programs_at(token_ata_programs())
             .with_programs_at(
                 [
                     (CURVE, curve),
-                    (TOKEN_PROGRAM_ACCOUNT_ID, token),
                     (clock_core::clock_account_id(), programs::clock()),
                 ]
                 .map(|(address, program)| (address, program, true)),
@@ -110,23 +96,20 @@ pub(super) fn buy_transaction(
         Actor::new(buyer, CURVE),
         Actor::new(pool, CURVE),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        Actor::new(buyer, TOKEN_PROGRAM_ACCOUNT_ID),
-        Actor::new(pool, TOKEN_PROGRAM_ACCOUNT_ID),
+        ata_actor(buyer),
+        ata_actor(pool),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        token_actor(LAUNCH),
+        token_actor(COLLATERAL),
         holding(pool, LAUNCH),
         holding(pool, COLLATERAL),
         holding(buyer, LAUNCH),
         holding(buyer, COLLATERAL),
         clock_core::clock_actor(),
     ];
-    let message = Message::try_new(
+    let mut message = Message::try_new(
         Actor::new(buyer, CURVE),
-        declarations(
-            actors,
-            &[
-                Actor::new(buyer, CURVE),
-                Actor::new(buyer, TOKEN_PROGRAM_ACCOUNT_ID),
-            ],
-        ),
+        declarations(actors, &[Actor::new(buyer, CURVE), ata_actor(buyer)]),
         BTreeMap::from([(buyer, state.get_account_by_id(buyer).nonce)]),
         CurveMessage::Execute {
             pool,
@@ -140,6 +123,13 @@ pub(super) fn buy_transaction(
         },
     )
     .unwrap();
+    for owner in [buyer, pool] {
+        for asset in [LAUNCH, COLLATERAL] {
+            message
+                .admission_evidence
+                .push(holding_evidence(owner, asset));
+        }
+    }
     let witnesses = test_witnesses(&message, &[key]);
     PublicTransaction::new(message, witnesses)
 }
@@ -205,182 +195,47 @@ pub(super) fn curve_factory_env_with_fee(
     salt: [u8; 32],
     protocol_fee_bps: u16,
 ) -> FixedFactoryEnv {
-    const FACTORY: AccountId = AccountId::new([17; 32]);
-    let key = PublicAccountSecret::new([23; 32]);
-    let creator = public_account_id(&key);
-    let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-    let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
-    let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
-    let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
-    let role = factory_core::compute_curve_creator_role_pda(NAMESPACE, FACTORY, salt);
-    let pool = curve_core::compute_pool_pda(NAMESPACE, CURVE, launch, COLLATERAL, factory);
-    let (policy, path) = allowlist_for(pool, creator);
-    let mut state = fixed_config(
-        V03State::new()
-            .with_zone(TEST_ZONE)
-            .with_programs_at(
-                ([
-                    (
-                        FACTORY,
-                        Program::new(Cow::Borrowed(launchpad_methods::FACTORY_ELF)).unwrap(),
-                    ),
-                    (
-                        CURVE,
-                        Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap(),
-                    ),
-                    (
-                        TOKEN_PROGRAM_ACCOUNT_ID,
-                        Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_TOKEN_ELF)).unwrap(),
-                    ),
-                    (
-                        factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-                        Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_AUTHORITY_ELF))
-                            .unwrap(),
-                    ),
-                ])
-                .map(|(address, program)| (address, program, true)),
-            )
-            .with_public_accounts([
-                account(
-                    Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
-                    borsh::to_vec(&TokenState::Definition {
-                        name: "Collateral".into(),
-                        kind: TokenKind::Fungible,
-                        supply: 10_000,
-                        metadata: None,
-                    })
-                    .unwrap(),
-                ),
-                account(
-                    holding(creator, COLLATERAL),
-                    borsh::to_vec(&TokenState::Holding {
-                        owner: creator,
-                        definition: COLLATERAL,
-                        kind: TokenKind::Fungible,
-                        balance: 1_000,
-                    })
-                    .unwrap(),
-                ),
-            ]),
-        0,
-        TREASURY,
-        false,
-    );
-    let mut actors = vec![
-        Actor::new(factory, FACTORY),
-        Actor::new(pool, CURVE),
-        Actor::new(role, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-        Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-        Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        Actor::new(launch, TOKEN_PROGRAM_ACCOUNT_ID),
-        Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
-    ];
-    for owner in [factory, mint, escrow, pool, creator, role, launch] {
-        actors.extend([
-            Actor::new(owner, FACTORY),
-            Actor::new(owner, CURVE),
-            Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID),
-            holding(owner, launch),
-            holding(owner, COLLATERAL),
-        ]);
-    }
-    let execute = |state: &mut V03State, instruction: factory_core::Message| {
-        let mut message = Message::try_new(
-            Actor::new(factory, FACTORY),
-            declarations(actors.iter().copied(), &creator_grants(creator, FACTORY)),
-            BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)]),
-            instruction,
-        )
-        .unwrap();
-        message.admission_evidence = vec![
-            lee::PublicAccountEvidence::Pda {
-                program: FACTORY,
-                seed: factory_core::compute_factory_seed(NAMESPACE, salt),
-            },
-            lee::PublicAccountEvidence::Pda {
-                program: CURVE,
-                seed: curve_core::compute_pool_pda_seed(NAMESPACE, launch, COLLATERAL, factory),
-            },
-        ];
-        for owner in [factory, mint, escrow, pool, creator] {
-            for definition in [launch, COLLATERAL] {
-                message
-                    .admission_evidence
-                    .push(lee::PublicAccountEvidence::Pda {
-                        program: TOKEN_PROGRAM_ACCOUNT_ID,
-                        seed: token::holding_seed(owner, definition),
-                    });
-            }
-        }
-        let witnesses = test_witnesses(&message, &[&key]);
-        state
-            .transition_from_public_transaction(&PublicTransaction::new(message, witnesses), 1, 0)
-            .unwrap();
+    let mut env = curve_factory_fixture(salt);
+    let creator = env.creator();
+    let pool = env.pool;
+    let launch = env.launch;
+    let (policy, _) = allowlist_for(pool, creator);
+    let create = factory_core::Message::CreateFactoryPool {
+        buy_policy: policy.clone(),
+        pause_policy: curve_core::PausePolicy::Disabled,
+        ending_policy: curve_core::EndingPolicy::Scheduled,
+        trade_mode: 0,
+        sell_fee_bps: 0,
+        per_block_token_limit: None,
+        graduation_hook_program_id: hook.then_some(LBP_HOOK_PROGRAM),
+        graduation_hook_configuration: configuration,
+        namespace: NAMESPACE,
+        launch_salt: salt,
+        name: "Curve".into(),
+        uri: "https://example.test/curve".into(),
+        graduation_reserve,
+        sale_reserve: 4_000,
+        graduation_policy: policy_terms,
+        creator_allocation: 200,
+        virtual_token_reserve: 10_000,
+        virtual_collateral_reserve: 1_000,
+        end_timestamp: Some(300),
+        curve_program_id: CURVE,
+        collateral_definition_id: COLLATERAL,
+        creator,
+        now: 0,
     };
-    execute(
-        &mut state,
-        factory_core::Message::CreateFactoryPool {
-            buy_policy: policy.clone(),
-            pause_policy: curve_core::PausePolicy::Disabled,
-            ending_policy: curve_core::EndingPolicy::Scheduled,
-            trade_mode: 0,
-            sell_fee_bps: 0,
-            per_block_token_limit: None,
-            graduation_hook_program_id: hook.then_some(LBP_HOOK_PROGRAM),
-            graduation_hook_configuration: configuration,
-            namespace: NAMESPACE,
-            launch_salt: salt,
-            name: "Curve".into(),
-            uri: "https://example.test/curve".into(),
-            graduation_reserve,
-            sale_reserve: 4_000,
-            graduation_policy: policy_terms,
-            creator_allocation: 200,
-            virtual_token_reserve: 10_000,
-            virtual_collateral_reserve: 1_000,
-            end_timestamp: Some(300),
-            curve_program_id: CURVE,
-            collateral_definition_id: COLLATERAL,
-            creator,
-            now: 0,
-        },
-    );
-    let stored = factory_core::FactoryState::decode(
-        state.get_account_by_id(factory).data.actor_state(FACTORY),
-    )
-    .unwrap();
+    env.execute(create, 0).unwrap();
+    let stored = saved_curve_factory(&env);
     assert_eq!(stored.creation_stage, factory_core::CreationStage::Active);
     assert_eq!(stored.buy_policy, policy);
     assert_eq!(stored.ending_policy, curve_core::EndingPolicy::Scheduled);
     assert_eq!(stored.sell_fee_bps, 0u16);
-    actors.extend([
-        clock_core::clock_actor(),
-        holding(TREASURY, COLLATERAL),
-        holding(NEXT_TREASURY, COLLATERAL),
-    ]);
-    state = clock_state(state, 100_000)
-        .with_programs_at(
-            ([(
-                LBP_HOOK_PROGRAM,
-                Program::new(Cow::Borrowed(adapter_elf)).unwrap(),
-            )])
-            .map(|(address, program)| (address, program, true)),
-        )
-        .with_public_accounts([
-            token_holding(TREASURY, COLLATERAL, 0),
-            token_holding(NEXT_TREASURY, COLLATERAL, 0),
-        ]);
-    let mut env = FixedFactoryEnv {
-        state,
-        factory,
-        pool,
-        launch,
-        escrow,
-        key,
-        actors,
-        salt,
-        path,
-    };
+    env.state = clock_state(env.state, 100_000).with_programs_at([(
+        LBP_HOOK_PROGRAM,
+        Program::new(Cow::Borrowed(adapter_elf)).unwrap(),
+        true,
+    )]);
     if hook {
         initialize_lbp_adapter(&mut env, factory_core::GraduationIntentKind::Curve);
     }
@@ -392,10 +247,7 @@ pub(super) fn curve_factory_env_with_fee(
         Actor::new(creator, CURVE),
         declarations(
             env.actors.iter().copied(),
-            &[
-                Actor::new(creator, CURVE),
-                Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-            ],
+            &[Actor::new(creator, CURVE), ata_actor(creator)],
         ),
         BTreeMap::from([(creator, env.state.get_account_by_id(creator).nonce)]),
         CurveMessage::Execute {
@@ -412,10 +264,7 @@ pub(super) fn curve_factory_env_with_fee(
     .unwrap();
     message
         .admission_evidence
-        .push(lee::PublicAccountEvidence::Pda {
-            program: TOKEN_PROGRAM_ACCOUNT_ID,
-            seed: token::holding_seed(creator, launch),
-        });
+        .push(holding_evidence(creator, launch));
     let witnesses = test_witnesses(&message, &[&env.key]);
     env.state
         .transition_from_public_transaction(&PublicTransaction::new(message, witnesses), 1, 100_000)
@@ -424,12 +273,90 @@ pub(super) fn curve_factory_env_with_fee(
     env
 }
 
+pub(super) fn curve_factory_fixture(salt: [u8; 32]) -> FixedFactoryEnv {
+    let key = PublicAccountSecret::new([23; 32]);
+    let creator = public_account_id(&key);
+    let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
+    let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+    let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
+    let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
+    let role = factory_core::compute_curve_creator_role_pda(NAMESPACE, FACTORY, salt);
+    let pool = curve_core::compute_pool_pda(NAMESPACE, CURVE, launch, COLLATERAL, factory);
+    let (_, path) = allowlist_for(pool, creator);
+    let state = fixed_config(
+        V03State::new()
+            .with_zone(TEST_ZONE)
+            .with_programs_at(token_ata_programs())
+            .with_programs_at(
+                ([
+                    (
+                        FACTORY,
+                        Program::new(Cow::Borrowed(launchpad_methods::FACTORY_ELF)).unwrap(),
+                    ),
+                    (
+                        CURVE,
+                        Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap(),
+                    ),
+                    (
+                        factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
+                        Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_AUTHORITY_ELF))
+                            .unwrap(),
+                    ),
+                ])
+                .map(|(address, program)| (address, program, true)),
+            )
+            .with_public_accounts([
+                token_holding(TREASURY, COLLATERAL, 0),
+                token_holding(NEXT_TREASURY, COLLATERAL, 0),
+                token_definition(COLLATERAL, "Collateral", 10_000),
+                token_holding(creator, COLLATERAL, 1_000),
+            ]),
+        0,
+        TREASURY,
+        false,
+    );
+    let mut actors = vec![
+        clock_core::clock_actor(),
+        holding(TREASURY, COLLATERAL),
+        holding(NEXT_TREASURY, COLLATERAL),
+        Actor::new(factory, FACTORY),
+        Actor::new(pool, CURVE),
+        Actor::new(role, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+        Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+        Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
+        token_actor(mint),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        token_actor(launch),
+        token_actor(COLLATERAL),
+    ];
+    for owner in [factory, mint, escrow, pool, creator, role, launch] {
+        actors.extend([
+            Actor::new(owner, FACTORY),
+            Actor::new(owner, CURVE),
+            ata_actor(owner),
+            holding(owner, launch),
+            holding(owner, COLLATERAL),
+        ]);
+    }
+    FixedFactoryEnv {
+        state,
+        factory,
+        pool,
+        launch,
+        escrow,
+        key,
+        actors,
+        salt,
+        path,
+    }
+}
+
 pub(super) fn saved_curve_factory(env: &FixedFactoryEnv) -> factory_core::FactoryState {
     factory_core::FactoryState::decode(
         env.state
             .get_account_by_id(env.factory)
             .data
-            .actor_state(LBP_FACTORY_PROGRAM),
+            .actor_state(FACTORY),
     )
     .unwrap()
 }
@@ -439,7 +366,6 @@ pub(super) fn curve_factory_setup_case(
     sell_fee_bps: u16,
     buy_after_setup: bool,
 ) {
-    const FACTORY: AccountId = AccountId::new([17; 32]);
     let key = PublicAccountSecret::new([21; 32]);
     let creator = public_account_id(&key);
     let salt = [24; 32];
@@ -453,6 +379,7 @@ pub(super) fn curve_factory_setup_case(
     let mut state = fixed_config(
         V03State::new()
             .with_zone(TEST_ZONE)
+            .with_programs_at(token_ata_programs())
             .with_programs_at(
                 [
                     (
@@ -464,10 +391,6 @@ pub(super) fn curve_factory_setup_case(
                         Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap(),
                     ),
                     (
-                        TOKEN_PROGRAM_ACCOUNT_ID,
-                        Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_TOKEN_ELF)).unwrap(),
-                    ),
-                    (
                         factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
                         Program::new(Cow::Borrowed(lez_compat_methods::COMPAT_AUTHORITY_ELF))
                             .unwrap(),
@@ -476,26 +399,8 @@ pub(super) fn curve_factory_setup_case(
                 .map(|(address, program)| (address, program, true)),
             )
             .with_public_accounts([
-                account(
-                    Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
-                    borsh::to_vec(&TokenState::Definition {
-                        name: "Collateral".into(),
-                        kind: TokenKind::Fungible,
-                        supply: 10_000,
-                        metadata: None,
-                    })
-                    .unwrap(),
-                ),
-                account(
-                    holding(creator, COLLATERAL),
-                    borsh::to_vec(&TokenState::Holding {
-                        owner: creator,
-                        definition: COLLATERAL,
-                        kind: TokenKind::Fungible,
-                        balance: 1_000,
-                    })
-                    .unwrap(),
-                ),
+                token_definition(COLLATERAL, "Collateral", 10_000),
+                token_holding(creator, COLLATERAL, 1_000),
             ]),
         0,
         TREASURY,
@@ -507,34 +412,28 @@ pub(super) fn curve_factory_setup_case(
         Actor::new(role, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        Actor::new(launch, TOKEN_PROGRAM_ACCOUNT_ID),
-        Actor::new(COLLATERAL, TOKEN_PROGRAM_ACCOUNT_ID),
+        token_actor(mint),
+        ata_actor(ATA_PROGRAM_ACCOUNT_ID),
+        token_actor(launch),
+        token_actor(COLLATERAL),
     ];
     for owner in [factory, mint, escrow, pool, creator, role, launch] {
         actors.extend([
             Actor::new(owner, FACTORY),
             Actor::new(owner, CURVE),
-            Actor::new(owner, TOKEN_PROGRAM_ACCOUNT_ID),
+            ata_actor(owner),
             holding(owner, launch),
             holding(owner, COLLATERAL),
         ]);
     }
-    let mut admission_evidence = vec![
-        lee::PublicAccountEvidence::Pda {
-            program: FACTORY,
-            seed: factory_core::compute_factory_seed(NAMESPACE, salt),
-        },
-        lee::PublicAccountEvidence::Pda {
-            program: CURVE,
-            seed: curve_core::compute_pool_pda_seed(NAMESPACE, launch, COLLATERAL, factory),
-        },
-    ];
+    let mut admission_evidence = factory_pda_evidence(salt, true);
+    admission_evidence.push(lee::PublicAccountEvidence::Pda {
+        program: CURVE,
+        seed: curve_core::compute_pool_pda_seed(NAMESPACE, launch, COLLATERAL, factory),
+    });
     for owner in [factory, mint, escrow, pool, creator] {
         for definition in [launch, COLLATERAL] {
-            admission_evidence.push(lee::PublicAccountEvidence::Pda {
-                program: TOKEN_PROGRAM_ACCOUNT_ID,
-                seed: token::holding_seed(owner, definition),
-            });
+            admission_evidence.push(holding_evidence(owner, definition));
         }
     }
     let sale_reserve = 4_000;
@@ -634,13 +533,7 @@ pub(super) fn curve_factory_setup_case(
     }
     let mut message = Message::try_new(
         Actor::new(creator, CURVE),
-        declarations(
-            actors,
-            &[
-                Actor::new(creator, CURVE),
-                Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-            ],
-        ),
+        declarations(actors, &[Actor::new(creator, CURVE), ata_actor(creator)]),
         BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)]),
         CurveMessage::Execute {
             pool,
@@ -656,10 +549,7 @@ pub(super) fn curve_factory_setup_case(
     .unwrap();
     message
         .admission_evidence
-        .push(lee::PublicAccountEvidence::Pda {
-            program: TOKEN_PROGRAM_ACCOUNT_ID,
-            seed: token::holding_seed(creator, launch),
-        });
+        .push(holding_evidence(creator, launch));
     let witnesses = test_witnesses(&message, &[&key]);
     let transaction = PublicTransaction::new(message, witnesses);
     let (diff, charge) = lee::ValidatedStateDiff::from_public_transaction_with_cycle_budget(

@@ -17,28 +17,102 @@ fn curve_creation_rejects_policy_for_another_pool() {
 }
 
 #[test]
+fn curve_creation_enforces_the_token_name_byte_limit() {
+    for (count, valid) in [(32, true), (33, false)] {
+        let mut input = creation();
+        let mut message: Message = borsh::from_slice(&input.message).unwrap();
+        let Message::CreateFactoryPool { name, .. } = &mut message else {
+            unreachable!()
+        };
+        *name = "é".repeat(count);
+        input.message = borsh::to_vec(&message).unwrap();
+        assert_eq!(
+            handle(&input).err(),
+            if valid {
+                None
+            } else {
+                Some(Error::InvalidTerms)
+            }
+        );
+    }
+}
+
+#[test]
+fn curve_mint_requires_the_pending_raw_holding_grant() {
+    let create = creation();
+    let initial = handle(&create).unwrap();
+    let setup = Creation::new(&create, &initial);
+    let input = setup.namespace_reply(&initial, config());
+    let checked = handle(&input).unwrap();
+    let ready = handle(&reply(&input, &checked, definition())).unwrap();
+    let requested =
+        Creation::finish_call(create.receiver, &initial.sync_messages[1], &ready).unwrap();
+    let valid = Creation::holding_grant_reply(create.receiver, &requested);
+    let raw = valid.from.unwrap();
+
+    let mut wrong_sender = valid.clone();
+    wrong_sender.from = Some(ata_actor(raw.account_id));
+    wrong_sender.message.clear();
+    assert_eq!(handle(&wrong_sender).err(), Some(Error::Unauthorized));
+
+    let mut no_grant = valid.clone();
+    no_grant.grants.clear();
+    assert_eq!(handle(&no_grant).err(), Some(Error::Unauthorized));
+
+    let mut malformed = valid.clone();
+    malformed.message.clear();
+    assert_eq!(handle(&malformed).err(), Some(Error::InvalidMessage));
+
+    let mut wrong_holding = valid.clone();
+    wrong_holding.message = borsh::to_vec(&token::InitialHoldingGrant { holding: id(43) }).unwrap();
+    assert_eq!(handle(&wrong_holding).err(), Some(Error::WrongAccount));
+
+    let mut replay = valid;
+    replay.pre_state = handle(&replay).unwrap().post_state.unwrap();
+    assert!(handle(&replay).is_err());
+}
+
+#[test]
+fn curve_allocation_requires_an_empty_raw_mint_holding() {
+    let (_, mint, setup) = minted();
+    let state = FactoryState::decode(mint.post_state.as_ref().unwrap()).unwrap();
+    let mut input = setup.continuation(&mint, LbpCreationStage::Minted);
+    let mut response = handle(&input).unwrap();
+    input = proof(&input, &response, id(42));
+    response = handle(&input).unwrap();
+    for bytes in [
+        launch_definition(&state),
+        holding(state.token_definition_id, 900),
+        holding(state.token_definition_id, 0),
+        holding(state.token_definition_id, 0),
+    ] {
+        input = reply(&input, &response, bytes);
+        response = handle(&input).unwrap();
+    }
+    let input = reply(&input, &response, holding(state.token_definition_id, 1));
+    assert_eq!(handle(&input).err(), Some(Error::InvalidCustody));
+}
+
+#[test]
 fn curve_allocation_funds_only_sale_inventory_and_locks_creator_tokens() {
     let (_, mint, setup) = minted();
     let (input, response) = continued(&setup, &mint, 900, 0, 0);
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(state.creation_stage, CreationStage::Allocated);
-    let transfers: Vec<_> = response
-        .sync_messages
-        .iter()
-        .filter_map(|m| borsh::from_slice::<token::Message>(&m.message).ok())
-        .filter(|m| matches!(m, token::Message::Transfer { .. }))
-        .collect();
+    let transfers = ata_transfers(&response);
     assert_eq!(
         transfers,
         vec![
-            token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: state.token_definition_id,
-                recipient: input.receiver.account_id,
+                to: holding_address(input.receiver.account_id, state.token_definition_id),
                 amount: 800
             },
-            token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: state.token_definition_id,
-                recipient: state.creator_escrow_id,
+                to: holding_address(state.creator_escrow_id, state.token_definition_id),
                 amount: 100
             }
         ]
@@ -46,7 +120,7 @@ fn curve_allocation_funds_only_sale_inventory_and_locks_creator_tokens() {
 }
 
 #[test]
-fn curve_preparation_uses_neutral_restriction_and_defers_funding() {
+fn curve_preparation_carries_factory_seed_and_leaves_funding_for_activation() {
     let (_, mint, setup) = minted();
     let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
     let (input, response) = continued(&setup, &allocated, 0, 800, 100);
@@ -57,16 +131,14 @@ fn curve_preparation_uses_neutral_restriction_and_defers_funding() {
         .iter()
         .find(|m| m.to == Actor::new(input.receiver.account_id, id(6)))
         .unwrap();
-    assert_eq!(
-        call.pda_seeds,
-        [compute_factory_seed(state.namespace, state.launch_salt)].into()
-    );
+    let seed = compute_factory_seed(state.namespace, state.launch_salt);
+    assert_eq!(response.sync_messages.len(), 1);
+    assert_eq!(call.pda_seeds, [seed].into());
     let curve_core::Message::CreatePool {
         allowed_input_token,
-        defer_funding,
         token0_amount,
         token1_amount,
-        owner_program_id,
+        factory_seed,
         close_on_depletion,
         ending_policy,
         ..
@@ -75,9 +147,8 @@ fn curve_preparation_uses_neutral_restriction_and_defers_funding() {
         panic!("prepare")
     };
     assert_eq!(allowed_input_token, Some(1));
-    assert!(defer_funding);
     assert_eq!((token0_amount, token1_amount), (800, 0));
-    assert_eq!(owner_program_id, Some(id(7)));
+    assert_eq!(factory_seed, *seed.as_bytes());
     assert_eq!(close_on_depletion, Some(0));
     assert_eq!(ending_policy, EndingPolicy::Either);
 }
@@ -119,11 +190,7 @@ fn curve_activation_rejects_a_replaced_or_downgraded_pool_policy() {
         saved.buy_policy = policy;
         let next = reply(&input, &response, borsh::to_vec(&saved).unwrap());
         let next_response = handle(&next).unwrap();
-        let next = reply(
-            &next,
-            &next_response,
-            holding(state.pool_id, state.token_definition_id, 0),
-        );
+        let next = reply(&next, &next_response, holding(state.token_definition_id, 0));
         assert!(matches!(handle(&next), Err(Error::InvalidState)));
     }
 }
@@ -164,7 +231,7 @@ fn curve_allowlist_policy_is_unchanged_through_all_creation_stages() {
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
     for bytes in [
         borsh::to_vec(&pool_state(&state, input.receiver, false)).unwrap(),
-        holding(state.pool_id, state.token_definition_id, 0),
+        holding(state.token_definition_id, 0),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap();
@@ -182,13 +249,14 @@ fn curve_activation_grants_funding_only_to_the_factory_token_call() {
     assert_eq!(state.creation_stage, CreationStage::Active);
     assert_eq!(
         response.sync_messages[0].to,
-        Actor::new(input.receiver.account_id, TOKEN_PROGRAM_ACCOUNT_ID)
+        ata_actor(input.receiver.account_id)
     );
     assert_eq!(
-        borsh::from_slice::<token::Message>(&response.sync_messages[0].message).unwrap(),
-        token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&response.sync_messages[0].message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: state.token_definition_id,
-            recipient: state.pool_id,
+            to: holding_address(state.pool_id, state.token_definition_id),
             amount: 800
         }
     );
@@ -263,13 +331,9 @@ fn curve_creation_queues_the_namespace_read_before_its_continuations() {
 }
 
 #[test]
-fn curve_creation_wire_rejects_the_removed_creator_nft_argument() {
+fn curve_creation_rejects_trailing_bytes() {
     let mut input = creation();
-    let legacy_argument = [43; 32];
-    input.message.splice(
-        input.message.len() - 8..input.message.len() - 8,
-        legacy_argument,
-    );
+    input.message.push(0);
     assert!(matches!(handle(&input), Err(Error::InvalidMessage)));
 }
 
@@ -359,11 +423,7 @@ fn curve_activation_rejects_a_valid_direct_pool_ending_policy() {
     saved.pool.close_on_depletion = None;
     input = reply(&input, &response, borsh::to_vec(&saved).unwrap());
     response = handle(&input).unwrap();
-    input = reply(
-        &input,
-        &response,
-        holding(state.pool_id, state.token_definition_id, 0),
-    );
+    input = reply(&input, &response, holding(state.token_definition_id, 0));
     assert_eq!(handle(&input).err(), Some(Error::InvalidCustody));
 }
 
@@ -412,7 +472,7 @@ fn curve_setup_keeps_each_selected_ending_and_its_depletion_side() {
         let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
         for bytes in [
             borsh::to_vec(&pool_state(&state, input.receiver, false)).unwrap(),
-            holding(state.pool_id, state.token_definition_id, 0),
+            holding(state.token_definition_id, 0),
         ] {
             input = reply(&input, &response, bytes);
             response = handle(&input).unwrap();
@@ -526,11 +586,7 @@ fn curve_forwards_the_retained_fee_and_purchase_limit() {
             }
             request = reply(&request, &response, borsh::to_vec(&saved).unwrap());
             let response = handle(&request).unwrap();
-            request = reply(
-                &request,
-                &response,
-                holding(state.pool_id, state.token_definition_id, 0),
-            );
+            request = reply(&request, &response, holding(state.token_definition_id, 0));
             let result = handle(&request);
             if case == 0 {
                 assert_eq!(
@@ -677,7 +733,7 @@ fn curve_setup_keeps_an_exclusive_expiry_and_no_lower_bound() {
     let active = handle(&reply(
         &input,
         &checked_pool,
-        holding(state.pool_id, state.token_definition_id, 0),
+        holding(state.token_definition_id, 0),
     ))
     .unwrap();
     for response in [

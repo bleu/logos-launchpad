@@ -12,6 +12,8 @@ license = "MIT OR Apache-2.0"
 eligibility-policy = { path = "../eligibility-policy" }
 sale-policy = { path = "../sale-policy" }
 lez-compat-core.workspace = true
+token_core = { path = "../../third-party/lez-programs/programs/token/core" }
+ata_core = { path = "../../third-party/lez-programs/programs/ata/core" }
 borsh.workspace = true
 clock_core.workspace = true
 lee_core.workspace = true

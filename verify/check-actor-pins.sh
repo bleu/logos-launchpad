@@ -6,19 +6,25 @@ source verify/actor-tools.env
 fail() { printf 'check-pins: %s\n' "$1" >&2; exit 1; }
 case "${1:-}" in ''|--tools) [ "$#" -le 1 ] || fail 'usage: check-actor-pins.sh [--tools]' ;; *) fail 'usage: check-actor-pins.sh [--tools]' ;; esac
 base=packages/lez-compat
-for manifest in Cargo.toml methods/Cargo.toml methods/guest/Cargo.toml "$base/Cargo.toml" "$base/methods/guest/Cargo.toml" "$base/execution/Cargo.toml"; do
+vendor=third-party/lez-programs
+vendor_manifests=(
+  "$vendor/programs/token/Cargo.toml" "$vendor/programs/token/core/Cargo.toml" "$vendor/programs/token/methods/guest/Cargo.toml"
+  "$vendor/programs/ata/Cargo.toml" "$vendor/programs/ata/core/Cargo.toml" "$vendor/programs/ata/methods/guest/Cargo.toml"
+)
+vendor_locks=("$vendor/Cargo.lock" "$vendor/programs/token/methods/guest/Cargo.lock" "$vendor/programs/ata/methods/guest/Cargo.lock")
+for manifest in Cargo.toml methods/Cargo.toml methods/guest/Cargo.toml "$base/Cargo.toml" "$base/methods/guest/Cargo.toml" "${vendor_manifests[@]}"; do
   lines="$(grep 'git = "https://github.com/logos-blockchain/logos-execution-zone.git"' "$manifest")" || fail "missing actor LEZ dependency: $manifest"
   if printf '%s\n' "$lines" | grep -vF "rev = \"$ACTOR_LEZ_REV\"" >/dev/null; then
     fail "actor LEZ revision differs in $manifest"
   fi
 done
-for lock in Cargo.lock methods/Cargo.lock methods/guest/Cargo.lock "$base/Cargo.lock" "$base/methods/guest/Cargo.lock" "$base/execution/Cargo.lock"; do
+for lock in Cargo.lock methods/Cargo.lock methods/guest/Cargo.lock "$base/Cargo.lock" "$base/methods/guest/Cargo.lock" "${vendor_locks[@]}"; do
   lines="$(grep '^source = "git+https://github.com/logos-blockchain/logos-execution-zone.git' "$lock")" || fail "missing actor LEZ lock source: $lock"
   if printf '%s\n' "$lines" | grep -vF "?rev=$ACTOR_LEZ_REV#$ACTOR_LEZ_REV\"" >/dev/null; then
     fail "actor LEZ lock revision differs in $lock"
   fi
 done
-for lock in Cargo.lock methods/Cargo.lock methods/guest/Cargo.lock "$base/Cargo.lock" "$base/methods/Cargo.lock" "$base/methods/guest/Cargo.lock" "$base/execution/Cargo.lock" packages/weighted-math/zkvm/Cargo.lock packages/weighted-math/zkvm/methods/guest/Cargo.lock; do
+for lock in Cargo.lock methods/Cargo.lock methods/guest/Cargo.lock "$base/Cargo.lock" "$base/methods/Cargo.lock" "$base/methods/guest/Cargo.lock" packages/weighted-math/zkvm/Cargo.lock packages/weighted-math/zkvm/methods/guest/Cargo.lock "${vendor_locks[@]}"; do
   awk -v expected="$ACTOR_RISC0_VERSION" -v build_expected="$ACTOR_RISC0_BUILD_VERSION" '
     /^name = / {name=$3}
     /^version = / && (name == "\"risc0-zkvm\"" || name == "\"risc0-build\"") {

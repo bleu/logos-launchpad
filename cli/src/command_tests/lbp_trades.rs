@@ -2,13 +2,15 @@ use std::io::Write;
 
 use clap::Parser;
 use common::{HashType, block::TransactionReceipt};
-use factory_core::{LbpCreationStage, TradeMode};
-use launchpad_client::{
-    EndingPolicy, PoolProgram, TOKEN_PROGRAM_ACCOUNT_ID, TrustedDeployment, WriteTransport,
+use curve_core::token_custody::{
+    holding_address,
+    token::{TokenHolding, TokenState},
+    token_actor,
 };
+use factory_core::{LbpCreationStage, TradeMode};
+use launchpad_client::{EndingPolicy, PoolProgram, TrustedDeployment, WriteTransport};
 use lee::AccountId;
 use lee_core::{account::Actor, program::ProgramId};
-use lez_compat_core::token::{self, TokenKind, TokenState};
 use serde_json::Value;
 use wallet::WalletSequencerClient;
 
@@ -102,18 +104,38 @@ fn save_holding(
     balance: u128,
 ) {
     node.save(
-        Actor::new(
-            token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition),
-            TOKEN_PROGRAM_ACCOUNT_ID,
-        ),
-        borsh::to_vec(&TokenState::Holding {
-            owner,
-            definition,
-            kind: TokenKind::Fungible,
+        token_actor(holding_address(owner, definition)),
+        TokenState::Holding(TokenHolding {
+            definition_id: definition,
             balance,
         })
-        .unwrap(),
+        .encode(),
     );
+}
+
+#[tokio::test]
+async fn price_rejects_malformed_or_mismatched_pool_holdings() {
+    let mut node = trade_fixture(false);
+    let (_, launch) = lbp_state(false);
+    let holding = holding_address(launch.pool_id, launch.collateral_definition_id);
+    let wrong_definition = TokenState::Holding(TokenHolding {
+        definition_id: launch.token_definition_id,
+        balance: u128::MAX,
+    })
+    .encode();
+    for invalid in [vec![255], wrong_definition] {
+        node.save(token_actor(holding), invalid);
+        let (code, result) = price(&node, &["--tokens", "100"]).await;
+        assert_eq!(code, 1, "{result}");
+        assert_eq!(result["error"]["category"], "invalid_trade_holding");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(&holding.to_string())
+        );
+    }
+    assert_eq!(node.sent_count(), 0);
 }
 
 #[tokio::test]

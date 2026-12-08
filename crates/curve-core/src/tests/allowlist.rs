@@ -1,13 +1,14 @@
 use super::fixture::{
-    HOLDER, NS, OWNER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, create_request,
-    namespace, pool_id, pool_state, start,
+    HOLDER, NS, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, create_message, create_request,
+    handle, namespace, owner, pool_id, pool_state, start,
 };
-use crate::{Message, PoolAccount, handle};
+use crate::token_custody::{ata, holding_address};
+use crate::{Message, PoolAccount};
 use lee_core::account::{AccountId, Actor};
 
 #[test]
 fn allowlist_creation_rejects_a_different_sale_policy_id() {
-    let mut message = create_message(false);
+    let mut message = create_message();
     if let Message::CreatePool { buy_policy, .. } = &mut message {
         *buy_policy = crate::BuyPolicy::Allowlist(crate::AllowlistPolicy {
             version: 1,
@@ -138,12 +139,12 @@ fn allowlist_exact_input_and_output_buys_can_reuse_membership() {
         assert_eq!(state.buy_policy, policy);
         assert!(state.pool.real_reserve0 < before);
         assert!(response.sync_messages.iter().any(|call| matches!(
-            borsh::from_slice::<lez_compat_core::token::Message>(&call.message),
-            Ok(lez_compat_core::token::Message::Transfer {
+            borsh::from_slice::<ata::Message>(&call.message),
+            Ok(ata::Message::Transfer {
                 definition: TOKEN0,
-                recipient: HOLDER,
+                to,
                 ..
-            })
+            }) if to == holding_address(HOLDER, TOKEN0)
         )));
     }
 }
@@ -151,7 +152,7 @@ fn allowlist_exact_input_and_output_buys_can_reuse_membership() {
 #[test]
 fn allowlist_copied_membership_cannot_buy_for_another_trader() {
     let mut state = pool_state();
-    let (policy, path) = allowlist_for(OWNER);
+    let (policy, path) = allowlist_for(owner());
     state.buy_policy = policy;
     for membership in [None, Some(path)] {
         for message in [
@@ -181,7 +182,7 @@ fn allowlist_copied_membership_cannot_buy_for_another_trader() {
 #[test]
 fn allowlist_does_not_gate_permitted_sells() {
     let mut state = pool_state();
-    state.buy_policy = allowlist_for(OWNER).0;
+    state.buy_policy = allowlist_for(owner()).0;
     let message = Message::SwapExactInput {
         amount_in: 250,
         min_amount_out: 1,
@@ -214,7 +215,7 @@ fn allowlist_does_not_gate_permitted_sells() {
 #[test]
 fn allowlist_creation_and_activation_keep_the_same_policy() {
     let (policy, _) = allowlist_for(HOLDER);
-    let mut message = create_message(true);
+    let mut message = create_message();
     if let Message::CreatePool { buy_policy, .. } = &mut message {
         *buy_policy = policy.clone();
     }
@@ -227,7 +228,7 @@ fn allowlist_creation_and_activation_keep_the_same_policy() {
         start(&state, Message::ActivatePool { now: 1 }).unwrap(),
         &state,
         namespace(),
-        [0, 0],
+        [800, 25],
     )
     .unwrap();
     let state = PoolAccount::decode(&activated.post_state.unwrap()).unwrap();

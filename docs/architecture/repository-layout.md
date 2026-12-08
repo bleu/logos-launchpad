@@ -17,7 +17,8 @@ These are code and review boundaries, not assigned maintainers or branch-protect
 | `crates/eligibility-policy/` | Shared public-trader membership checks |
 | `crates/private-flow-core/` | Private helper boundary; currently returns unsupported errors |
 | `packages/weighted-math/` | Independent unaudited math kernel, numerical fixtures, harness, fuzzing and guest parity; no sale policy |
-| `packages/lez-compat/` | Temporary token, ATA and role-authority support; no replacement wallet, network-fee mechanism or execution engine |
+| `packages/lez-compat/` | Temporary role authority, clock helpers and IDL tools |
+| `third-party/lez-programs/` | Vendored fungible Token and ATA programs for the selected LEZ revision |
 | `methods/guest/` | Thin actor dispatch and guest build profiles, without duplicated handler logic |
 | `crates/launchpad-client/` | Quotes, current-state reads and actor transaction construction |
 | `cli/` | Argument parsing, output and client calls, without independent protocol logic |

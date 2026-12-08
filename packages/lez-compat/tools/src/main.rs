@@ -1,4 +1,3 @@
-use lee_core::account::AccountId;
 use quote::ToTokens;
 use serde_json::{Value, json};
 use std::error::Error;
@@ -235,7 +234,6 @@ fn main() -> Result<(), Box<dyn Error>> {
                     "StateReply": [{"name": "state", "type": "Vec<u8>"}],
                 },
                 "modules": {
-                    "token": module(&std::fs::read_to_string(core.join("token.rs"))?, false)?,
                     "authority": module(&std::fs::read_to_string(core.join("authority.rs"))?, false)?,
                 }
             });
@@ -256,7 +254,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                 source_events(name, source, &modules[*name], &mut events, &mut selectors)?;
             }
             let registered = parsed.keys().map(|name| (*name).to_owned()).collect();
-            let mut imports = std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
+            let mut imports =
+                std::collections::BTreeMap::<String, std::collections::BTreeSet<String>>::new();
             for (parent, source) in &parsed {
                 for item in &source.items {
                     if let syn::Item::Use(item) = item {
@@ -270,7 +269,10 @@ fn main() -> Result<(), Box<dyn Error>> {
                             && parsed.contains_key(name.as_str())
                             && name != *parent
                         {
-                            imports.entry(parent.to_string()).or_default().insert(name.clone());
+                            imports
+                                .entry(parent.to_string())
+                                .or_default()
+                                .insert(name.clone());
                         }
                         if parsed.get(name.as_str()).is_some_and(|source| {
                             source.items.iter().any(|item| {
@@ -288,29 +290,26 @@ fn main() -> Result<(), Box<dyn Error>> {
                 resolve_qualified_types(module, &registered, &mut dependencies);
                 dependencies.remove(name);
                 if !dependencies.is_empty() {
-                    imports.entry(name.clone()).or_default().extend(dependencies);
+                    imports
+                        .entry(name.clone())
+                        .or_default()
+                        .extend(dependencies);
                 }
             }
-            println!("{}", serde_json::to_string_pretty(&json!({
-                "encoding": "borsh", "version": 1, "modules": modules,
-                "imports": imports, "events": events,
-                "upstream_types": {
-                    "AccountId": "[u8;32]", "PdaSeed": "[u8;32]",
-                    "Actor": [{"name": "account_id", "type": "AccountId"}, {"name": "program_account_id", "type": "AccountId"}],
-                    "StateReply": [{"name": "state", "type": "Vec<u8>"}],
-                }
-            }))?);
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({
+                    "encoding": "borsh", "version": 1, "modules": modules,
+                    "imports": imports, "events": events,
+                    "upstream_types": {
+                        "AccountId": "[u8;32]", "PdaSeed": "[u8;32]",
+                        "Actor": [{"name": "account_id", "type": "AccountId"}, {"name": "program_account_id", "type": "AccountId"}],
+                        "StateReply": [{"name": "state", "type": "Vec<u8>"}],
+                    }
+                }))?
+            );
         }
-        [command, definition, recipient, amount] if command == "encode-transfer" => {
-            let account = |value: &str| -> Result<AccountId, Box<dyn Error>> {
-                Ok(AccountId::new(hex::decode(value)?.try_into().map_err(|_| "account ID must contain 32 bytes")?))
-            };
-            let message = lez_compat_core::token::Message::Transfer {
-                definition: account(definition)?, recipient: account(recipient)?, amount: amount.parse()?,
-            };
-            println!("{}", hex::encode(borsh::to_vec(&message)?));
-        }
-        _ => return Err("usage: lez-compat-tools idl | idl-source <module=source.rs>... | encode-transfer <definition hex> <recipient hex> <amount>".into()),
+        _ => return Err("usage: lez-compat-tools idl | idl-source <module=source.rs>...".into()),
     }
     Ok(())
 }

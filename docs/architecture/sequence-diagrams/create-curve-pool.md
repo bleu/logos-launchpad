@@ -25,4 +25,4 @@ sequenceDiagram
 
 Success leaves a funded pool. Failure rolls back sale state, token changes and sale events. Namespace administration does not grant creator rights, and the administrator does not approve creation.
 
-The factory retains pool ownership. Saved graduation terms govern post-close payouts. See [settlement and graduation](../../adr/0020-settlement-and-graduation.md) and [ending rules](../../adr/0025-sale-closing.md).
+The pool accepts setup only from the pinned factory. The factory retains control of the pool and its reserves. Saved graduation terms govern post-close payouts. See [settlement and graduation](../../adr/0020-settlement-and-graduation.md) and [ending rules](../../adr/0025-sale-closing.md).

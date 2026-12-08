@@ -1,16 +1,17 @@
 //! Immutable percentage distribution for public graduation assets.
 use borsh::{BorshDeserialize, BorshSerialize};
+use curve_core::token_custody::{create_holding, holding_address, token, token_actor, transfer};
 use factory_core::{
     AdapterState, FactoryState, GraduationIntentKind, GraduationRequest, GraduationResult,
-    LbpLaunchState, LbpSetupMode, TOKEN_PROGRAM_ACCOUNT_ID, compute_definition_pda,
-    compute_factory_pda, compute_graduation_pda, compute_graduation_seed,
+    LbpLaunchState, LbpSetupMode, compute_definition_pda, compute_factory_pda,
+    compute_graduation_pda, compute_graduation_seed,
 };
 use lee_core::{
     account::{AccountId, Actor},
-    program::{ProgramEvent, ReceiveInput, Response, StateReply, SyncMessage},
+    program::{ProgramEvent, ReceiveInput, Response, StateReply},
 };
-use lez_compat_core::token::{self, TokenKind, TokenState};
 use serde::{Deserialize, Serialize};
+use token::TokenState;
 
 pub const VERSION: u8 = 1;
 pub const DISTRIBUTION_EVENT_SELECTOR: [u8; 8] = [78, 169, 222, 125, 157, 30, 46, 109];
@@ -235,36 +236,21 @@ impl DistributionEvent {
     pub const SELECTOR_NAME: &'static str = "distribution_adapter::DistributionV1";
 }
 
-fn token_actor(id: AccountId) -> Actor {
-    Actor::new(id, TOKEN_PROGRAM_ACCOUNT_ID)
-}
 fn holding(owner: AccountId, definition: AccountId) -> Actor {
-    token_actor(token::holding_address(
-        TOKEN_PROGRAM_ACCOUNT_ID,
-        owner,
-        definition,
-    ))
+    token_actor(holding_address(owner, definition))
 }
 fn read(response: Response, actor: Actor) -> Response {
     response.send_sync(actor, &token::Message::ReadState)
 }
 fn definition(value: TokenState) -> Result<(), Error> {
     match value {
-        TokenState::Definition {
-            kind: TokenKind::Fungible,
-            ..
-        } => Ok(()),
+        TokenState::Definition(_) => Ok(()),
         _ => Err(Error::InvalidCustody),
     }
 }
-fn balance(value: TokenState, owner: AccountId, definition: AccountId) -> Result<u128, Error> {
+fn balance(value: TokenState, definition: AccountId) -> Result<u128, Error> {
     match value {
-        TokenState::Holding {
-            owner: stored,
-            definition: stored_definition,
-            kind: TokenKind::Fungible,
-            balance,
-        } if stored == owner && stored_definition == definition => Ok(balance),
+        TokenState::Holding(holding) if holding.definition_id == definition => Ok(holding.balance),
         _ => Err(Error::InvalidCustody),
     }
 }
@@ -272,7 +258,8 @@ fn token_reply(input: &ReceiveInput, expected: Actor) -> Result<TokenState, Erro
     if input.from != Some(expected) {
         return Err(Error::Unauthorized);
     }
-    token::read_reply(input, expected).map_err(|_| Error::InvalidCustody)
+    let reply: StateReply = borsh::from_slice(&input.message).map_err(|_| Error::InvalidCustody)?;
+    borsh::from_slice(&reply.state).map_err(|_| Error::InvalidCustody)
 }
 
 pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
@@ -488,8 +475,7 @@ fn continue_distribution(
         Phase::Custody(side) => {
             let side = usize::from(side);
             let asset = *state.definitions.get(side).ok_or(Error::InvalidState)?;
-            pending.balances[side] =
-                balance(token_reply(input, holding(custody, asset))?, custody, asset)?;
+            pending.balances[side] = balance(token_reply(input, holding(custody, asset))?, asset)?;
             if let Some(request) = &pending.request {
                 let (launch, collateral) = request.intent.amounts();
                 if pending.balances[side] < [launch, collateral][side] {
@@ -529,12 +515,10 @@ fn continue_distribution(
                 state.pending = Some(pending);
                 let mut response = state.response();
                 for credit in &credits {
-                    response = response.send_sync(
-                        token_actor(state.definitions[usize::from(credit.payout.asset)]),
-                        &token::Message::Initialize {
-                            owner: credit.payout.destination,
-                        },
-                    );
+                    response = response.send(create_holding(
+                        credit.payout.destination,
+                        state.definitions[usize::from(credit.payout.asset)],
+                    ));
                 }
                 return Ok(read(response, actor));
             }
@@ -547,7 +531,6 @@ fn continue_distribution(
             let asset = state.definitions[usize::from(credit.payout.asset)];
             credit.before = balance(
                 token_reply(input, holding(credit.payout.destination, asset))?,
-                credit.payout.destination,
                 asset,
             )?;
             credit
@@ -567,13 +550,11 @@ fn continue_distribution(
                 let mut response = state.response();
                 for payout in payouts {
                     response = response.send(
-                        SyncMessage::new(
-                            token_actor(custody),
-                            &token::Message::Transfer {
-                                definition: state.definitions[usize::from(payout.asset)],
-                                recipient: payout.destination,
-                                amount: payout.amount,
-                            },
+                        transfer(
+                            custody,
+                            state.definitions[usize::from(payout.asset)],
+                            payout.destination,
+                            payout.amount,
                         )
                         .with_pda_seeds([compute_graduation_seed(state.factory.account_id)]),
                     );
@@ -586,7 +567,7 @@ fn continue_distribution(
                 .definitions
                 .get(usize::from(side))
                 .ok_or(Error::InvalidState)?;
-            if balance(token_reply(input, holding(custody, asset))?, custody, asset)? != 0 {
+            if balance(token_reply(input, holding(custody, asset))?, asset)? != 0 {
                 return Err(Error::InvalidCustody);
             }
             if side == 0 {
@@ -609,7 +590,6 @@ fn continue_distribution(
             let asset = state.definitions[usize::from(credit.payout.asset)];
             let after = balance(
                 token_reply(input, holding(credit.payout.destination, asset))?,
-                credit.payout.destination,
                 asset,
             )?;
             if after

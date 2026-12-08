@@ -5,8 +5,8 @@ use lee_core::account::Actor;
 use serde_json::Value;
 
 use super::{
-    FixtureTransport, curve_graduation_fixture, funded_lbp_sale, id, run_sale_command,
-    save_namespace_config, test_wallet,
+    FixtureTransport, assert_ata_mentioned, curve_graduation_fixture, funded_lbp_sale, id,
+    run_sale_command, save_namespace_config, test_wallet,
 };
 use crate::command_tests::lbp_sale::funded_pool;
 
@@ -81,12 +81,9 @@ async fn graduate_reports_completion_for_both_lbp_engines() {
             .await
             .unwrap()
             .unwrap();
-        let holding = lez_compat_core::token::holding_address(
-            curve_core::TOKEN_PROGRAM_ACCOUNT_ID,
-            destination,
-            launch.token_definition_id,
-        );
-        assert!(transaction.affected_public_account_ids().contains(&holding));
+        for asset in [launch.token_definition_id, launch.collateral_definition_id] {
+            assert_ata_mentioned(&transaction, destination, asset);
+        }
     }
 }
 

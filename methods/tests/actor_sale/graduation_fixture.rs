@@ -1,14 +1,13 @@
 use super::*;
 
 pub(super) const LBP_HOOK_PROGRAM: AccountId = AccountId::new([94; 32]);
-pub(super) const LBP_FACTORY_PROGRAM: AccountId = AccountId::new([17; 32]);
 
 pub(super) fn lbp_launch(env: &FixedFactoryEnv) -> factory_core::LbpLaunchState {
     factory_core::LbpLaunchState::decode(
         env.state
             .get_account_by_id(env.factory)
             .data
-            .actor_state(LBP_FACTORY_PROGRAM),
+            .actor_state(FACTORY),
     )
     .unwrap()
 }
@@ -114,7 +113,7 @@ pub(super) fn initialize_lbp_adapter(
     let adapter = lbp_adapter(env);
     env.actors.extend([
         adapter,
-        Actor::new(adapter.account_id, TOKEN_PROGRAM_ACCOUNT_ID),
+        ata_actor(adapter.account_id),
         holding(adapter.account_id, env.launch),
         holding(adapter.account_id, COLLATERAL),
     ]);
@@ -125,7 +124,7 @@ pub(super) fn initialize_lbp_adapter(
         factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
     ));
     let instruction = factory_core::AdapterMessage::Initialize {
-        factory_program_id: LBP_FACTORY_PROGRAM,
+        factory_program_id: FACTORY,
         namespace: NAMESPACE,
         launch_salt: env.salt,
         accepted_intent,
@@ -294,21 +293,9 @@ pub(super) fn lbp_graduation_env_with_reserve(
 
 pub(super) fn donate_lbp_surplus(env: &mut FixedFactoryEnv) {
     let key = PublicAccountSecret::new([23; 32]);
-    let creator = env.creator();
     let pool = env.pool;
     for (definition, amount) in [(COLLATERAL, 41), (env.launch, 7)] {
-        lbp_signed_call(
-            env,
-            Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-            token::Message::Transfer {
-                definition,
-                recipient: pool,
-                amount,
-            },
-            &[&key],
-            vec![],
-        )
-        .unwrap();
+        transfer_tokens(&mut env.state, &key, definition, pool, amount);
     }
 }
 
@@ -388,7 +375,7 @@ pub(super) fn assert_lbp_graduated(
     assert_eq!(
         receipt,
         factory_core::GraduationRequest {
-            factory_program_id: LBP_FACTORY_PROGRAM,
+            factory_program_id: FACTORY,
             namespace: NAMESPACE,
             launch_salt: env.salt,
             token_definition_id: env.launch,

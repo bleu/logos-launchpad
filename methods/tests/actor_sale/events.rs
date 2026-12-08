@@ -3,7 +3,13 @@ use super::*;
 #[test]
 fn signed_curve_trade_events_match_both_buy_forms_and_sells_with_actual_token_effects() {
     for (sell, exact_output) in [(false, false), (false, true), (true, false)] {
-        let (mut state, pool, key) = curve_event_env(None);
+        let FixedFactoryEnv {
+            mut state,
+            pool,
+            key,
+            launch,
+            ..
+        } = curve_event_env(None);
         let trader = public_account_id(&key);
         if sell {
             curve_execute_events_at(
@@ -21,8 +27,8 @@ fn signed_curve_trade_events_match_both_buy_forms_and_sells_with_actual_token_ef
             )
             .unwrap();
         }
-        let token_in = if sell { LAUNCH } else { COLLATERAL };
-        let token_out = if sell { COLLATERAL } else { LAUNCH };
+        let token_in = if sell { launch } else { COLLATERAL };
+        let token_out = if sell { COLLATERAL } else { launch };
         let before_in = balance(&state, trader, token_in);
         let before_out = balance(&state, trader, token_out);
         let mut preview =
@@ -236,18 +242,14 @@ fn signed_lbp_trade_events_match_both_forms_engine_and_accounting_deltas() {
 
 #[test]
 fn signed_pause_events_report_changed_controls_and_omit_authenticated_noops() {
-    let (mut state, pool, key) = curve_event_env(None);
+    let mut env = curve_event_env(None);
+    let creator = env.creator();
     for (paused, changed) in [(true, true), (true, false), (false, true), (false, false)] {
-        let events = curve_execute_events_at(
-            &mut state,
-            pool,
-            &key,
-            CurveMessage::SetPaused { paused },
-            1_000,
-        )
-        .unwrap();
+        let events = env
+            .execute_events(factory_core::Message::SetPaused { creator, paused }, 1_000)
+            .unwrap();
         assert_eq!(
-            sale_event_kinds(&events, CURVE, pool_subject(pool)),
+            sale_event_kinds(&events, CURVE, pool_subject(env.pool)),
             if changed {
                 vec![SaleEventKindV1::PauseChanged { paused }]
             } else {
@@ -278,12 +280,7 @@ fn signed_pause_events_report_changed_controls_and_omit_authenticated_noops() {
                 }
             );
             assert!(
-                sale_events(
-                    &events,
-                    LBP_FACTORY_PROGRAM,
-                    launch_subject(env.factory, env.pool)
-                )
-                .is_empty()
+                sale_events(&events, FACTORY, launch_subject(env.factory, env.pool)).is_empty()
             );
             let legacy: Vec<_> = events
                 .iter()
@@ -369,7 +366,12 @@ fn signed_fee_events_report_nonzero_discharge_and_actual_transfers_then_silence_
         );
     }
     for self_treasury in [false, true] {
-        let (mut state, pool, key) = curve_event_env(None);
+        let FixedFactoryEnv {
+            mut state,
+            pool,
+            key,
+            ..
+        } = curve_event_env(None);
         let treasury = if self_treasury { pool } else { TREASURY };
         state = fixed_config(state, 1_000, treasury, false);
         curve_execute_events_at(
@@ -438,11 +440,7 @@ fn signed_allocation_read_emits_no_closure_and_settlement_emits_one_bound_closur
                 .execute_events(lbp_allocation_message(weighted, creator), 300_000)
                 .unwrap();
             assert_eq!(
-                sale_event_kinds(
-                    &events,
-                    LBP_FACTORY_PROGRAM,
-                    launch_subject(env.factory, env.pool)
-                ),
+                sale_event_kinds(&events, FACTORY, launch_subject(env.factory, env.pool)),
                 vec![SaleEventKindV1::AllocationReleased {
                     definition: *env.launch.value(),
                     recipient: *creator.value(),
@@ -486,12 +484,7 @@ fn signed_allocation_read_emits_no_closure_and_settlement_emits_one_bound_closur
                 assert_lbp_graduated_event(&events, &env, weighted, &initial);
             } else {
                 assert!(
-                    sale_events(
-                        &events,
-                        LBP_FACTORY_PROGRAM,
-                        launch_subject(env.factory, env.pool)
-                    )
-                    .is_empty()
+                    sale_events(&events, FACTORY, launch_subject(env.factory, env.pool)).is_empty()
                 );
             }
             assert!(fixed_pool(&env.state, env.pool).closure_observed);
@@ -606,11 +599,12 @@ fn signed_fixed_sellout_buy_is_the_only_closure_event_before_allocation_and_sett
 
 #[test]
 fn signed_curve_sellout_buy_emits_one_closure_and_withdrawal_does_not_repeat_it() {
-    let (mut state, pool, key) = curve_event_env(None);
+    let mut env = curve_event_env(None);
+    let (pool, launch, creator) = (env.pool, env.launch, env.creator());
     let events = curve_execute_events_at(
-        &mut state,
+        &mut env.state,
         pool,
-        &key,
+        &env.key,
         CurveMessage::SwapExactOutput {
             membership: None,
             token_in: COLLATERAL,
@@ -628,7 +622,7 @@ fn signed_curve_sellout_buy_emits_one_closure_and_withdrawal_does_not_repeat_it(
         kinds[1],
         SaleEventKindV1::Closed {
             reason: ClosureReasonV1::Depleted {
-                definition: *LAUNCH.value()
+                definition: *launch.value()
             },
             inclusion_bounds: EventTimeBoundsV1 {
                 at_least: None,
@@ -637,18 +631,13 @@ fn signed_curve_sellout_buy_emits_one_closure_and_withdrawal_does_not_repeat_it(
         }
     );
     assert!(
-        PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE))
+        PoolAccount::decode(env.state.get_account_by_id(pool).data.actor_state(CURVE))
             .unwrap()
             .closure_observed
     );
-    let events = curve_execute_events_at(
-        &mut state,
-        pool,
-        &key,
-        CurveMessage::WithdrawReserves { now: 1 },
-        1_000,
-    )
-    .unwrap();
+    let withdraw = factory_core::Message::WithdrawFactoryProceeds { creator, now: 1 };
+    env.execute(withdraw.clone(), 1_000).unwrap();
+    let events = env.execute_events(withdraw, 1_000).unwrap();
     let kinds = sale_event_kinds(&events, CURVE, pool_subject(pool));
     assert!(
         !kinds
@@ -665,81 +654,47 @@ fn signed_curve_sellout_buy_emits_one_closure_and_withdrawal_does_not_repeat_it(
 }
 
 #[test]
-fn signed_curve_expiry_closure_uses_the_end_bound_and_manual_close_is_reported_once() {
-    for manual in [false, true] {
-        let (mut state, pool, key) = curve_event_env(Some(200));
-        if manual {
-            let events = curve_execute_events_at(
-                &mut state,
-                pool,
-                &key,
-                CurveMessage::ClosePool { now: 100 },
-                100_000,
-            )
-            .unwrap();
-            assert_eq!(
-                sale_event_kinds(&events, CURVE, pool_subject(pool)),
-                vec![SaleEventKindV1::Closed {
-                    reason: ClosureReasonV1::Manual,
-                    inclusion_bounds: EventTimeBoundsV1 {
-                        at_least: None,
-                        before: Some(200)
-                    },
-                }]
-            );
-        } else {
-            let before = state.clone();
-            let creator = public_account_id(&key);
-            let nonce = state.get_account_by_id(creator).nonce;
-            let rejected = curve_execute_events_at(
-                &mut state,
-                pool,
-                &key,
-                CurveMessage::WithdrawReserves { now: 9_999 },
-                199_999,
-            );
-            assert!(
-                matches!(rejected, Err(lee::error::LeeError::OutOfValidityWindow)),
-                "{rejected:?}"
-            );
-            assert!(state == before);
-            assert_eq!(state.get_account_by_id(creator).nonce, nonce);
-        }
-        let events = curve_execute_events_at(
-            &mut state,
-            pool,
-            &key,
-            CurveMessage::WithdrawReserves { now: 9_999 },
-            200_000,
-        )
-        .unwrap();
-        let creator = public_account_id(&key);
-        let mut expected = vec![];
-        if !manual {
-            expected.push(SaleEventKindV1::Closed {
+fn signed_curve_expiry_closure_uses_the_end_bound() {
+    let mut env = curve_event_env(Some(200));
+    let creator = env.creator();
+    let withdraw = factory_core::Message::WithdrawFactoryProceeds {
+        creator,
+        now: 9_999,
+    };
+    let before = env.state.clone();
+    let rejected = env.execute_events(withdraw.clone(), 199_999);
+    assert!(
+        matches!(rejected, Err(lee::error::LeeError::OutOfValidityWindow)),
+        "{rejected:?}"
+    );
+    assert!(env.state == before);
+
+    let events = env.execute_events(withdraw.clone(), 200_000).unwrap();
+    assert!(sale_event_kinds(&events, CURVE, pool_subject(env.pool)).is_empty());
+    let events = env.execute_events(withdraw, 200_000).unwrap();
+    assert_eq!(
+        sale_event_kinds(&events, CURVE, pool_subject(env.pool)),
+        vec![
+            SaleEventKindV1::Closed {
                 reason: ClosureReasonV1::ScheduledEnd { timestamp: 200 },
                 inclusion_bounds: EventTimeBoundsV1 {
                     at_least: Some(200),
                     before: None,
                 },
-            });
-        }
-        expected.push(SaleEventKindV1::Settlement {
-            step: SettlementStepV1::ReservesWithdrawn,
-            route: None,
-            effects: vec![SettlementEffectV1::Payout {
-                definition: *LAUNCH.value(),
-                recipient: *creator.value(),
-                purpose: PayoutPurposeV1::Reserve,
-                liability_discharged: 4_000,
-                tokens_transferred: 4_000,
-            }],
-        });
-        assert_eq!(
-            sale_event_kinds(&events, CURVE, pool_subject(pool)),
-            expected
-        );
-    }
+            },
+            SaleEventKindV1::Settlement {
+                step: SettlementStepV1::ReservesWithdrawn,
+                route: None,
+                effects: vec![SettlementEffectV1::Payout {
+                    definition: *env.launch.value(),
+                    recipient: *env.factory.value(),
+                    purpose: PayoutPurposeV1::Reserve,
+                    liability_discharged: 4_000,
+                    tokens_transferred: 4_000,
+                }],
+            },
+        ]
+    );
 }
 
 #[test]
@@ -792,20 +747,12 @@ fn signed_scheduled_sellout_does_not_emit_early_closure() {
         })
     ));
 
-    let (state, pool, key) = curve_event_env(Some(200));
-    let mut sale =
-        PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE)).unwrap();
-    sale.pool.ending_policy = curve_core::EndingPolicy::Scheduled;
-    sale.pool.close_on_depletion = None;
-    sale.pool.validate_policy().unwrap();
-    let mut state = state.with_public_accounts([account(
-        Actor::new(pool, CURVE),
-        borsh::to_vec(&sale).unwrap(),
-    )]);
+    let mut env = curve_event_env_with_terms(curve_core::EndingPolicy::Scheduled, Some(200), 0);
+    let (pool, creator) = (env.pool, env.creator());
     let events = curve_execute_events_at(
-        &mut state,
+        &mut env.state,
         pool,
-        &key,
+        &env.key,
         CurveMessage::SwapExactOutput {
             membership: None,
             token_in: COLLATERAL,
@@ -820,29 +767,19 @@ fn signed_scheduled_sellout_does_not_emit_early_closure() {
         sale_event_kinds(&events, CURVE, pool_subject(pool)).as_slice(),
         [SaleEventKindV1::Trade { .. }]
     ));
-    let sale = PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE)).unwrap();
+    let sale =
+        PoolAccount::decode(env.state.get_account_by_id(pool).data.actor_state(CURVE)).unwrap();
     assert_eq!(sale.pool.real_reserve0, 0);
     assert!(!sale.closure_observed);
-    let before = state.clone();
+    let withdraw = factory_core::Message::WithdrawFactoryProceeds { creator, now: 200 };
+    let before = env.state.clone();
     assert!(matches!(
-        curve_execute_events_at(
-            &mut state,
-            pool,
-            &key,
-            CurveMessage::WithdrawReserves { now: 200 },
-            199_999
-        ),
+        env.execute_events(withdraw.clone(), 199_999),
         Err(lee::error::LeeError::OutOfValidityWindow)
     ));
-    assert!(state == before);
-    let events = curve_execute_events_at(
-        &mut state,
-        pool,
-        &key,
-        CurveMessage::WithdrawReserves { now: 200 },
-        200_000,
-    )
-    .unwrap();
+    assert!(env.state == before);
+    env.execute(withdraw.clone(), 200_000).unwrap();
+    let events = env.execute_events(withdraw, 200_000).unwrap();
     assert!(matches!(
         sale_event_kinds(&events, CURVE, pool_subject(pool)).first(),
         Some(SaleEventKindV1::Closed {

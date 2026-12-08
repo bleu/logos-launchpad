@@ -1,8 +1,8 @@
 use super::fixture::{
-    activation, definition, exact_in, funded, holding, id, namespace_state, prepare, prepared,
-    reply, state_of,
+    activation, definition, exact_in, funded, handle, holding, id, namespace_state, prepare,
+    prepare_from, prepared, reply, state_of,
 };
-use lbp_core::{FixedPrice, Message, compute_pool_pda, handle};
+use lbp_core::{FixedPrice, Message, compute_pool_pda};
 use lee_core::account::{AccountId, Actor};
 
 #[test]
@@ -20,7 +20,12 @@ fn preparation_checks_the_saved_namespace_through_its_actor() {
 }
 
 #[test]
-fn setup_accepts_only_the_saved_factory_program_and_pda() {
+fn setup_accepts_only_the_pinned_factory_program_and_pda() {
+    assert!(matches!(
+        handle(&prepare_from(id(99))),
+        Err(lbp_core::Error::Unauthorized)
+    ));
+
     for from in [
         None,
         Some(Actor::new(id(99), id(7))),
@@ -99,7 +104,7 @@ fn namespace_reply_must_come_from_the_saved_program_and_config_address() {
     let accepted = handle(&reply(&input, &response, source, namespace_state())).unwrap();
     assert_eq!(
         accepted.sync_messages[0].to,
-        Actor::new(id(41), curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
+        Actor::new(id(41), curve_core::token_custody::TOKEN_PROGRAM_ACCOUNT_ID)
     );
 }
 
@@ -130,7 +135,7 @@ fn preparation_saves_pending_terms_and_initializes_canonical_vaults() {
 }
 
 #[test]
-fn preparation_rejects_nonzero_inventory_or_collateral_in_pool_vaults() {
+fn preparation_rejects_nonzero_inventory_but_accepts_collateral_surplus() {
     for slot in [4, 5] {
         for amount in [1, 800, u128::MAX] {
             let mut input = prepare();
@@ -139,23 +144,15 @@ fn preparation_rejects_nonzero_inventory_or_collateral_in_pool_vaults() {
                 namespace_state(),
                 definition(),
                 definition(),
-                holding(input.from.unwrap().account_id, id(41), 800),
-                holding(
-                    input.receiver.account_id,
-                    id(41),
-                    if slot == 4 { amount } else { 0 },
-                ),
-                holding(
-                    input.receiver.account_id,
-                    id(42),
-                    if slot == 5 { amount } else { 0 },
-                ),
+                holding(id(41), 800),
+                holding(id(41), if slot == 4 { amount } else { 0 }),
+                holding(id(42), if slot == 5 { amount } else { 0 }),
             ];
             for (index, bytes) in values.into_iter().enumerate() {
                 let source = response.sync_messages.last().unwrap().to;
                 input = reply(&input, &response, source, bytes);
                 let result = handle(&input);
-                if index == slot {
+                if index == slot && slot == 4 {
                     assert!(matches!(result, Err(lbp_core::Error::InvalidCustody)));
                     break;
                 }
@@ -205,8 +202,8 @@ fn activation_requires_zero_recorded_collateral_and_exact_credited_inventory() {
             namespace_state(),
             definition(),
             definition(),
-            holding(input.from.unwrap().account_id, id(41), source),
-            holding(input.receiver.account_id, id(41), vault),
+            holding(id(41), source),
+            holding(id(41), vault),
         ]
         .into_iter()
         .enumerate()
@@ -232,9 +229,9 @@ fn setup_rejects_substituted_token_actor_sources_and_invalid_canonical_holdings(
             namespace_state(),
             definition(),
             definition(),
-            holding(input.from.unwrap().account_id, id(41), 800),
-            holding(input.receiver.account_id, id(41), 0),
-            holding(input.receiver.account_id, id(42), 0),
+            holding(id(41), 800),
+            holding(id(41), 0),
+            holding(id(42), 0),
         ];
         for (index, bytes) in values.into_iter().enumerate() {
             let source = response.sync_messages.last().unwrap().to;
@@ -249,15 +246,9 @@ fn setup_rejects_substituted_token_actor_sources_and_invalid_canonical_holdings(
                     assert!(matches!(handle(&wrong), Err(lbp_core::Error::Unauthorized)));
                 }
                 let invalid = if slot < 3 {
-                    borsh::to_vec(&lez_compat_core::token::TokenState::Definition {
-                        name: "NFT".into(),
-                        kind: lez_compat_core::token::TokenKind::NftMaster,
-                        supply: 1,
-                        metadata: None,
-                    })
-                    .unwrap()
+                    holding(id(41), 0)
                 } else {
-                    holding(id(99), id(99), 0)
+                    holding(id(99), 0)
                 };
                 let wrong = reply(&input, &response, source, invalid);
                 assert!(handle(&wrong).is_err());

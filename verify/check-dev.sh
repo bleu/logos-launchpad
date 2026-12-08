@@ -4,6 +4,7 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd "$root"
 source verify/actor-tools.env
+source verify/token-ata-fixtures.env
 if [ "${CURVE_EMERGENCY_AUTHORITY+x}" != x ]; then
   CURVE_EMERGENCY_AUTHORITY="$(< crates/curve-core/tests/fixtures/emergency-authority.hex)"
 fi

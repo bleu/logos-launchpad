@@ -56,11 +56,7 @@ fn curve_pause_policy_survives_setup_and_checks_policy_instead_of_pause_value() 
             saved.trade_control = control;
             input = reply(&input, &response, borsh::to_vec(&saved).unwrap());
             response = handle(&input).unwrap();
-            input = reply(
-                &input,
-                &response,
-                holding(state.pool_id, state.token_definition_id, 0),
-            );
+            input = reply(&input, &response, holding(state.token_definition_id, 0));
             let result = handle(&input);
             if control.policy() != policy {
                 assert_eq!(result.err(), Some(Error::InvalidState));

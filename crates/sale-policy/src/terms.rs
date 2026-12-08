@@ -36,7 +36,7 @@ impl TryFrom<u8> for TradeMode {
     Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize,
 )]
 pub enum EndingPolicy {
-    /// No automatic ending; direct pool owner permissions stay with the engine.
+    /// Legacy wire value. Factory sales do not accept it.
     Manual,
     Scheduled,
     /// Selected recorded reserve depletion without a time limit.

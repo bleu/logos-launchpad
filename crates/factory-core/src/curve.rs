@@ -1,5 +1,6 @@
 //! Bonding-curve sale callbacks and pool binding.
 use super::*;
+use curve_core::token_custody::{create_holding, token as fungible, transfer_from_pda};
 
 mod controls;
 mod creation;
@@ -28,10 +29,10 @@ fn validate_pool(
         || saved.namespace != state.namespace
         || saved.owner != actor.account_id
         || saved.owner_program
-            != Some((
+            != (
                 actor.program_account_id,
                 *compute_factory_seed(state.namespace, state.launch_salt).as_bytes(),
-            ))
+            )
         || saved.token0_definition_id != state.token_definition_id
         || saved.token1_definition_id != state.collateral_definition_id
         || saved.pool.initial_k
@@ -119,27 +120,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             }
             pending.proof = false;
             state.pending = Some(pending);
-            let mut response = state.response();
-            if matches!(
-                state.pending.as_ref().unwrap().command,
-                Message::ContinueCreation { .. }
-            ) {
-                response = response
-                    .send_sync(
-                        Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                        &token::Message::Initialize {
-                            owner: input.receiver.account_id,
-                        },
-                    )
-                    .send_sync(
-                        Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                        &token::Message::Initialize {
-                            owner: state.creator_escrow_id,
-                        },
-                    );
-            }
-            response.sync_messages.extend(state.next().sync_messages);
-            return Ok(response);
+            return Ok(state.next());
         }
         if let Message::CreateFactoryPool { creator, .. } = pending.command
             && pending.values.len() == pending.reads.len()
@@ -150,7 +131,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             if input.message != creation::MINT_COMMIT {
                 return Err(Error::InvalidMessage);
             }
-            return creation::finish_mint(input, state, creator, &pending.values);
+            return creation::request_mint(input, state, creator, pending);
         }
         let expected = pending
             .reads
@@ -158,6 +139,11 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             .ok_or(Error::InvalidState)?;
         if input.from != Some(expected.actor) {
             return Err(Error::Unauthorized);
+        }
+        if matches!(pending.command, Message::CreateFactoryPool { .. })
+            && *expected == creation::holding_grant(input.receiver, &state)
+        {
+            return creation::issue_mint(input, state);
         }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;

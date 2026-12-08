@@ -3,12 +3,15 @@ use lee::AccountId;
 use lee_core::account::Actor;
 
 use crate::curve::factory_pool_addresses;
-use crate::invocation::{associated_token_account, clock_actor, token_actor};
+use crate::invocation::clock_actor;
 use crate::lbp::lbp_addresses;
 use crate::{
     ClientError, GraduationRequest, GraduationTarget, ProgramHandle, WriteTransport,
     build_create_fixed_price_invocation, build_create_weighted_invocation,
     build_graduation_invocation, graduate,
+};
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, holding_address, holding_seed, token_actor,
 };
 
 use super::{
@@ -95,8 +98,8 @@ fn graduation_admits_adapter_custody_and_its_payout_holdings_without_authorizati
     let custody = factory_core::compute_graduation_pda(adapter, a.factory);
     for account in [
         custody,
-        associated_token_account(custody, a.token_definition),
-        associated_token_account(custody, sale().collateral_definition),
+        holding_address(custody, a.token_definition),
+        holding_address(custody, sale().collateral_definition),
     ] {
         assert!(
             call.account_mentions()
@@ -193,20 +196,17 @@ fn lbp_graduation_admits_setup_callback_and_custody_without_creator_authorizatio
                 assert!(call.actors.contains(&actor), "missing {actor:?}");
             }
             let mentions = call.account_mentions();
-            for owner in [
-                a.factory,
-                a.pool,
-                a.creator_escrow,
-                creator_hint,
-                custody,
-                treasury,
-            ] {
-                for definition in [a.token_definition, sale.collateral_definition] {
-                    let holding = token_actor(associated_token_account(owner, definition));
-                    assert!(mentions.iter().any(|m| m.actor() == holding
-                        && !m.authorizes
-                        && matches!(m.identity, wallet::AccountIdentity::PublicPda { .. })));
-                }
+            let definitions = [a.token_definition, sale.collateral_definition];
+            let holdings = [a.factory, a.pool, a.creator_escrow, creator_hint, custody]
+                .into_iter()
+                .flat_map(|owner| definitions.map(|definition| (owner, definition)))
+                .chain([(treasury, sale.collateral_definition)]);
+            for (owner, definition) in holdings {
+                let holding = token_actor(holding_address(owner, definition));
+                assert!(mentions.iter().any(|m| m.actor() == holding
+                    && !m.authorizes
+                    && matches!(m.identity, wallet::AccountIdentity::PublicPda { program, seed }
+                        if program == ATA_PROGRAM_ACCOUNT_ID && seed == holding_seed(owner, definition))));
             }
             assert_eq!(
                 call.actors.len(),
@@ -321,7 +321,7 @@ fn curve_graduation_admits_both_current_creator_holdings_without_signing() {
             curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
         )));
         for definition in [state.token_definition_id, sale().collateral_definition] {
-            let holding = associated_token_account(creator_hint, definition);
+            let holding = holding_address(creator_hint, definition);
             assert!(
                 call.account_mentions()
                     .iter()

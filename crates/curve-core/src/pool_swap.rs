@@ -1,7 +1,8 @@
 //! Curve pricing stays in the pure pool crate.
 use crate::{
-    Error, Message, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID,
+    Error, Message, PoolAccount,
     dispatch::{Pending, Query, TRADE_COMMIT},
+    token_custody::{ata_actor, transfer, transfer_from_pda},
 };
 use lee_core::{
     account::Actor,
@@ -48,7 +49,7 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
         queries.push(Query::AllocationBlock);
     }
     queries.push(Query::TradeCommit);
-    let token_owner = Actor::new(sender.account_id, TOKEN_PROGRAM_ACCOUNT_ID);
+    let token_owner = ata_actor(sender.account_id);
     // The read subtree finishes before this grant-bearing self-call.
     let commit = SyncMessage::new(input.receiver, &TRADE_COMMIT)
         .with_grants(input.grants.get(&token_owner).copied());
@@ -76,24 +77,21 @@ pub(crate) fn payout(
     recipient: lee_core::account::AccountId,
     amount: u128,
 ) -> Response {
-    if amount == 0 || recipient == receiver.account_id {
+    if recipient == receiver.account_id {
         return response;
     }
-    response.send(
-        SyncMessage::new(
-            Actor::new(receiver.account_id, TOKEN_PROGRAM_ACCOUNT_ID),
-            &lez_compat_core::token::Message::Transfer {
-                definition,
-                recipient,
-                amount,
-            },
-        )
-        .with_pda_seeds([crate::compute_pool_pda_seed(
+    transfer_from_pda(
+        response,
+        receiver.account_id,
+        crate::compute_pool_pda_seed(
             state.namespace,
             state.token0_definition_id,
             state.token1_definition_id,
             state.owner,
-        )]),
+        ),
+        definition,
+        recipient,
+        amount,
     )
 }
 pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Response, Error> {
@@ -233,21 +231,20 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
     if let Some(event) = closure {
         response = response.event(event);
     }
-    let token_owner = Actor::new(pending.authority, TOKEN_PROGRAM_ACCOUNT_ID);
+    let token_owner = ata_actor(pending.authority);
     if !input.grants.contains(&token_owner) {
         return Err(Error::Unauthorized);
     }
     if outcome.amount_in != 0 && pending.authority != receiver.account_id {
+        // The vault read requires the input credit destination.
         response = response.send(
-            SyncMessage::new(
-                token_owner,
-                &lez_compat_core::token::Message::Transfer {
-                    definition: token_in,
-                    recipient: receiver.account_id,
-                    amount: outcome.amount_in,
-                },
+            transfer(
+                pending.authority,
+                token_in,
+                receiver.account_id,
+                outcome.amount_in,
             )
-            .with_lent_grant(input),
+            .with_grants([token_owner]),
         );
     }
     Ok(payout(

@@ -28,7 +28,7 @@ fn scheduled_weighted_allocation_keeps_deadline_and_settlement_delegates_to_pool
         {
             for bytes in [
                 borsh::to_vec(&pool).unwrap(),
-                holding(state.creator_escrow_id, state.token_definition_id, 200),
+                holding(state.token_definition_id, 200),
             ] {
                 request = reply(&request, &response, bytes);
                 response = handle(&request).unwrap();
@@ -37,7 +37,7 @@ fn scheduled_weighted_allocation_keeps_deadline_and_settlement_delegates_to_pool
         assert_eq!(response.validity.timestamps.start(), Some(300_000));
         assert!(!response.validity.timestamps.is_valid_for(299_999));
         assert!(response.validity.timestamps.is_valid_for(300_000));
-        assert_eq!(response.sync_messages.len(), usize::from(!released));
+        assert_eq!(response.sync_messages.len(), 2 * usize::from(!released));
         if released {
             assert!(response.events.is_empty());
         } else {
@@ -71,7 +71,7 @@ fn scheduled_weighted_allocation_keeps_deadline_and_settlement_delegates_to_pool
     assert_eq!(response.validity.timestamps.start(), Some(300_000));
     assert!(!response.validity.timestamps.is_valid_for(299_999));
     assert!(response.validity.timestamps.is_valid_for(300_000));
-    assert_eq!(response.sync_messages.len(), 3);
+    assert_eq!(response.sync_messages.len(), 1);
     assert_eq!(
         borsh::from_slice::<lbp_core::Message>(&response.sync_messages.last().unwrap().message)
             .unwrap(),
@@ -118,11 +118,7 @@ fn weighted_allocation_and_retries_use_selected_close_without_releasing_schedule
                 let mut response = handle(&request).unwrap();
                 for bytes in [
                     borsh::to_vec(&pool).unwrap(),
-                    holding(
-                        state.creator_escrow_id,
-                        state.token_definition_id,
-                        if released { 0 } else { 200 },
-                    ),
+                    holding(state.token_definition_id, if released { 0 } else { 200 }),
                 ] {
                     request = reply(&request, &response, bytes);
                     response = handle(&request).unwrap();
@@ -133,7 +129,7 @@ fn weighted_allocation_and_retries_use_selected_close_without_releasing_schedule
                     Some(300_000)
                 };
                 assert_eq!(response.validity.timestamps.start(), expected);
-                assert_eq!(response.sync_messages.len(), usize::from(!released));
+                assert_eq!(response.sync_messages.len(), 2 * usize::from(!released));
                 assert!(
                     LbpLaunchState::decode(response.post_state.as_ref().unwrap())
                         .unwrap()

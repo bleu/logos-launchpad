@@ -2,8 +2,8 @@ use std::{env, fs, path::PathBuf};
 
 const ROLE_AUTHORITY_SETTING: &str = "LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT";
 const DEFAULT_ROLE_AUTHORITY: [u8; 32] = [
-    94, 144, 155, 106, 14, 146, 62, 120, 135, 16, 55, 144, 76, 89, 251, 81, 15, 154, 235, 51, 72,
-    22, 124, 218, 6, 52, 198, 24, 253, 158, 192, 243,
+    37, 202, 245, 229, 45, 13, 43, 255, 89, 98, 75, 131, 139, 226, 61, 14, 91, 12, 16, 142, 183,
+    159, 124, 79, 240, 117, 131, 193, 184, 219, 233, 122,
 ];
 
 fn parse_account_id(setting: &str, value: &str) -> [u8; 32] {
@@ -39,12 +39,25 @@ fn role_authority() -> [u8; 32] {
     }
 }
 
+fn program_account(setting: &str) -> [u8; 32] {
+    println!("cargo:rerun-if-env-changed={setting}");
+    let value = env::var(setting)
+        .unwrap_or_else(|_| panic!("Set {setting} to a nonzero 64-character hex account ID"));
+    parse_account_id(setting, &value)
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=CURVE_EMERGENCY_AUTHORITY");
     let emergency = env::var("CURVE_EMERGENCY_AUTHORITY")
         .expect("Set CURVE_EMERGENCY_AUTHORITY to a nonzero 64-character hex account ID");
     let emergency = parse_account_id("CURVE_EMERGENCY_AUTHORITY", &emergency);
     let role_authority = role_authority();
+    let token = program_account("LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT");
+    let ata = program_account("LAUNCHPAD_ATA_PROGRAM_ACCOUNT");
+    assert_ne!(
+        token, ata,
+        "Token and ATA must use different program accounts"
+    );
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must set OUT_DIR"));
     fs::write(
         output.join("authority_accounts.rs"),
@@ -54,4 +67,12 @@ fn main() {
         ),
     )
     .expect("Cannot write authority account build output");
+    fs::write(
+        output.join("token_accounts.rs"),
+        format!(
+            "pub const TOKEN_PROGRAM_ACCOUNT_ID: AccountId = AccountId::new({token:?});\n\
+             pub const ATA_PROGRAM_ACCOUNT_ID: AccountId = AccountId::new({ata:?});\n"
+        ),
+    )
+    .expect("Cannot write token account build output");
 }

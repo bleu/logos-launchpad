@@ -1,7 +1,8 @@
 use super::fixture::{
-    config, control, exact_in, funded, id, operation, prepare, sale_events, settle, state_of,
+    config, control, exact_in, funded, handle, id, operation, prepare, sale_events, settle,
+    state_of,
 };
-use lbp_core::{Message, handle};
+use lbp_core::Message;
 use lee_core::account::Actor;
 
 #[test]

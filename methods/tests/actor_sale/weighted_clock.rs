@@ -251,7 +251,7 @@ fn poke_transaction(state: &V03State, pool: AccountId) -> PublicTransaction {
     let actors = vec![
         Actor::new(pool, LBP),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        Actor::new(pool, TOKEN_PROGRAM_ACCOUNT_ID),
+        ata_actor(pool),
         holding(pool, launch),
         holding(pool, COLLATERAL),
         lbp_core::pricing_clock::actor(),

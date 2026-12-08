@@ -4,17 +4,17 @@ Status: Accepted; the application and compatibility workspace use LEZ v0.4.1.
 
 ## Decision
 
-Target the official LEZ v0.4.1 release. Keep one supported platform. There are no testnet or production deployments, users or important stored data to migrate; breaking account and interface changes are permitted.
+Target the official LEZ v0.4.1 release. Keep one supported platform. When we selected this release, there was no deployed state to migrate. Testnet state is disposable. Breaking account and interface changes are permitted.
 
 Keep platform adaptation separate from pricing and engine-specific lifecycle rules. Change handlers, source IDLs, generated artifacts, SDK callers and CLI behavior together. Root handlers use `handle(&ReceiveInput) -> Result<Response, Error>` and typed Borsh messages.
 
-Use minimal temporary token, ATA and role-authority support in the separate `packages/lez-compat/` workspace. Prefer reviewed source reuse with provenance and required notices. Keep replacement conditions and requirements in the [development base guide](../../packages/lez-compat/README.md#sources-and-replacement). Use direct actor interfaces with narrow helpers rather than recreating SPEL.
+Use the vendored upstream fungible [Token and ATA programs](../../third-party/lez-programs/README.md). Pin their program accounts separately from their image IDs. To spend, authorize the owner's ATA actor. Read the balance at the canonical holding under Token. Require each public credit destination in the transaction so that settlement cannot defer a credit. Keep the launch token URI in the factory sale record.
 
-Use per-definition and per-holding token actors with synchronous credits and burns. Store temporary token metadata in the definition actor.
+The factory creates all launch supply in the creator's transaction. The vendored Token has a narrow grant reply so the factory can authorize both the definition and the empty initial holding. Keep temporary Role Authority in `packages/lez-compat/`. Use direct actor interfaces and narrow helpers.
 
-Follow [ADR 0006](0006-namespaces-and-authority.md) for role authority. Transfer of namespace administration to a signing-key account uses its public initial signing-key descriptor and needs authorization only from the current administrator. Keep bootstrap consent, PDA owner approval with a runtime seed grant, and the transfer rules for other roles.
+Follow [ADR 0006](0006-namespaces-and-authority.md) for role creation and two-step handover. Rebuild the application and Role Authority guests together and update clients when the message layouts change.
 
-Authenticate callback program and account addresses before accepting token or role proofs. Owner programs must integrate approval messages; source compatibility does not prove integration. Do not claim upstream wire equivalence.
+Authenticate callback program and account addresses before accepting token or role proofs. Do not claim upstream wire equivalence.
 
 Use supported upstream wallet, network-fee, clock and event primitives where available. Do not build a replacement wallet/provider or separate network-fee mechanism. Repository-owned build, interface-generation and verification tools can remain after runtime support is replaced.
 
@@ -24,6 +24,6 @@ Use ordinary host tests by default and optional node-free guest execution withou
 
 ## Reason and limits
 
-The stable release gives the application one target. Keep the compatibility actors until released replacements meet Launchpad requirements. Temporary support adds maintenance and needs later comparison with upstream behavior. Exact revisions, toolchains, commands and current execution evidence belong in the [workspace guide](../architecture/workspace-guide.md) and [development base guide](../../packages/lez-compat/README.md), not a second version inventory here.
+The stable release gives the application one target. Remove the vendored copy when upstream provides Token and ATA for the Launchpad LEZ pin and the local checks pass, including factory minting. See the [workspace guide](../architecture/workspace-guide.md) for the tools and current execution evidence.
 
-Temporary tokens have no private holdings. Private purchase and authority helpers return explicit unsupported errors; they do not complete private routes. Package loading, service integration, wallet workflows and real proofs remain evidence gaps. Distinguish source compatibility, host checks, guest execution, package loading and deferred checks. No migration result proves deployment or production readiness.
+Private purchase and authority helpers return explicit unsupported errors. Package loading, service integration, wallet workflows and real proofs remain unverified. Local execution does not prove deployment or production readiness.

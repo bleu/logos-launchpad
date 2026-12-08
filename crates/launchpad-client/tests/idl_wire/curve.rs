@@ -1,7 +1,7 @@
 use lee_core::account::AccountId;
 use serde_json::json;
 
-use super::{assert_wire, variant};
+use super::{assert_wire, schema, variant};
 
 #[test]
 fn curve_exact_input_keeps_token_direction_and_minimum_output_on_wire() {
@@ -14,7 +14,7 @@ fn curve_exact_input_keeps_token_direction_and_minimum_output_on_wire() {
             now: 9,
         },
         concat!(
-            "05",
+            "04",
             "64000000000000000000000000000000",
             "19000000000000000000000000000000",
             "0404040404040404040404040404040404040404040404040404040404040404",
@@ -25,7 +25,7 @@ fn curve_exact_input_keeps_token_direction_and_minimum_output_on_wire() {
     assert_eq!(
         variant("curve", "Message", "SwapExactInput"),
         json!({
-            "tag":5,"name":"SwapExactInput","fields":[
+            "tag":4,"name":"SwapExactInput","fields":[
                 {"name":"amount_in","type":"u128"},{"name":"min_amount_out","type":"u128"},
                 {"name":"token_in","type":"AccountId"},{"name":"membership","type":"Option<MembershipPath>"},{"name":"now","type":"u64"}
             ]
@@ -45,9 +45,9 @@ fn curve_exact_output_sell_keeps_net_collateral_and_maximum_tokens_on_wire() {
             }),
         },
         concat!(
-            "07",
+            "06",
             "0303030303030303030303030303030303030303030303030303030303030303",
-            "12",
+            "10",
             "28000000000000000000000000000000",
             "64000000000000000000000000000000",
             "0900000000000000"
@@ -55,7 +55,7 @@ fn curve_exact_output_sell_keeps_net_collateral_and_maximum_tokens_on_wire() {
     );
     assert_eq!(
         variant("curve", "Message", "SellExactOutput"),
-        json!({"tag":18,"name":"SellExactOutput","fields":[
+        json!({"tag":16,"name":"SellExactOutput","fields":[
             {"name":"amount_out","type":"u128"},
             {"name":"max_amount_in","type":"u128"},
             {"name":"now","type":"u64"}
@@ -65,11 +65,11 @@ fn curve_exact_output_sell_keeps_net_collateral_and_maximum_tokens_on_wire() {
 
 #[test]
 fn curve_fee_collection_has_no_caller_selected_treasury_on_wire() {
-    assert_wire(curve_core::Message::CollectFees, "03");
+    assert_wire(curve_core::Message::CollectFees, "02");
     assert_eq!(
         variant("curve", "Message", "CollectFees"),
         json!({
-            "tag":3,"name":"CollectFees","fields":[]
+            "tag":2,"name":"CollectFees","fields":[]
         })
     );
 }
@@ -84,16 +84,10 @@ fn curve_lifecycle_calls_keep_separate_tags_and_clock_bounds_on_wire() {
             "010900000000000000",
         ),
         (
-            curve_core::Message::ClosePool { now: 9 },
-            "ClosePool",
-            2,
-            "020900000000000000",
-        ),
-        (
             curve_core::Message::ActivatePool { now: 9 },
             "ActivatePool",
-            6,
-            "060900000000000000",
+            5,
+            "050900000000000000",
         ),
     ] {
         assert_wire(message, encoded);
@@ -107,7 +101,7 @@ fn curve_lifecycle_calls_keep_separate_tags_and_clock_bounds_on_wire() {
 }
 
 #[test]
-fn direct_pool_creation_keeps_namespace_owner_and_funding_terms_on_wire() {
+fn curve_pool_creation_keeps_required_factory_seed_and_sale_terms_on_wire() {
     assert_wire(
         curve_core::Message::CreatePool {
             buy_policy: curve_core::BuyPolicy::Open,
@@ -119,45 +113,34 @@ fn direct_pool_creation_keeps_namespace_owner_and_funding_terms_on_wire() {
             token0_definition_id: AccountId::new([2; 32]),
             token1_definition_id: AccountId::new([3; 32]),
             allowed_input_token: Some(1),
-            defer_funding: true,
             token0_amount: 4,
             token1_amount: 5,
             virtual_reserve0: 6,
             virtual_reserve1: 7,
             close_timestamp: Some(8),
             close_on_depletion: Some(0),
-            owner: AccountId::new([9; 32]),
-            owner_program_id: Some(AccountId::new([10; 32])),
-            owner_program_seed: Some([11; 32]),
-            curve_program_id: AccountId::new([12; 32]),
-            now: 13,
+            factory_seed: [9; 32],
         },
         concat!(
-            "080000030201",
+            "070000030201",
             "01e8030000000000000000000000000000",
             "0101010101010101010101010101010101010101010101010101010101010101",
             "0202020202020202020202020202020202020202020202020202020202020202",
             "0303030303030303030303030303030303030303030303030303030303030303",
-            "010101",
+            "0101",
             "04000000000000000000000000000000",
             "05000000000000000000000000000000",
             "06000000000000000000000000000000",
             "07000000000000000000000000000000",
             "010800000000000000",
             "0100",
-            "0909090909090909090909090909090909090909090909090909090909090909",
-            "01",
-            "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
-            "01",
-            "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
-            "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
-            "0d00000000000000"
+            "0909090909090909090909090909090909090909090909090909090909090909"
         ),
     );
     assert_eq!(
         variant("curve", "Message", "CreatePool"),
         json!({
-            "tag":8,"name":"CreatePool","fields":[
+            "tag":7,"name":"CreatePool","fields":[
                 {"name":"buy_policy","type":"BuyPolicy"},
                 {"name":"pause_policy","type":"PausePolicy"},
                 {"name":"ending_policy","type":"EndingPolicy"},
@@ -167,15 +150,42 @@ fn direct_pool_creation_keeps_namespace_owner_and_funding_terms_on_wire() {
                 {"name":"token0_definition_id","type":"AccountId"},
                 {"name":"token1_definition_id","type":"AccountId"},
                 {"name":"allowed_input_token","type":"Option<u8>"},
-                {"name":"defer_funding","type":"bool"},
                 {"name":"token0_amount","type":"u128"},{"name":"token1_amount","type":"u128"},
                 {"name":"virtual_reserve0","type":"u128"},{"name":"virtual_reserve1","type":"u128"},
                 {"name":"close_timestamp","type":"Option<u64>"},{"name":"close_on_depletion","type":"Option<u8>"},
-                {"name":"owner","type":"AccountId"},{"name":"owner_program_id","type":"Option<AccountId>"},
-                {"name":"owner_program_seed","type":"Option<[u8;32]>"},
-                {"name":"curve_program_id","type":"AccountId"},{"name":"now","type":"u64"}
+                {"name":"factory_seed","type":"[u8;32]"}
             ]
         })
+    );
+}
+
+#[test]
+fn curve_wire_has_no_manual_close_instruction() {
+    let schema = schema();
+    let variants = schema["modules"]["curve"]["Message"]["variants"]
+        .as_array()
+        .unwrap();
+    assert!(variants.iter().all(|entry| entry["name"] != "ClosePool"));
+    let old_close = hex::decode("020900000000000000").unwrap();
+    assert!(borsh::from_slice::<curve_core::Message>(&old_close).is_err());
+}
+
+#[test]
+fn saved_curve_pool_requires_the_factory_program_and_seed() {
+    let schema = schema();
+    let fields = schema["modules"]["curve"]["PoolAccount"]["fields"]
+        .as_array()
+        .unwrap();
+    let index = fields
+        .iter()
+        .position(|field| field["name"] == "owner")
+        .unwrap();
+    assert_eq!(
+        fields[index..=index + 1],
+        [
+            json!({"name":"owner","type":"AccountId"}),
+            json!({"name":"owner_program","type":"(AccountId,[u8;32])"})
+        ]
     );
 }
 
@@ -268,9 +278,9 @@ fn participant_purchase_envelope_keeps_deployment_pool_and_explicit_limits_on_wi
         }),
     };
     let expected = hex::decode(concat!(
-        "07",
+        "06",
         "0303030303030303030303030303030303030303030303030303030303030303",
-        "04",
+        "03",
         "19000000000000000000000000000000",
         "64000000000000000000000000000000",
         "0404040404040404040404040404040404040404040404040404040404040404",
@@ -283,8 +293,8 @@ fn participant_purchase_envelope_keeps_deployment_pool_and_explicit_limits_on_wi
         borsh::from_slice::<curve_core::Message>(&expected).unwrap(),
         message
     );
-    assert_eq!(variant("curve", "Message", "Execute")["tag"], 7);
-    assert_eq!(variant("curve", "Message", "SwapExactOutput")["tag"], 4);
+    assert_eq!(variant("curve", "Message", "Execute")["tag"], 6);
+    assert_eq!(variant("curve", "Message", "SwapExactOutput")["tag"], 3);
     assert_eq!(
         variant("curve", "Message", "SwapExactOutput")["fields"],
         json!([

@@ -12,6 +12,8 @@ mod lbp;
 mod sale_policy;
 #[path = "idl_wire/settlement.rs"]
 mod settlement;
+#[path = "idl_wire/token_ata.rs"]
+mod token_ata;
 
 fn schema() -> Value {
     serde_json::from_str(include_str!("../../../idl/launchpad.json")).unwrap()

@@ -3,6 +3,7 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
+source verify/token-ata-fixtures.env
 
 missing_authority() {
   local output status=0
@@ -56,7 +57,7 @@ default_authority() {
 valid_authority() {
   local fixture output
   fixture="$(< "$root/crates/curve-core/tests/fixtures/emergency-authority.hex")"
-  output="$(CURVE_EMERGENCY_AUTHORITY="$fixture" cargo test -p curve-core --test namespace_admin namespace_signer_creates_its_config_without_an_authority_nft --locked -- --exact 2>&1)"
+  output="$(CURVE_EMERGENCY_AUTHORITY="$fixture" cargo test -p curve-core --test namespace_admin namespace_signer_creates_its_config_and_admin_role --locked -- --exact 2>&1)"
   printf '%s\n' "$output"
   [[ "$output" == *'1 passed; 0 failed;'* ]] || {
     printf 'valid-authority: expected one actor test to pass\n' >&2
@@ -67,6 +68,9 @@ valid_authority() {
 
 authority_cache() {
   local authority fixture output first_id='' current_id status=0
+  local LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT
+  LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$(< verify/fixtures/factory-program-account.hex)"
+  export LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT
   fixture="$(< "$root/crates/curve-core/tests/fixtures/emergency-authority.hex")"
   for authority in "$fixture" "${fixture:0:62}01"; do
     output="$(CURVE_EMERGENCY_AUTHORITY="$authority" RISC0_BUILD_LOCKED=1 cargo build --manifest-path methods/Cargo.toml --release --locked 2>&1)" || {

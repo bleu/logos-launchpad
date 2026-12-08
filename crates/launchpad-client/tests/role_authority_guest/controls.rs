@@ -1,9 +1,7 @@
 use crate::fixture::{
-    AUTHORITY, COLLATERAL, CURVE, FactoryFixture, SALT, TOKEN, TREASURY, balance, declare, execute,
-    factory_fixture, holding, id, key,
+    AUTHORITY, CURVE, FactoryFixture, SALT, declare, execute, factory_fixture, id, key,
 };
 use lee::{AccountId, Actor, V03State, test_utils::TestSigner};
-use lez_compat_core::token;
 
 #[path = "controls/authority.rs"]
 mod authority;
@@ -33,7 +31,6 @@ fn admin_call(
         curve_core::Message::InitializeNamespace { .. }
             | curve_core::Message::UpdateFee { .. }
             | curve_core::Message::UpdateTreasury { .. }
-            | curve_core::Message::TransferAdmin { .. }
             | curve_core::Message::RenounceAdmin { .. }
     ) {
         grants.push(Actor::new(id(signer), AUTHORITY));
@@ -66,12 +63,18 @@ fn sale_with_pause(
     pause_policy: curve_core::PausePolicy,
 ) -> FactoryFixture {
     let mut fixture = factory_fixture();
+    fixture.actors.push(Actor::new(id(&key(52)), CURVE));
+    create_controls_sale(&mut fixture, trade_mode, end_timestamp, pause_policy);
+    fixture
+}
+
+fn create_controls_sale(
+    fixture: &mut FactoryFixture,
+    trade_mode: u8,
+    end_timestamp: Option<u64>,
+    pause_policy: curve_core::PausePolicy,
+) {
     let creator = key(48);
-    fixture.actors.extend([
-        Actor::new(TREASURY, TOKEN),
-        holding(TREASURY, COLLATERAL),
-        Actor::new(id(&key(52)), CURVE),
-    ]);
     fixture
         .call(
             &creator,
@@ -100,36 +103,17 @@ fn sale_with_pause(
                 virtual_collateral_reserve: 1_000,
                 end_timestamp,
                 curve_program_id: CURVE,
-                collateral_definition_id: COLLATERAL,
+                collateral_definition_id: fixture.collateral,
                 creator: id(&creator),
                 now: 1,
             },
         )
         .unwrap();
-    assert!(saved_pool(&fixture).funded);
+    assert!(saved_pool(fixture).funded);
     assert_eq!(
-        balance(&fixture.state, fixture.pool, fixture.definition),
+        crate::fixture::balance(&fixture.state, fixture.pool, fixture.definition),
         400
     );
-    execute(
-        &mut fixture.state,
-        Actor::new(fixture.definition, TOKEN),
-        declare(&fixture.actors, &[]),
-        token::Message::Initialize {
-            owner: id(&key(49)),
-        },
-        &[],
-    )
-    .unwrap();
-    execute(
-        &mut fixture.state,
-        Actor::new(COLLATERAL, TOKEN),
-        declare(&fixture.actors, &[]),
-        token::Message::Initialize { owner: TREASURY },
-        &[],
-    )
-    .unwrap();
-    fixture
 }
 
 fn saved_pool(fixture: &FactoryFixture) -> curve_core::PoolAccount {

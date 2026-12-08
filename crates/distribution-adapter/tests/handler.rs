@@ -1,10 +1,14 @@
+use curve_core::token_custody::{
+    ata_actor, holding_address,
+    token::{InitialHoldingGrant, TokenDefinition, TokenHolding, TokenState},
+    token_actor,
+};
 use distribution_adapter::{Configuration, Rule, State, VERSION};
 use factory_core::*;
 use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, StateReply},
 };
-use lez_compat_core::token::{TokenKind, TokenState};
 fn id(n: u8) -> AccountId {
     AccountId::new([n; 32])
 }
@@ -32,12 +36,11 @@ fn configuration() -> Configuration {
     }
 }
 fn definition() -> TokenState {
-    TokenState::Definition {
+    TokenState::Definition(TokenDefinition {
         name: "Test".into(),
-        kind: TokenKind::Fungible,
-        supply: 1000,
-        metadata: None,
-    }
+        total_supply: 1000,
+        authority: None,
+    })
 }
 fn initialization(kind: GraduationIntentKind) -> ReceiveInput {
     let factory = compute_factory_pda(id(40), id(7), [3; 32]);
@@ -150,7 +153,11 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
     let mut input = ReceiveInput {
         receiver: Actor::new(compute_factory_pda(id(40), id(7), [3; 32]), id(7)),
         from: None,
-        grants: [Actor::new(id(42), curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID)].into(),
+        grants: [
+            Actor::new(id(42), curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            ata_actor(id(42)),
+        ]
+        .into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&message).unwrap(),
     };
@@ -161,18 +168,21 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
         .find(|call| call.to == input.receiver)
         .unwrap()
         .clone();
-    let config = curve_core::handle(&ReceiveInput {
-        receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
-        from: Some(Actor::new(id(40), id(6))),
-        grants: Default::default(),
-        pre_state: vec![].into(),
-        message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
-            namespace: id(40),
-            protocol_fee_bps: 100,
-            treasury: id(44),
-        })
-        .unwrap(),
-    })
+    let config = curve_core::handle(
+        &ReceiveInput {
+            receiver: Actor::new(curve_core::compute_config_pda(id(40), id(6)), id(6)),
+            from: Some(Actor::new(id(40), id(6))),
+            grants: Default::default(),
+            pre_state: vec![].into(),
+            message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
+                namespace: id(40),
+                protocol_fee_bps: 100,
+                treasury: id(44),
+            })
+            .unwrap(),
+        },
+        id(7),
+    )
     .unwrap()
     .post_state
     .unwrap()
@@ -202,12 +212,24 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
         })
         .unwrap();
     }
-    let state = handle(&ReceiveInput {
+    let prepared = handle(&ReceiveInput {
         receiver: mint.to,
         from: Some(input.receiver),
         grants: mint.grants,
         pre_state: response.post_state.unwrap(),
         message: mint.message,
+    })
+    .unwrap();
+    let raw = prepared.sync_messages.last().unwrap().to;
+    let state = handle(&ReceiveInput {
+        receiver: input.receiver,
+        from: Some(raw),
+        grants: [raw].into(),
+        pre_state: prepared.post_state.unwrap(),
+        message: borsh::to_vec(&InitialHoldingGrant {
+            holding: raw.account_id,
+        })
+        .unwrap(),
     })
     .unwrap()
     .post_state
@@ -387,7 +409,7 @@ fn serialized_initialized_state_has_an_independent_wire_fixture() {
 }
 
 #[test]
-fn token_replies_require_the_expected_actor_asset_owner_kind_and_coverage() {
+fn token_replies_require_the_exact_actor_definition_and_balance() {
     let mut input = initialized(GraduationIntentKind::Curve);
     let state = State::decode(&input.pre_state).unwrap();
     input.from = Some(state.factory);
@@ -417,41 +439,44 @@ fn token_replies_require_the_expected_actor_asset_owner_kind_and_coverage() {
             distribution_adapter::handle(&forged).err(),
             Some(distribution_adapter::Error::Unauthorized)
         );
-        let mut nft = definition();
-        if let TokenState::Definition { kind, .. } = &mut nft {
-            *kind = TokenKind::NftMaster;
-        }
-        assert!(
-            distribution_adapter::handle(&factory_reply(
-                &input,
-                &response,
-                borsh::to_vec(&nft).unwrap()
-            ))
-            .is_err()
+        let holding = TokenState::Holding(TokenHolding {
+            definition_id: state.definitions[0],
+            balance: 100,
+        });
+        assert_eq!(
+            distribution_adapter::handle(&factory_reply(&input, &response, holding.encode())).err(),
+            Some(distribution_adapter::Error::InvalidCustody)
         );
         response = distribution_adapter::handle(&correct).unwrap();
         input = correct;
     }
-    for fault in 0..4 {
-        let holding = TokenState::Holding {
-            owner: if fault == 0 {
-                id(99)
-            } else {
-                input.receiver.account_id
-            },
-            definition: if fault == 1 {
-                id(99)
-            } else {
-                state.definitions[0]
-            },
-            kind: if fault == 2 {
-                TokenKind::NftMaster
-            } else {
-                TokenKind::Fungible
-            },
-            balance: if fault == 3 { 99 } else { 100 },
-        };
-        let reply = factory_reply(&input, &response, borsh::to_vec(&holding).unwrap());
+    let holding = |definition_id, balance| {
+        TokenState::Holding(TokenHolding {
+            definition_id,
+            balance,
+        })
+        .encode()
+    };
+    assert_eq!(
+        response.sync_messages[0].to,
+        token_actor(holding_address(
+            input.receiver.account_id,
+            state.definitions[0]
+        ))
+    );
+    let mut wrong_owner = factory_reply(&input, &response, holding(state.definitions[0], 100));
+    wrong_owner.from = Some(token_actor(holding_address(id(99), state.definitions[0])));
+    assert_eq!(
+        distribution_adapter::handle(&wrong_owner).err(),
+        Some(distribution_adapter::Error::Unauthorized)
+    );
+    for bytes in [
+        holding(id(99), 100),
+        holding(state.definitions[0], 99),
+        definition().encode(),
+        vec![u8::MAX],
+    ] {
+        let reply = factory_reply(&input, &response, bytes);
         assert_eq!(
             distribution_adapter::handle(&reply).err(),
             Some(distribution_adapter::Error::InvalidCustody)

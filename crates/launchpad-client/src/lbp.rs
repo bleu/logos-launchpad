@@ -1,14 +1,11 @@
-use curve_core::compute_config_pda;
+use curve_core::{compute_config_pda, token_custody};
 use factory_core::{
     Message as FactoryInstruction, compute_definition_pda, compute_escrow_pda, compute_factory_pda,
 };
 use lee::AccountId;
 use lee_core::account::Actor;
 
-use crate::invocation::{
-    FactoryPoolAddresses, associated_token_account, authority_actor, clock_actor, invocation,
-    token_actor,
-};
+use crate::invocation::{FactoryPoolAddresses, authority_actor, clock_actor, invocation};
 use crate::{
     BuyPolicy, ClientError, ExactInputTradeTerms, ExactOutputTradeTerms, FixedPriceInputs, LbpSale,
     MembershipPath, PublicInvocation, Result, WeightedInputs, sale_buy_policy,
@@ -107,13 +104,15 @@ pub(super) fn lbp_setup_invocation(
             compute_config_pda(sale.namespace, sale.namespace_program_id),
             sale.namespace_program_id,
         ),
-        token_actor(mint),
-        token_actor(a.token_definition),
-        token_actor(sale.collateral_definition),
-        token_actor(a.factory),
-        token_actor(a.pool),
-        token_actor(a.creator_escrow),
-        token_actor(creator),
+        token_custody::token_actor(mint),
+        token_custody::token_actor(a.token_definition),
+        token_custody::token_actor(sale.collateral_definition),
+        token_custody::ata_actor(token_custody::ATA_PROGRAM_ACCOUNT_ID),
+        token_custody::ata_actor(mint),
+        token_custody::ata_actor(a.factory),
+        token_custody::ata_actor(a.pool),
+        token_custody::ata_actor(a.creator_escrow),
+        token_custody::ata_actor(creator),
         clock_actor(),
     ];
     let mut call = invocation(
@@ -142,9 +141,7 @@ pub(super) fn lbp_setup_invocation(
     );
     for owner in [mint, a.factory, a.pool, a.creator_escrow, creator] {
         for definition in [a.token_definition, sale.collateral_definition] {
-            call.actors
-                .push(token_actor(associated_token_account(owner, definition)));
-            call = call.with_holding(owner, definition);
+            call = call.with_ata_holding(owner, definition);
         }
     }
     call
@@ -209,7 +206,10 @@ pub fn build_create_weighted_invocation(
     lbp_setup_invocation(
         sale,
         inputs.creator,
-        vec![authority_actor(inputs.creator), token_actor(inputs.creator)],
+        vec![
+            authority_actor(inputs.creator),
+            token_custody::ata_actor(inputs.creator),
+        ],
         FactoryInstruction::CreateWeightedLbp { inputs },
     )
 }
@@ -220,27 +220,25 @@ fn lbp_trade_invocation(
     instruction: lbp_core::Message,
 ) -> PublicInvocation<lbp_core::Message> {
     let a = lbp_addresses(sale);
-    let mut actors = vec![
+    let actors = vec![
         Actor::new(a.pool, sale.lbp_program_id),
         Actor::new(
             compute_config_pda(sale.namespace, sale.namespace_program_id),
             sale.namespace_program_id,
         ),
-        token_actor(participant),
-        token_actor(a.pool),
+        token_custody::ata_actor(token_custody::ATA_PROGRAM_ACCOUNT_ID),
+        token_custody::ata_actor(participant),
+        token_custody::ata_actor(a.pool),
+        token_custody::token_actor(a.token_definition),
+        token_custody::token_actor(sale.collateral_definition),
         clock_actor(),
     ];
-    for owner in [participant, a.pool] {
-        for definition in [a.token_definition, sale.collateral_definition] {
-            actors.push(token_actor(associated_token_account(owner, definition)));
-        }
-    }
     let mut call = invocation(
         Actor::new(participant, sale.lbp_program_id),
         actors,
         vec![
             Actor::new(participant, sale.lbp_program_id),
-            token_actor(participant),
+            token_custody::ata_actor(participant),
         ],
         lbp_core::Message::Execute {
             pool: a.pool,
@@ -249,7 +247,7 @@ fn lbp_trade_invocation(
     );
     for owner in [participant, a.pool] {
         for definition in [a.token_definition, sale.collateral_definition] {
-            call = call.with_holding(owner, definition);
+            call = call.with_ata_holding(owner, definition);
         }
     }
     call

@@ -435,10 +435,10 @@ async fn rejects_conflicting_deployments_for_one_actor_slot() {
 }
 
 #[tokio::test]
-async fn rejects_direct_curve_pool_and_untrusted_factory() {
+async fn rejects_untrusted_curve_factory() {
     let sale = sale();
     let factory = valid_factory_state(sale);
-    let mut pool = matching_factory_pool(&factory);
+    let pool = matching_factory_pool(&factory);
     let mut transport = launchpad_transport::FixtureTransport::default();
     let actor = Actor::new(factory.pool_id, sale.curve_program_id);
     save_actor(&mut transport, actor, &pool);
@@ -449,13 +449,6 @@ async fn rejects_direct_curve_pool_and_untrusted_factory() {
     assert!(matches!(
         resolve_pool(&transport, actor.account_id, &[untrusted]).await,
         Err(ClientError::PoolDeploymentUntrusted)
-    ));
-
-    pool.owner_program = None;
-    save_actor(&mut transport, actor, &pool);
-    assert!(matches!(
-        resolve_pool(&transport, actor.account_id, &[curve_deployment()]).await,
-        Err(ClientError::PoolNotFactoryCreated)
     ));
 }
 
@@ -491,14 +484,14 @@ async fn rejects_invalid_curve_factory_pointer_or_pool_address() {
         Err(ClientError::FactorySaleMismatch)
     ));
 
-    pool.owner_program.as_mut().unwrap().1[0] ^= 1;
+    pool.owner_program.1[0] ^= 1;
     save_actor(&mut transport, pool_actor, &pool);
     assert!(matches!(
         resolve_pool(&transport, pool_actor.account_id, &deployments).await,
         Err(ClientError::FactorySaleMismatch)
     ));
 
-    pool.owner_program.as_mut().unwrap().1[0] ^= 1;
+    pool.owner_program.1[0] ^= 1;
     save_actor(&mut transport, pool_actor, &pool);
     factory.launch_salt[0] ^= 1;
     save_actor(&mut transport, factory_actor, &factory);

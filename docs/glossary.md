@@ -10,7 +10,7 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Mechanism | One set of pricing, state and lifecycle rules. The three sale types are fixed-price sale, bonding-curve sale and weighted sale. |
 | Bonding-curve sale | A sale whose price follows a mathematical curve as tokens are bought or sold. |
 | AMM | Automated market maker: a program that prices trades from a formula and token balances. |
-| Pool | Mechanism state and token custody. A curve pool is state and custody for one ordered token pair. A direct curve pool is an internal primitive, not a separate sale product. |
+| Pool | Mechanism state and token custody. A curve pool holds one ordered token pair. |
 | Factory | Shared adapter for sale setup and common policies. Each pricing engine keeps its own state and custody. |
 | Token0 / token1 | The ordered token roles in a curve pool. A curve factory sale uses the launch token as token0 and collateral as token1. |
 | Collateral | The token used to buy the sale token and pay protocol fees. |
@@ -34,7 +34,7 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Lifecycle / close / settlement | A sale's allowed state changes; ending trading; and the separate post-close transfer of allowed fees, allocations or proceeds. |
 | Graduation / DEX | The planned move of sale liquidity to a decentralized exchange. The `Graduated` state confirms a completed adapter callback, not DEX liquidity. |
 | Graduation hook | A call to another program after a sale closes. Its rules are in [ADR 0020](adr/0020-settlement-and-graduation.md). |
-| Ending policy | The fixed rule that ends trading and permits settlement: `Manual`, `Scheduled`, `Depletion` or `Either`. `Manual` is direct-only; weighted sales require a schedule end. See [ADR 0025](adr/0025-sale-closing.md). |
+| Ending policy | The fixed rule that ends trading and permits settlement: `Scheduled`, `Depletion` or `Either`. Weighted sales require a schedule end. See [ADR 0025](adr/0025-sale-closing.md). |
 | Expiry / end timestamp | The configured end used by `Scheduled` or as the fallback for `Either`. |
 | `poke` | A permissionless weighted-sale call that reads the pricing clock and records the current token weight as an observer checkpoint without changing the price schedule. |
 | Pause / freeze | Controls that stop specified actions. Their platform integration and policy remain separate from namespace administration. |
@@ -50,12 +50,10 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Namespace administrator | The holder of namespace-configuration rights. This role does not receive creator rights or approve every permitted creator action. |
 | Creator | The holder of a sale's separate creator authority role. |
 | Participant | A person or client that uses a configured sale to inspect, quote or trade. |
-| Pool owner | A separate authority role for an applicable pool. |
 | Authority | Permission to perform a defined action. It is checked per action and role. |
 | App placement | Which mini-app presents a flow. The admin app presents namespace administration only, while the configured-sales app presents creator and participant flows. Placement does not change authority. |
 | `AccountId` | An account identifier used by LEZ. |
 | Role authority | Permission state held separately for each role. See [role rules](adr/0006-namespaces-and-authority.md) for transfer and renunciation. |
-| Authority NFT / NFT master | The legacy PoC role mechanism: a unique token whose holder could act. Launchpad role checks now use separate role authority. |
 | Token definition / mint authority | The token's defining record, and authority to create or manage that token definition when platform rules allow it. |
 | Custody / vault | Control of tokens, and an account that holds tokens for a program or sale. |
 | ATA | Associated token account: an account derived for an owner and token definition. |

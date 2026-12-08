@@ -1,5 +1,7 @@
-use super::fixture::{config, funded, id, operation, settle, state_of};
-use lbp_core::{Message, handle};
+use super::fixture::transfers;
+use super::fixture::{config, funded, handle, id, operation, settle, state_of};
+use curve_core::token_custody::{TOKEN_PROGRAM_ACCOUNT_ID, ata, holding_address};
+use lbp_core::Message;
 use lee_core::account::{AccountId, Actor};
 
 #[test]
@@ -44,7 +46,7 @@ fn weighted_settlement_pays_inventory_and_recorded_collateral_and_collects_fees(
     assert_eq!(next.recorded_collateral, 0);
     assert_eq!(next.accrued_fees, 0);
 
-    let messages = &response.sync_messages;
+    let messages = transfers(&response);
     assert!(
         messages.len() >= 2,
         "expected fee, inventory and collateral transfers"
@@ -384,7 +386,6 @@ fn weighted_collection_and_settlement_reject_unbacked_pricing_or_reduced_seed() 
 #[test]
 fn weighted_atomic_settlement_pays_seed_in_recorded_collateral_once() {
     use lbp_core::SettlementProgress;
-    use lez_compat_core::token::Message as TokenMessage;
     let (input, original) = funded();
     for (proceeds, fees, inventory) in [
         (100, 0, 1_000_000),
@@ -425,32 +426,28 @@ fn weighted_atomic_settlement_pays_seed_in_recorded_collateral_once() {
         assert_eq!(response.validity.timestamps.end(), None);
         let mut calls = vec![];
         if fees != 0 {
-            calls.push(TokenMessage::Transfer {
+            calls.push(ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(42),
-                recipient: id(43),
+                to: holding_address(id(43), id(42)),
                 amount: fees,
             });
         }
         if inventory != 0 {
-            calls.push(TokenMessage::Transfer {
+            calls.push(ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: id(41),
-                recipient: id(50),
+                to: holding_address(id(50), id(41)),
                 amount: inventory,
             });
         }
-        calls.push(TokenMessage::Transfer {
+        calls.push(ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: id(42),
-            recipient: id(50),
+            to: holding_address(id(50), id(42)),
             amount: proceeds,
         });
-        assert_eq!(
-            response
-                .sync_messages
-                .iter()
-                .map(|call| borsh::from_slice::<TokenMessage>(&call.message).unwrap())
-                .collect::<Vec<_>>(),
-            calls
-        );
+        assert_eq!(transfers(&response), calls);
         let mut retry = input.clone();
         retry.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
         retry.pre_state = response.post_state.clone().unwrap();

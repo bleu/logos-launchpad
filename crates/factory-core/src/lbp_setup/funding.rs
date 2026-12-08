@@ -18,11 +18,8 @@ pub(super) fn prepare_mint(
         return Err(Error::WrongAccount);
     }
     if !matches!(
-        TokenState::decode(&pending.values[1])?,
-        TokenState::Definition {
-            kind: TokenKind::Fungible,
-            ..
-        }
+        borsh::from_slice(&pending.values[1]),
+        Ok(fungible::TokenState::Definition(_))
     ) {
         return Err(Error::InvalidDefinition);
     }
@@ -66,14 +63,20 @@ pub(super) fn prepare_mint(
     )
 }
 
-pub(super) fn finish_mint(
+pub(super) fn request_mint(
     input: &ReceiveInput,
-    state: LbpLaunchState,
+    mut state: LbpLaunchState,
     creator: AccountId,
+    mut pending: Pending,
 ) -> Response {
+    let seed = compute_mint_seed(state.namespace, state.launch_salt);
+    let raw = AccountId::for_public_pda(&input.receiver.program_account_id, &seed);
+    pending.reads.push(mint::holding_grant_request(raw, seed));
+    state.pending = Some(pending);
     let holder = Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID);
-    state
-        .response()
+    let mut response = state.next();
+    let request = response.sync_messages.remove(0).with_pda_seeds([seed]);
+    response
         .send(
             SyncMessage::new(
                 Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID),
@@ -85,36 +88,15 @@ pub(super) fn finish_mint(
             )])
             .with_grants(input.grants.get(&holder).copied()),
         )
-        .send(
-            SyncMessage::new(
-                Actor::new(state.token_definition_id, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::Create {
-                    name: state.name.clone(),
-                    kind: TokenKind::Fungible,
-                    supply: state.total_supply,
-                    recipient: compute_mint_pda(
-                        state.namespace,
-                        input.receiver.program_account_id,
-                        state.launch_salt,
-                    ),
-                    metadata: Some(token::Metadata {
-                        standard: token::MetadataStandard::Simple,
-                        uri: state.uri.clone(),
-                        creators: String::new(),
-                    }),
-                },
-            )
-            .with_pda_seeds([compute_definition_seed(state.namespace, state.launch_salt)]),
-        )
+        .send(request)
 }
 
 pub(super) fn prepare(
     factory: Actor,
     mut state: LbpLaunchState,
-    mint: AccountId,
     values: &[Vec<u8>],
 ) -> Result<Response, Error> {
-    validate_allocated_custody(factory, &state, mint, values)?;
+    validate_allocated_custody(&state, values)?;
     state.pending = None;
     state.creation_stage = LbpCreationStage::PoolPrepared;
     let prepare = match state.mode {
@@ -184,11 +166,9 @@ pub(super) fn prepare(
 pub(super) fn validate_completion(
     factory: Actor,
     state: &LbpLaunchState,
-    mint: AccountId,
-    creator: AccountId,
     values: &[Vec<u8>],
 ) -> Result<(), Error> {
-    validate_allocated_custody(factory, state, mint, values)?;
+    validate_allocated_custody(state, values)?;
     let pool = lbp_core::PoolAccount::decode(&values[4]).map_err(|_| Error::InvalidState)?;
     if pool.graduation_policy != state.graduation_policy
         || pool.graduation_adapter != state.adapter(factory)
@@ -223,15 +203,15 @@ pub(super) fn validate_completion(
     {
         return Err(Error::InvalidState);
     }
-    if balance(&values[5], state.pool_id, state.token_definition_id)? != 0 {
+    if ata_balance(&values[5], state.token_definition_id)? != 0 {
         return Err(Error::InvalidCustody);
     }
-    let pool_collateral = balance(&values[6], state.pool_id, state.collateral_definition_id)?;
+    let pool_collateral = ata_balance(&values[6], state.collateral_definition_id)?;
     if let LbpSetupMode::Weighted {
         collateral_seed, ..
     } = state.mode
     {
-        if balance(&values[7], creator, state.collateral_definition_id)? < collateral_seed {
+        if ata_balance(&values[7], state.collateral_definition_id)? < collateral_seed {
             return Err(Error::InvalidCustody);
         }
         pool_collateral
@@ -251,7 +231,7 @@ pub(super) fn complete(
     state.creation_stage = LbpCreationStage::Complete;
     state.creator_allocation_released =
         state.allocation_release == CreatorAllocationRelease::AfterSetup;
-    let response = transfer(
+    let response = transfer_from_pda(
         state.response(),
         factory.account_id,
         compute_factory_seed(state.namespace, state.launch_salt),
@@ -263,17 +243,20 @@ pub(super) fn complete(
         collateral_seed, ..
     } = state.mode
     {
-        response.send(
-            SyncMessage::new(
-                Actor::new(creator, TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::Transfer {
-                    definition: state.collateral_definition_id,
-                    recipient: state.pool_id,
-                    amount: collateral_seed,
-                },
+        response
+            .send(create_holding(
+                state.pool_id,
+                state.collateral_definition_id,
+            ))
+            .send(
+                curve_core::token_custody::transfer(
+                    creator,
+                    state.collateral_definition_id,
+                    state.pool_id,
+                    collateral_seed,
+                )
+                .with_lent_grant(input),
             )
-            .with_lent_grant(input),
-        )
     } else {
         response
     };
@@ -284,7 +267,7 @@ pub(super) fn complete(
     let response = response.send_sync(Actor::new(state.pool_id, state.lbp_program_id), &activation);
     let response = if state.creator_allocation_released {
         state.allocation_event(
-            transfer(
+            transfer_from_pda(
                 response,
                 state.creator_escrow_id,
                 compute_escrow_seed(state.namespace, state.launch_salt),
@@ -304,20 +287,10 @@ pub(super) fn complete(
     }
 }
 
-fn validate_allocated_custody(
-    factory: Actor,
-    state: &LbpLaunchState,
-    mint: AccountId,
-    values: &[Vec<u8>],
-) -> Result<(), Error> {
-    if balance(&values[1], mint, state.token_definition_id)? != state.graduation_reserve
-        || balance(&values[2], factory.account_id, state.token_definition_id)?
-            != state.sale_inventory
-        || balance(
-            &values[3],
-            state.creator_escrow_id,
-            state.token_definition_id,
-        )? != state.creator_allocation
+fn validate_allocated_custody(state: &LbpLaunchState, values: &[Vec<u8>]) -> Result<(), Error> {
+    if ata_balance(&values[1], state.token_definition_id)? != state.graduation_reserve
+        || ata_balance(&values[2], state.token_definition_id)? != state.sale_inventory
+        || ata_balance(&values[3], state.token_definition_id)? != state.creator_allocation
     {
         return Err(Error::InvalidCustody);
     }

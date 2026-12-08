@@ -1,0 +1,13 @@
+[package]
+name = "lez-authority-core"
+version = "0.2.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "LEZ authority slots for Launchpad roles"
+repository = "https://github.com/mmlado/lez-authority"
+readme = "README.md"
+publish = false
+
+[dependencies]
+borsh = { version = "1", features = ["derive"] }
+lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2" }

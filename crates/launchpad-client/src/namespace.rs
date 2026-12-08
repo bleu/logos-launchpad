@@ -1,14 +1,19 @@
+//! Namespace writes use Curve for settings and Role Authority for handover (ADR 0006).
+
+use borsh::BorshSerialize;
 use common::HashType;
-use curve_core::{AdminCandidate, Message, compute_config_pda, compute_config_pda_seed};
-use lee::AccountId;
-use lee_core::{account::Actor, signing_key::SigningKeyState};
+use curve_core::{Message, compute_config_pda, compute_config_pda_seed};
+use lee::{AccountId, program::Program};
+use lee_core::{account::Actor, program::ProgramId};
 use wallet::WalletSequencerClient;
 
 use crate::invocation::invocation;
+use crate::wallet_ops::submit_pinned_invocation;
 use crate::{
-    ClientError, ProgramHandle, PublicWriteWallet, Result, build_initialize_namespace_invocation,
-    build_renounce_admin_invocation, build_transfer_admin_invocation, build_update_fee_invocation,
-    build_update_treasury_invocation, submit_public_invocation,
+    ClientError, ProgramHandle, PublicInvocation, PublicWriteWallet, Result,
+    build_accept_admin_invocation, build_initialize_namespace_invocation,
+    build_nominate_admin_invocation, build_renounce_admin_invocation, build_update_fee_invocation,
+    build_update_treasury_invocation,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -25,12 +30,6 @@ pub enum NamespaceAction {
         admin: AccountId,
         treasury: AccountId,
     },
-    /// The current administrator signs. The public initial key descriptor must match `new_admin`.
-    TransferAdmin {
-        admin: AccountId,
-        new_admin: AccountId,
-        initial_key: [u8; 33],
-    },
     /// Permanently remove the namespace administrator. The emergency role stays in place.
     RenounceAdmin {
         admin: AccountId,
@@ -41,10 +40,24 @@ pub enum NamespaceAction {
 }
 
 #[derive(Debug, Clone, Copy)]
+pub enum NamespaceHandoverAction {
+    /// Signed by the current administrator. An all-zero `next` cancels the nomination.
+    Nominate { admin: AccountId, next: AccountId },
+    /// Signed by the nominee. A PDA nominee must accept through its owner program.
+    Accept { nominee: AccountId },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdminHandover {
+    Nominated { nominee: AccountId },
+    Cancelled,
+    Accepted { admin: AccountId },
+}
+
+#[derive(Debug, Clone, Copy)]
 pub struct NamespaceReceipt {
     pub transaction_hash: HashType,
-    /// The administrator installed by this transfer, if the action was a transfer.
-    pub new_admin: Option<AccountId>,
+    pub admin_handover: Option<AdminHandover>,
 }
 
 /// Submits one public namespace action and waits for a successful execution receipt.
@@ -71,24 +84,6 @@ pub async fn submit_namespace_action(
         NamespaceAction::UpdateTreasury { admin, treasury } => {
             build_update_treasury_invocation(namespace, program.account_id, admin, treasury)
         }
-        NamespaceAction::TransferAdmin {
-            admin,
-            new_admin,
-            initial_key,
-        } => {
-            let key: SigningKeyState =
-                borsh::from_slice(&initial_key).map_err(|_| ClientError::InvalidAdminInitialKey)?;
-            if AccountId::for_initial_key(&key) != Some(new_admin) {
-                return Err(ClientError::InvalidAdminInitialKey);
-            }
-            build_transfer_admin_invocation(
-                namespace,
-                program.account_id,
-                admin,
-                new_admin,
-                AdminCandidate::Signer { initial_key },
-            )
-        }
         NamespaceAction::RenounceAdmin { admin } => {
             build_renounce_admin_invocation(namespace, program.account_id, admin)
         }
@@ -112,18 +107,59 @@ pub async fn submit_namespace_action(
             .with_pda(program.account_id, compute_config_pda_seed(namespace))
         }
     };
+    let transaction_hash =
+        submit_namespace_call(wallet, program.account_id, program.image_id(), call).await?;
+    Ok(NamespaceReceipt {
+        transaction_hash,
+        admin_handover: None,
+    })
+}
+
+/// Submits one handover step to the pinned Role Authority account and checks the trusted image.
+pub async fn submit_namespace_handover(
+    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
+    authority_image: &Program,
+    namespace: AccountId,
+    curve: AccountId,
+    action: NamespaceHandoverAction,
+) -> Result<NamespaceReceipt> {
+    let (call, outcome) = match action {
+        NamespaceHandoverAction::Nominate { admin, next } => (
+            build_nominate_admin_invocation(namespace, curve, admin, next),
+            if next == AccountId::default() {
+                AdminHandover::Cancelled
+            } else {
+                AdminHandover::Nominated { nominee: next }
+            },
+        ),
+        NamespaceHandoverAction::Accept { nominee } => (
+            build_accept_admin_invocation(namespace, curve, nominee),
+            AdminHandover::Accepted { admin: nominee },
+        ),
+    };
+    let transaction_hash = submit_namespace_call(
+        wallet,
+        curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
+        authority_image.id(),
+        call,
+    )
+    .await?;
+    Ok(NamespaceReceipt {
+        transaction_hash,
+        admin_handover: Some(outcome),
+    })
+}
+
+async fn submit_namespace_call<I: BorshSerialize>(
+    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
+    program: AccountId,
+    image_id: ProgramId,
+    call: PublicInvocation<I>,
+) -> Result<HashType> {
     for signer in call.required_signers() {
         if wallet.get_account_initial_key(signer).is_none() {
             return Err(ClientError::PublicSigningKeyUnavailable(signer));
         }
     }
-    let transaction_hash = submit_public_invocation(wallet, program, call).await?;
-    let new_admin = match action {
-        NamespaceAction::TransferAdmin { new_admin, .. } => Some(new_admin),
-        _ => None,
-    };
-    Ok(NamespaceReceipt {
-        transaction_hash,
-        new_admin,
-    })
+    submit_pinned_invocation(wallet, program, image_id, call).await
 }

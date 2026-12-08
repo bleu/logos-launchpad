@@ -4,3 +4,4 @@ target/
 .claude/skills/
 .cursor/rules/
 /.local/launchpad/
+.DS_Store

@@ -8,15 +8,14 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | --- | --- |
 | Namespace | Independent launchpad identity with an `AccountId` administrator, protocol fee rate and treasury. Sales stay bound to their creation namespace. |
 | Namespace state | Logical administration and configuration state for one namespace. It does not select a registry, physical schema or cross-factory account owner. Its data-format version does not expose role-authority data. |
-| Role authority | Separate authority state for a namespace administrator, sale creator or direct pool owner. Shared authority code does not share permissions. |
-| Authority NFT | Legacy PoC role mechanism. Launchpad roles use role authority instead. |
+| Role authority | Separate authority state for a namespace administrator or sale creator. Shared authority code does not share permissions. |
 | Emergency authority | Namespace role that controls swap freeze. |
 | Treasury | Current namespace destination for collected protocol fees. |
 | Fixed-price sale | Sale with a positive exact price in collateral and launch-token smallest units. |
 | Bonding-curve sale | Sale that uses the curve pool for pricing and custody, with factory allocation and ending rules. |
 | Weighted sale | Sale priced from token balances and weights that change on a set schedule. |
 | Curve | Bounded constant-product AMM with virtual reserves. Factory policy turns it into a bonding-curve sale. |
-| Pool | Mechanism state and token custody. A curve pool holds one ordered token pair. Direct curve pools are internal primitives and test surfaces. |
+| Pool | Mechanism state and token custody. A curve pool holds one ordered token pair. Only the pinned factory can create a sale pool. |
 | Token0 / token1 | Ordered curve token roles. Bonding-curve sales use the launch token as token0 and collateral as token1. |
 | Real reserve | Tokens available to back swap output. Accrued fees are separate. |
 | Virtual reserve | Pricing-only curve state. The creation-time product is `initial_k`; curve pools can grow `k` through retained sell collateral. With no retained sell fee, `k == initial_k`. |
@@ -34,8 +33,8 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Creator | Sale authority holder responsible for creation and permitted lifecycle actions. Each sale has a separate creator role. |
 | Participant | Person or client that uses the configured-sales app to trade. |
 | Settlement | Post-close collection of remaining fees and permitted transfers of allocations or proceeds. |
-| Ending policy | Immutable `Manual`, `Scheduled`, `Depletion` or `Either` rule. Supported choices depend on the sale type. |
-| Pause policy | Immutable choice to disable pause or allow the creator or direct pool owner to stop and resume trades. |
+| Ending policy | Immutable `Scheduled`, `Depletion` or `Either` rule. Supported choices depend on the sale type. |
+| Pause policy | Immutable choice to disable pause or allow the current creator to stop and resume trades. |
 | Trade mode | Immutable factory sale rule. `BuyOnly` permits both buy forms. `BuyAndSell` also permits both sell forms. See [trade modes](docs/adr/0021-modes-and-open-limits.md#sale-modes). |
 | Exact-output sell | Trade that pays a specified net collateral amount and caps the launch-token debit. |
 | Graduation hook | Public post-close call to an adapter saved at creation. |
@@ -55,7 +54,7 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 
 ## Boundaries
 
-Nothing is deployed to testnet or production. There are no users or important stored data to preserve. Breaking changes to code, stored state and client interfaces are allowed. No migration or backward compatibility is required. The project targets one stable LEZ release. See [ADR 0034](docs/adr/0034-lez-v04-migration.md).
+The public testnet deployment is for checks only. There is no production deployment or stored state to migrate. The project targets one stable LEZ release. See [ADR 0034](docs/adr/0034-lez-v04-migration.md).
 
 Each pricing engine keeps its own state, custody and lifecycle implementation. Share helpers only where behavior matches. Namespace administration does not grant creator rights. App placement does not change authority. See [shared factory boundaries](docs/adr/0031-shared-launch-factory.md) and [roles](docs/adr/0006-namespaces-and-authority.md).
 

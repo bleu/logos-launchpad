@@ -30,11 +30,13 @@ mod trading;
 pub use lbp_settlement::{SettlementReceipt, SettlementReply};
 mod weighted_lifecycle;
 use borsh::{BorshDeserialize, BorshSerialize};
+use curve_core::token_custody::{
+    create_holding, holding_address, holding_balance, token, token_actor,
+};
 use lee_core::{
     account::{AccountId, Actor},
     program::{PdaSeed, ReceiveInput, Response, StateReply},
 };
-use lez_compat_core::token::{self, TokenKind, TokenState};
 use serde::{Deserialize, Serialize};
 
 /// Fixed normalization total for weighted-sale endpoints.
@@ -447,81 +449,37 @@ fn advance_setup_steps(
         let address = if pending.step < 3 {
             definition
         } else {
-            token::holding_address(curve_core::TOKEN_PROGRAM_ACCOUNT_ID, owner, definition)
+            holding_address(owner, definition)
         };
-        let value = token::read_reply(
-            input,
-            Actor::new(address, curve_core::TOKEN_PROGRAM_ACCOUNT_ID),
-        )
-        .map_err(|_| Error::Unauthorized)?;
-
-        match &state.mode {
-            PoolMode::FixedPrice => {
-                if pending.activate
-                    && matches!(&value, TokenState::Holding { balance, .. }
-                        if (pending.step == 3 && *balance != 0)
-                        || (pending.step == 4 && *balance != state.sale_inventory))
-                {
-                    return Err(Error::InvalidCustody);
-                }
-                if !pending.activate
-                    && pending.step >= 4
-                    && matches!(&value, TokenState::Holding { balance, .. } if *balance != 0)
-                {
-                    return Err(Error::InvalidCustody);
-                }
-            }
-            PoolMode::Weighted {
-                collateral_seed, ..
-            } => {
-                if pending.activate {
-                    match pending.step {
-                        // Factory's source token holding must be 0 after transfer
-                        3 => {
-                            if matches!(&value, TokenState::Holding { balance, .. } if *balance != 0)
-                            {
-                                return Err(Error::InvalidCustody);
-                            }
-                        }
-                        // Pool token vault must have exactly sale_inventory
-                        4 => {
-                            if matches!(&value, TokenState::Holding { balance, .. } if *balance != state.sale_inventory)
-                            {
-                                return Err(Error::InvalidCustody);
-                            }
-                        }
-                        // Pool collateral vault must cover the seed.
-                        5 => {
-                            if matches!(&value, TokenState::Holding { balance, .. } if *balance < *collateral_seed)
-                            {
-                                return Err(Error::InvalidCustody);
-                            }
-                        }
-                        _ => {}
-                    }
-                } else {
-                    // Prepare: pool vaults must be empty
-                    if pending.step >= 4
-                        && matches!(&value, TokenState::Holding { balance, .. } if *balance != 0)
-                    {
-                        return Err(Error::InvalidCustody);
-                    }
-                }
-            }
+        if input.from != Some(token_actor(address)) {
+            return Err(Error::Unauthorized);
         }
-
-        match value {
-            TokenState::Definition {
-                kind: TokenKind::Fungible,
-                ..
-            } if pending.step < 3 => {}
-            TokenState::Holding {
-                kind: TokenKind::Fungible,
-                owner: stored,
-                definition: stored_definition,
-                ..
-            } if pending.step >= 3 && stored == owner && stored_definition == definition => {}
-            _ => return Err(Error::InvalidDefinition),
+        let reply: StateReply =
+            borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
+        if pending.step < 3 {
+            if !matches!(
+                borsh::from_slice(&reply.state),
+                Ok(token::TokenState::Definition(_))
+            ) {
+                return Err(Error::InvalidDefinition);
+            }
+        } else {
+            let balance = holding_balance(&reply.state, definition).ok_or(Error::InvalidCustody)?;
+            let valid = match (pending.activate, pending.step, state.mode) {
+                (false, 4, _) | (true, 3, _) => balance == 0,
+                (true, 4, _) => balance == state.sale_inventory,
+                (
+                    true,
+                    5,
+                    PoolMode::Weighted {
+                        collateral_seed, ..
+                    },
+                ) => balance >= collateral_seed,
+                _ => true,
+            };
+            if !valid {
+                return Err(Error::InvalidCustody);
+            }
         }
         pending.step += 1;
         if pending.step == 6 {
@@ -599,23 +557,15 @@ fn advance_setup_steps(
         let next_address = if step == 2 {
             next_definition
         } else {
-            token::holding_address(
-                curve_core::TOKEN_PROGRAM_ACCOUNT_ID,
-                next_owner,
-                next_definition,
-            )
+            holding_address(next_owner, next_definition)
         };
         let mut response = state.response();
-        if step >= 4 {
-            response = response.send_sync(
-                Actor::new(next_definition, curve_core::TOKEN_PROGRAM_ACCOUNT_ID),
-                &token::Message::Initialize { owner: next_owner },
-            )
+        if step >= 4 && !state.pending.as_ref().unwrap().activate {
+            response = response.send(create_holding(next_owner, next_definition));
         }
-        return Ok(Some(response.send_sync(
-            Actor::new(next_address, curve_core::TOKEN_PROGRAM_ACCOUNT_ID),
-            &token::Message::ReadState,
-        )));
+        return Ok(Some(
+            response.send_sync(token_actor(next_address), &token::Message::ReadState),
+        ));
     }
 
     if pending.step == 0 {
@@ -634,10 +584,7 @@ fn advance_setup_steps(
         }
         state.pending.as_mut().unwrap().step = 1;
         return Ok(Some(state.response().send_sync(
-            Actor::new(
-                state.token_definition_id,
-                curve_core::TOKEN_PROGRAM_ACCOUNT_ID,
-            ),
+            token_actor(state.token_definition_id),
             &token::Message::ReadState,
         )));
     }
@@ -649,7 +596,8 @@ fn advance_setup_steps(
 // Entry point
 // ---------------------------------------------------------------------------
 
-pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
+/// The caller must supply the trusted factory program account, independent of the message.
+pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Result<Response, Error> {
     if let Some(result) = lez_compat_core::clock::resume(input) {
         return result.map_err(|error| match error {
             lez_compat_core::Error::Unauthorized => Error::Unauthorized,
@@ -705,8 +653,11 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                 inputs.start_timestamp,
                 inputs.end_timestamp,
             )?;
+            if inputs.factory_program_id != factory_program_account {
+                return Err(Error::Unauthorized);
+            }
             let factory = AccountId::for_public_pda(
-                &inputs.factory_program_id,
+                &factory_program_account,
                 &PdaSeed::new(inputs.factory_seed),
             );
             if input.receiver.account_id
@@ -720,7 +671,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             {
                 return Err(Error::WrongAccount);
             }
-            if input.from != Some(Actor::new(factory, inputs.factory_program_id)) {
+            if input.from != Some(Actor::new(factory, factory_program_account)) {
                 return Err(Error::Unauthorized);
             }
             inputs
@@ -742,7 +693,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                 namespace: inputs.namespace,
                 namespace_program_id: inputs.namespace_program_id,
                 factory_owner: factory,
-                factory_program_id: inputs.factory_program_id,
+                factory_program_id: factory_program_account,
                 factory_seed: inputs.factory_seed,
                 token_definition_id: inputs.token_definition_id,
                 collateral_definition_id: inputs.collateral_definition_id,
@@ -834,8 +785,11 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                 inputs.start_timestamp,
                 Some(inputs.end_timestamp),
             )?;
+            if inputs.factory_program_id != factory_program_account {
+                return Err(Error::Unauthorized);
+            }
             let factory = AccountId::for_public_pda(
-                &inputs.factory_program_id,
+                &factory_program_account,
                 &PdaSeed::new(inputs.factory_seed),
             );
             if input.receiver.account_id
@@ -849,7 +803,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             {
                 return Err(Error::WrongAccount);
             }
-            if input.from != Some(Actor::new(factory, inputs.factory_program_id)) {
+            if input.from != Some(Actor::new(factory, factory_program_account)) {
                 return Err(Error::Unauthorized);
             }
             inputs
@@ -878,7 +832,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
                 namespace: inputs.namespace,
                 namespace_program_id: inputs.namespace_program_id,
                 factory_owner: factory,
-                factory_program_id: inputs.factory_program_id,
+                factory_program_id: factory_program_account,
                 factory_seed: inputs.factory_seed,
                 token_definition_id: inputs.token_definition_id,
                 collateral_definition_id: inputs.collateral_definition_id,

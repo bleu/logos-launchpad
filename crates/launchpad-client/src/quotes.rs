@@ -1,14 +1,10 @@
-use curve_core::Config;
+use curve_core::{Config, token_custody};
 use lee::AccountId;
-use lee_core::account::Actor;
-use lez_compat_core::token::{self, TokenKind, TokenState};
 use wallet::WalletSequencerClient;
 
 use crate::lbp::{lbp_addresses, validate_lbp_pool_binding};
 use crate::wallet_ops::read_actor_with_client;
-use crate::{
-    ClientError, LbpQuoteRequest, LbpSale, LbpTradeQuote, Result, TOKEN_PROGRAM_ACCOUNT_ID,
-};
+use crate::{ClientError, LbpQuoteRequest, LbpSale, LbpTradeQuote, Result};
 
 /// Quotes use the live namespace rate and freeze state. Weighted pricing time is not inclusion proof.
 /// Capped buys need `observed_block` from [`load_clock_block_id`](crate::load_clock_block_id). The allowance check holds only
@@ -75,20 +71,12 @@ async fn read_pool_holding(
     owner: AccountId,
     definition: AccountId,
 ) -> Result<u128> {
-    let holding = token::holding_address(TOKEN_PROGRAM_ACCOUNT_ID, owner, definition);
-    let actor = Actor::new(holding, TOKEN_PROGRAM_ACCOUNT_ID);
-    let data = read_actor_with_client(client, actor)
+    let holding = token_custody::holding_address(owner, definition);
+    let data = read_actor_with_client(client, token_custody::token_actor(holding))
         .await
         .map_err(|source| ClientError::ReadTradeHolding { holding, source })?;
-    match TokenState::decode(&data) {
-        Ok(TokenState::Holding {
-            owner: saved_owner,
-            definition: saved_definition,
-            kind: TokenKind::Fungible,
-            balance,
-        }) if saved_owner == owner && saved_definition == definition => Ok(balance),
-        _ => Err(ClientError::InvalidTradeHolding(holding)),
-    }
+    token_custody::holding_balance(&data, definition)
+        .ok_or(ClientError::InvalidTradeHolding(holding))
 }
 
 /// Quotes an exact-output purchase against a snapshot of the current pool and fee config.

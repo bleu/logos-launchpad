@@ -161,8 +161,8 @@ async fn curve_sale_info(
 }
 
 pub(super) enum SavedFactorySale {
-    Curve(FactorySale, FactoryState),
-    Lbp(LbpSale, LbpLaunchState),
+    Curve(FactorySale, Box<FactoryState>),
+    Lbp(LbpSale, Box<LbpLaunchState>),
 }
 
 pub(super) async fn load_funded_sale(
@@ -214,7 +214,7 @@ pub(super) async fn read_saved_factory_sale(
             collateral_definition: state.collateral_definition_id,
         };
         validate_lbp_factory_state(sale, &state)?;
-        return Ok((factory, SavedFactorySale::Lbp(sale, state)));
+        return Ok((factory, SavedFactorySale::Lbp(sale, Box::new(state))));
     }
     let state = decode_curve_launch(&bytes)?;
     let sale = FactorySale {
@@ -225,7 +225,7 @@ pub(super) async fn read_saved_factory_sale(
         collateral_definition: state.collateral_definition_id,
     };
     validate_factory_state(sale, &state)?;
-    Ok((factory, SavedFactorySale::Curve(sale, state)))
+    Ok((factory, SavedFactorySale::Curve(sale, Box::new(state))))
 }
 
 async fn load_curve_pool(

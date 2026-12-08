@@ -67,9 +67,9 @@ fn weighted_hook_binds_both_assets_and_includes_seed_in_the_split() {
             &prepared,
             vec![
                 borsh::to_vec(&changed).unwrap(),
-                holding(state.pool_id, state.token_definition_id, 0),
-                holding(state.pool_id, state.collateral_definition_id, 0),
-                holding(id(42), state.collateral_definition_id, 100)
+                holding(state.token_definition_id, 0),
+                holding(state.collateral_definition_id, 0),
+                holding(state.collateral_definition_id, 100)
             ]
         )
         .err(),
@@ -121,11 +121,7 @@ fn weighted_hook_binds_both_assets_and_includes_seed_in_the_split() {
     assert_eq!(response.validity.timestamps.start(), Some(300_000));
     assert!(!response.validity.timestamps.is_valid_for(299_999));
     for definition in [state.token_definition_id, state.collateral_definition_id] {
-        input = reply(
-            &input,
-            &response,
-            holding(adapter.account_id, definition, 0),
-        );
+        input = reply(&input, &response, holding(definition, 0));
         response = handle(&input).unwrap();
     }
     assert_eq!(
@@ -394,11 +390,7 @@ fn weighted_payouts_and_hook_reject_a_substituted_trade_mode() {
         request = reply(&request, &response, borsh::to_vec(&pool).unwrap());
         if allocation {
             response = handle(&request).unwrap();
-            request = reply(
-                &request,
-                &response,
-                holding(state.creator_escrow_id, state.token_definition_id, 200),
-            );
+            request = reply(&request, &response, holding(state.token_definition_id, 200));
         }
         assert_eq!(handle(&request).err(), Some(Error::InvalidCustody));
     }
@@ -442,11 +434,7 @@ fn weighted_payouts_and_hook_reject_a_substituted_sell_fee() {
         request = reply(&request, &response, borsh::to_vec(&pool).unwrap());
         if allocation {
             response = handle(&request).unwrap();
-            request = reply(
-                &request,
-                &response,
-                holding(state.creator_escrow_id, state.token_definition_id, 200),
-            );
+            request = reply(&request, &response, holding(state.token_definition_id, 200));
         }
         assert_eq!(handle(&request).err(), Some(Error::InvalidCustody));
     }

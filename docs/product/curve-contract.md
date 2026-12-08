@@ -1,6 +1,6 @@
 # Bonding-curve sale overview
 
-Bonding-curve sales support public trades, controls, fee collection and shared settlement on the selected actor revision. Manual settlement requires no configured adapter; otherwise the saved graduation hook is mandatory. Creator and direct pool-owner checks use separate role authority. See the [workspace guide](../architecture/workspace-guide.md#execution-and-evidence-limits) for local execution evidence and its limits. Use the terms in [CONTEXT.md](../../CONTEXT.md).
+Bonding-curve sales support public trades, controls, fee collection and post-close settlement. The factory creates and controls each pool. After a valid ending, the current creator can authorize manual settlement if no adapter is configured. Otherwise the saved graduation hook is mandatory. See the [workspace guide](../architecture/workspace-guide.md#execution-and-evidence-limits) for local execution evidence and its limits. Use the terms in [CONTEXT.md](../../CONTEXT.md).
 
 ## Rules
 
@@ -9,7 +9,7 @@ Bonding-curve sales support public trades, controls, fee collection and shared s
 | Creation | [Shared setup](../adr/0031-shared-launch-factory.md), [immutable inputs](../adr/0007-typed-sale-inputs.md) and [allocations](../adr/0008-curve-allocation-and-close.md) |
 | Trading | [Pricing and rounding](../adr/0009-curve-arithmetic.md), [trade modes](../adr/0021-modes-and-open-limits.md#sale-modes) and [slippage limits](../adr/0017-quotes-and-slippage.md) |
 | Custody and fees | [Custody and freeze](../adr/0028-token-custody-and-freeze.md) and [fee accounting](../adr/0015-fee-accounting.md) |
-| Authority | [Namespace, creator and pool-owner roles](../adr/0006-namespaces-and-authority.md) |
+| Authority | [Namespace administrator and sale creator roles](../adr/0006-namespaces-and-authority.md) |
 | Lifecycle | [Closing](../adr/0025-sale-closing.md) and [manual settlement or adapter hook](../adr/0020-settlement-and-graduation.md) |
 
 Pricing uses virtual reserves; payouts require real reserves. The separate [graduation reserve `R`](../adr/0020-settlement-and-graduation.md#graduation-reserve) stays outside trading. Surplus deposits do not increase payout rights. See the [pool code](../../crates/pool/src/lib.rs) and [solvency tests](../../crates/pool/tests/proptest_invariants.rs).

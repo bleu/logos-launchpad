@@ -13,10 +13,7 @@ use lez_compat_core::authority;
 const ADMIN_COMMIT: [u8; 8] = *b"LZNSCMIT";
 
 fn needs_commit(message: &Message) -> bool {
-    matches!(
-        message,
-        Message::RenounceAdmin { .. } | Message::TransferAdmin { .. }
-    )
+    matches!(message, Message::RenounceAdmin { .. })
 }
 
 fn role_grant(input: &ReceiveInput, authority: AccountId) -> Option<Actor> {
@@ -44,7 +41,6 @@ impl Pending {
 pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> {
     let namespace = match message {
         Message::RenounceAdmin { namespace }
-        | Message::TransferAdmin { namespace, .. }
         | Message::UpdateFee { namespace, .. }
         | Message::UpdateTreasury { namespace, .. } => namespace,
         _ => return Err(Error::InvalidMessage),
@@ -149,40 +145,6 @@ pub fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                     )
                     .with_lent_grant(input),
                 );
-            }
-            Message::TransferAdmin {
-                new_admin,
-                candidate,
-                ..
-            } => {
-                if new_admin == AccountId::default() {
-                    return Err(Error::Unauthorized);
-                }
-                let message = match candidate {
-                    crate::AdminCandidate::Signer { initial_key } => {
-                        authority::Message::TransferKey {
-                            role: role.account_id,
-                            successor: new_admin,
-                            initial_key,
-                        }
-                    }
-                    crate::AdminCandidate::Pda { program_id, seed } => {
-                        if program_id == AccountId::default()
-                            || AccountId::for_public_pda(
-                                &program_id,
-                                &lee_core::program::PdaSeed::new(seed),
-                            ) != new_admin
-                        {
-                            return Err(Error::WrongAccount);
-                        }
-                        lez_compat_core::authority::Message::TransferPda {
-                            role: role.account_id,
-                            program: program_id,
-                            seed: lee_core::program::PdaSeed::new(seed),
-                        }
-                    }
-                };
-                response = response.send(SyncMessage::new(holder, &message).with_lent_grant(input));
             }
             _ => return Err(Error::InvalidMessage),
         }

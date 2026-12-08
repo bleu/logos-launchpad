@@ -14,7 +14,7 @@ See the [product guide](docs/product/prd.md) for user flows and the [ending deci
 
 ## Current state
 
-This is a pre-production project. Nothing is deployed to testnet or production. Public sale handlers have local tests, but these do not prove production readiness. Weighted trades need a test clock; normal builds reject them until a supported clock provider is available. Weighted math is unaudited.
+This is a pre-production project. The public programs are installed on the LEZ v0.4.1 testnet. Namespace setup and a sale on testnet still need a check. There is no production deployment. Weighted math is unaudited.
 
 The planned product has an admin app for namespace settings and a configured-sales app for creators and participants. The QML apps, wallet integration and private trading route are not ready. See the [system view](docs/architecture/system.md) and [checks and evidence limits](docs/architecture/workspace-guide.md#execution-and-evidence-limits).
 

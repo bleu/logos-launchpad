@@ -1,7 +1,9 @@
 use super::fixture::{
-    config, exact_in, funded, holding, id, namespace_state, operation, prepare, reply, state_of,
+    config, exact_in, funded, handle, holding, id, namespace_state, operation, prepare, reply,
+    state_of,
 };
-use lbp_core::{FixedPrice, Message, handle};
+use curve_core::token_custody::{TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address};
+use lbp_core::{FixedPrice, Message};
 use lee_core::account::Actor;
 
 #[test]
@@ -125,17 +127,11 @@ fn buys_deduct_live_fees_before_pricing_and_gross_up_exact_output() {
         assert_eq!(next.sale_inventory, 800);
         assert_eq!(next.recorded_collateral, paid - accrued);
         assert_eq!(next.accrued_fees, accrued);
-        assert_eq!(response.sync_messages.len(), 2);
+        assert_eq!(response.sync_messages.len(), 3);
+        assert_eq!(response.sync_messages[0].to, ata_actor(id(50)));
         assert_eq!(
-            response.sync_messages[0].to,
-            Actor::new(id(50), curve_core::TOKEN_PROGRAM_ACCOUNT_ID)
-        );
-        assert_eq!(
-            response.sync_messages[1].to,
-            Actor::new(
-                input.receiver.account_id,
-                curve_core::TOKEN_PROGRAM_ACCOUNT_ID
-            )
+            response.sync_messages[2].to,
+            ata_actor(input.receiver.account_id)
         );
         for (call, definition, recipient, amount) in [
             (
@@ -144,20 +140,21 @@ fn buys_deduct_live_fees_before_pricing_and_gross_up_exact_output() {
                 input.receiver.account_id,
                 paid,
             ),
-            (&response.sync_messages[1], id(41), id(50), received),
+            (&response.sync_messages[2], id(41), id(50), received),
         ] {
             assert_eq!(
-                borsh::from_slice::<lez_compat_core::token::Message>(&call.message).unwrap(),
-                lez_compat_core::token::Message::Transfer {
+                borsh::from_slice::<ata::Message>(&call.message).unwrap(),
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition,
-                    recipient,
+                    to: holding_address(recipient, definition),
                     amount
                 }
             );
         }
         assert!(response.sync_messages[0].pda_seeds.is_empty());
         assert_eq!(
-            response.sync_messages[1].pda_seeds,
+            response.sync_messages[2].pda_seeds,
             [lbp_core::compute_pool_pda_seed(
                 state.namespace,
                 id(41),
@@ -205,13 +202,11 @@ fn exact_output_payment_is_minimal_across_prices_and_fee_rates() {
                 assert_eq!(next.accrued_fees, fee);
                 assert_eq!(next.recorded_collateral + next.accrued_fees, gross);
                 assert_eq!(
-                    borsh::from_slice::<lez_compat_core::token::Message>(
-                        &response.sync_messages[0].message
-                    )
-                    .unwrap(),
-                    lez_compat_core::token::Message::Transfer {
+                    borsh::from_slice::<ata::Message>(&response.sync_messages[0].message).unwrap(),
+                    ata::Message::Transfer {
+                        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                         definition: id(42),
-                        recipient: input.receiver.account_id,
+                        to: holding_address(input.receiver.account_id, id(42)),
                         amount: gross,
                     }
                 );
@@ -464,13 +459,13 @@ fn no_end_sellout_donations_and_anytime_collection_keep_separate_accounts() {
     .unwrap();
     state = state_of(&response);
     assert_eq!((state.recorded_collateral, state.accrued_fees), (1_200, 0));
-    assert_eq!(response.sync_messages.len(), 1);
+    assert_eq!(response.sync_messages.len(), 2);
     assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(&response.sync_messages[0].message)
-            .unwrap(),
-        lez_compat_core::token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&response.sync_messages[1].message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: id(42),
-            recipient: id(70),
+            to: holding_address(id(70), id(42)),
             amount: 13
         }
     );
@@ -523,6 +518,7 @@ fn execute_authenticates_buyer_and_rejects_recursive_or_setup_forwarding() {
         exact_in(5)
     );
     for message in [
+        borsh::from_slice(&prepare().message).unwrap(),
         Message::ActivateFixedPrice,
         Message::ReadState,
         Message::CollectFees,
@@ -555,9 +551,9 @@ fn trade_callbacks_authenticate_program_account_owner_definition_and_pool() {
     let mut response = handle(&input).unwrap();
     for (step, bytes) in [
         config(100, id(43), false),
-        holding(input.receiver.account_id, id(42), 0),
-        holding(input.receiver.account_id, id(41), 800),
-        holding(id(50), id(42), 100),
+        holding(id(42), 0),
+        holding(id(41), 800),
+        holding(id(42), 100),
     ]
     .into_iter()
     .enumerate()
@@ -587,7 +583,7 @@ fn trade_callbacks_authenticate_program_account_owner_definition_and_pool() {
             c.namespace = id(99);
             borsh::to_vec(&c).unwrap()
         } else {
-            holding(id(99), id(99), 100)
+            holding(id(99), 100)
         };
         assert!(handle(&reply(&input, &response, source, invalid)).is_err());
         let mut malformed = input.clone();

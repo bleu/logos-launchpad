@@ -15,8 +15,9 @@ use std::{
 use clap::Parser;
 use eyre::{Context, Result};
 use launchpad_client::{
-    AccountLocation, NamespaceAction, ProgramHandle, PublicWriteWallet, Trade, WriteTransport,
-    load_curve_config, load_sale_info, load_sale_info_by_pool, submit_namespace_action,
+    AccountLocation, CreatorHandoverAction, NamespaceAction, NamespaceHandoverAction,
+    ProgramHandle, PublicWriteWallet, Trade, WriteTransport, load_curve_config, load_sale_info,
+    load_sale_info_by_pool, submit_namespace_action, submit_namespace_handover,
 };
 use wallet::{WalletCore, WalletSequencerClient, config::WalletConfig};
 
@@ -151,7 +152,8 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
             | Command::UnfreezeNamespace(_)
             | Command::PauseSale(_)
             | Command::ResumeSale(_)
-            | Command::TransferCreator(_)
+            | Command::NominateCreator(_)
+            | Command::AcceptCreator(_)
             | Command::Claim(_)
             | Command::Withdraw(_)
             | Command::Graduate(_)
@@ -162,7 +164,8 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
             Command::Configure(_)
                 | Command::UpdateFee(_)
                 | Command::UpdateTreasury(_)
-                | Command::TransferAdmin(_)
+                | Command::NominateAdmin(_)
+                | Command::AcceptAdmin(_)
                 | Command::RenounceAdmin(_)
                 | Command::CreateSale(_)
                 | Command::Buy(_)
@@ -333,8 +336,28 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         Command::ResumeSale(args) => {
             lifecycle::set_sale_paused(require_namespace()?, args, false, open_wallet).await?
         }
-        Command::TransferCreator(args) => {
-            lifecycle::transfer_creator(require_namespace()?, args, open_wallet).await?
+        Command::NominateCreator(args) => {
+            lifecycle::creator_handover(
+                require_namespace()?,
+                args.handover,
+                CreatorHandoverAction::Nominate {
+                    creator: args.creator,
+                    next: args.nomination.next(),
+                },
+                open_wallet,
+            )
+            .await?
+        }
+        Command::AcceptCreator(args) => {
+            lifecycle::creator_handover(
+                require_namespace()?,
+                args.handover,
+                CreatorHandoverAction::Accept {
+                    nominee: args.nominee,
+                },
+                open_wallet,
+            )
+            .await?
         }
         Command::Withdraw(args) => {
             lifecycle::withdraw_factory_proceeds(require_namespace()?, args, open_wallet).await?
@@ -421,7 +444,6 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
             return Ok(None);
         }
         Command::Configure(args) => configure(require_namespace()?, args, open_wallet).await?,
-        Command::CreateAuthority(_) | Command::TransferAuthority(_) => unreachable!(),
         Command::NamespaceInfo(args) => {
             let namespace = require_namespace()?;
             let config =
@@ -485,15 +507,24 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
             )
             .await?
         }
-        Command::TransferAdmin(args) => {
-            namespace_write(
+        Command::NominateAdmin(args) => {
+            namespace_handover(
                 require_namespace()?,
-                &args.authority.curve_program_path,
-                args.authority.curve_program_account,
-                NamespaceAction::TransferAdmin {
-                    admin: args.authority.admin,
-                    new_admin: args.new_admin,
-                    initial_key: args.new_admin_initial_key,
+                args.handover,
+                NamespaceHandoverAction::Nominate {
+                    admin: args.admin,
+                    next: args.nomination.next(),
+                },
+                open_wallet,
+            )
+            .await?
+        }
+        Command::AcceptAdmin(args) => {
+            namespace_handover(
+                require_namespace()?,
+                args.handover,
+                NamespaceHandoverAction::Accept {
+                    nominee: args.nominee,
                 },
                 open_wallet,
             )
@@ -585,6 +616,25 @@ async fn namespace_write<C: WalletSequencerClient>(
     let program = load_deployment(program_path, program_account)?;
     let wallet = open_wallet()?;
     let receipt = submit_namespace_action(&wallet, &program, namespace, action).await?;
+    Ok(WriteSuccess::namespace(receipt))
+}
+
+async fn namespace_handover<C: WalletSequencerClient>(
+    namespace: lee::AccountId,
+    args: args::NamespaceHandoverArgs,
+    action: NamespaceHandoverAction,
+    open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
+) -> Result<WriteSuccess> {
+    let image = launchpad_client::load_program(&args.role_authority_program_path)?;
+    let wallet = open_wallet()?;
+    let receipt = submit_namespace_handover(
+        &wallet,
+        &image,
+        namespace,
+        args.curve_program_account,
+        action,
+    )
+    .await?;
     Ok(WriteSuccess::namespace(receipt))
 }
 

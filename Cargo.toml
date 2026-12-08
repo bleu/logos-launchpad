@@ -31,6 +31,8 @@ exclude = [
     "methods",
     "methods/guest",
     "packages/lez-compat",
+    "third-party/lez-authority",
+    "third-party/lez-programs",
     "packages/weighted-math",
     "packages/launchpad/core/logic",
     "packages/launchpad/core/rust-lib",

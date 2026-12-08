@@ -2,7 +2,8 @@ use std::io::{self, Write};
 
 use common::HashType;
 use launchpad_client::{
-    FeeCollectionReceipt, GraduationReceipt, GraduationStage, LifecycleReceipt, NamespaceReceipt,
+    AdminHandover, FeeCollectionReceipt, GraduationReceipt, GraduationStage, LifecycleReceipt,
+    NamespaceReceipt,
 };
 use lee::AccountId;
 use serde_json::json;
@@ -12,6 +13,7 @@ pub(super) struct WriteSuccess {
     hashes: Vec<HashType>,
     launch_salt: Option<[u8; 32]>,
     authority_holders: Vec<AccountId>,
+    admin_handover: Option<AdminHandover>,
     creation: Option<Creation>,
     graduation: Option<Option<GraduationStage>>,
     sales: Option<Vec<AccountId>>,
@@ -29,6 +31,7 @@ impl WriteSuccess {
             hashes,
             launch_salt: None,
             authority_holders: Vec::new(),
+            admin_handover: None,
             creation: None,
             graduation: None,
             sales: None,
@@ -43,8 +46,13 @@ impl WriteSuccess {
     }
 
     pub(super) fn namespace(receipt: NamespaceReceipt) -> Self {
+        let authority_holders = match receipt.admin_handover {
+            Some(AdminHandover::Accepted { admin }) => vec![admin],
+            _ => Vec::new(),
+        };
         Self {
-            authority_holders: receipt.new_admin.into_iter().collect(),
+            authority_holders,
+            admin_handover: receipt.admin_handover,
             ..Self::single(receipt.transaction_hash, None)
         }
     }
@@ -97,6 +105,11 @@ impl WriteSuccess {
         } else {
             ("executed", "acknowledged")
         };
+        let handover = self.admin_handover.map(|handover| match handover {
+            AdminHandover::Nominated { nominee } => ("nominated", Some(nominee)),
+            AdminHandover::Cancelled => ("cancelled", None),
+            AdminHandover::Accepted { .. } => ("accepted", None),
+        });
         if json_output {
             let mut view = json!({
                 "status": status,
@@ -120,6 +133,12 @@ impl WriteSuccess {
             if let Some(sales) = sales {
                 view["sales"] = json!(sales);
             }
+            if let Some((step, nominee)) = handover {
+                view["admin_handover"] = json!(step);
+                if let Some(nominee) = nominee {
+                    view["admin_nominee"] = json!(nominee.to_string());
+                }
+            }
             return writeln!(output, "{view}");
         }
         write!(output, "{status}: submission={submission}")?;
@@ -131,6 +150,12 @@ impl WriteSuccess {
         }
         if let Some(sales) = sales {
             write!(output, " sales={}", sales.join(","))?;
+        }
+        if let Some((step, nominee)) = handover {
+            write!(output, " admin_handover={step}")?;
+            if let Some(nominee) = nominee {
+                write!(output, " admin_nominee=Public/{nominee}")?;
+            }
         }
         match self.graduation {
             Some(Some(stage)) => write!(
@@ -177,6 +202,30 @@ mod tests {
         assert_eq!(json["status"], "no_change");
         assert_eq!(json["pool"], pool.to_string());
         assert!(render(creation(), false).contains(&format!(" pool={pool}")));
+    }
+
+    #[test]
+    fn text_distinguishes_the_nominee_from_an_installed_administrator() {
+        let admin = AccountId::new([7; 32]);
+        let write = |handover| {
+            render(
+                WriteSuccess::namespace(NamespaceReceipt {
+                    transaction_hash: HashType([1; 32]),
+                    admin_handover: Some(handover),
+                }),
+                false,
+            )
+        };
+        let nomination = write(AdminHandover::Nominated { nominee: admin });
+        assert!(nomination.contains(&format!(
+            "admin_handover=nominated admin_nominee=Public/{admin}"
+        )));
+        assert!(!nomination.contains("authority_holder="));
+
+        let acceptance = write(AdminHandover::Accepted { admin });
+        assert!(acceptance.contains("admin_handover=accepted"));
+        assert!(acceptance.contains(&format!("authority_holder=Public/{admin}")));
+        assert!(!acceptance.contains("admin_nominee="));
     }
 
     #[test]

@@ -1,7 +1,11 @@
 use super::fixture::{
-    HOLDER, NS, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, namespace, pool_id, pool_state, start,
+    HOLDER, NS, PROGRAM, TOKEN0, TOKEN1, answer_reads, ata_transfers, call, handle, namespace,
+    owner, pool_id, pool_state, start,
 };
-use crate::{Config, Message, PoolAccount, TOKEN_PROGRAM_ACCOUNT_ID, compute_config_pda, handle};
+use crate::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address,
+};
+use crate::{Config, Message, PoolAccount, compute_config_pda};
 use lee_core::account::{AccountId, Actor};
 use lee_core::program::{ReceiveInput, StateReply};
 
@@ -9,12 +13,15 @@ use lee_core::program::{ReceiveInput, StateReply};
 fn closed_pool_withdrawal_does_not_wait_for_its_future_deadline() {
     let mut state = pool_state();
     state.pool.lifecycle = pool::PoolLifecycle::Closed;
+    state.pool.close_on_depletion = Some(pool::TokenSide::Token0);
+    state.pool.real_reserve0 = 0;
+    state.closure_observed = true;
     for deadline in [Some(42), None] {
         state.pool.close_timestamp = deadline;
         state.pool.ending_policy = if deadline.is_some() {
-            crate::EndingPolicy::Scheduled
+            crate::EndingPolicy::Either
         } else {
-            crate::EndingPolicy::Manual
+            crate::EndingPolicy::Depletion
         };
         let response = answer_reads(
             start(&state, Message::WithdrawReserves { now: 1 }).unwrap(),
@@ -26,7 +33,7 @@ fn closed_pool_withdrawal_does_not_wait_for_its_future_deadline() {
         assert_eq!(response.validity.timestamps.start(), None);
         assert_eq!(response.validity.timestamps.end(), None);
         assert_eq!(
-            PoolAccount::decode(&response.post_state.unwrap())
+            PoolAccount::decode(response.post_state.as_ref().unwrap())
                 .unwrap()
                 .pool
                 .lifecycle,
@@ -39,7 +46,8 @@ fn closed_pool_withdrawal_does_not_wait_for_its_future_deadline() {
 fn pools_without_expiry_keep_time_independent_trading_and_cannot_withdraw_while_open() {
     let mut state = pool_state();
     state.pool.close_timestamp = None;
-    state.pool.ending_policy = crate::EndingPolicy::Manual;
+    state.pool.ending_policy = crate::EndingPolicy::Depletion;
+    state.pool.close_on_depletion = Some(pool::TokenSide::Token0);
     let response = answer_reads(
         start(
             &state,
@@ -61,7 +69,7 @@ fn pools_without_expiry_keep_time_independent_trading_and_cannot_withdraw_while_
         response
             .sync_messages
             .iter()
-            .all(|message| message.to.program_account_id == TOKEN_PROGRAM_ACCOUNT_ID)
+            .all(|message| message.to.program_account_id == ATA_PROGRAM_ACCOUNT_ID)
     );
     assert!(matches!(
         answer_reads(
@@ -72,16 +80,6 @@ fn pools_without_expiry_keep_time_independent_trading_and_cannot_withdraw_while_
         ),
         Err(crate::Error::Closed)
     ));
-    let closed = answer_reads(
-        start(&state, Message::ClosePool { now: 1 }).unwrap(),
-        &state,
-        namespace(),
-        [800, 100],
-    )
-    .unwrap();
-    assert_eq!(closed.validity.timestamps.start(), None);
-    assert_eq!(closed.validity.timestamps.end(), None);
-    assert!(closed.sync_messages.is_empty());
 }
 
 #[test]
@@ -124,7 +122,7 @@ fn accrued_fees_cannot_back_swaps_collection_or_withdrawal() {
 fn pool_treasury_leaves_collected_fees_in_custody_and_owner_treasury_receives_both() {
     let mut state = pool_state();
     state.pool.fees_accrued = 7;
-    for treasury in [pool_id(), HOLDER] {
+    for treasury in [pool_id(), owner()] {
         let mut config = Config::decode(&namespace()).unwrap();
         config.treasury = treasury;
         let response = answer_reads(
@@ -134,44 +132,45 @@ fn pool_treasury_leaves_collected_fees_in_custody_and_owner_treasury_receives_bo
             [811, 118],
         )
         .unwrap();
-        let withdrawn = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+        let withdrawn = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
         assert_eq!(
             (withdrawn.pool.fees_accrued, withdrawn.pool.fees_collected),
             (0, 7)
         );
-        let transfers: Vec<_> = response
-            .sync_messages
-            .iter()
-            .filter_map(|c| borsh::from_slice::<lez_compat_core::token::Message>(&c.message).ok())
-            .collect();
+        let transfers = ata_transfers(&response);
         let expected = if treasury == pool_id() {
             vec![
-                lez_compat_core::token::Message::Transfer {
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition: TOKEN0,
-                    recipient: HOLDER,
+                    to: holding_address(owner(), TOKEN0),
                     amount: 800,
                 },
-                lez_compat_core::token::Message::Transfer {
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition: TOKEN1,
-                    recipient: HOLDER,
+                    to: holding_address(owner(), TOKEN1),
                     amount: 100,
                 },
             ]
         } else {
             vec![
-                lez_compat_core::token::Message::Transfer {
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition: TOKEN1,
-                    recipient: HOLDER,
+                    to: holding_address(owner(), TOKEN1),
                     amount: 7,
                 },
-                lez_compat_core::token::Message::Transfer {
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition: TOKEN0,
-                    recipient: HOLDER,
+                    to: holding_address(owner(), TOKEN0),
                     amount: 800,
                 },
-                lez_compat_core::token::Message::Transfer {
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                     definition: TOKEN1,
-                    recipient: HOLDER,
+                    to: holding_address(owner(), TOKEN1),
                     amount: 100,
                 },
             ]
@@ -194,7 +193,7 @@ fn withdrawal_requires_inclusion_at_expiry_not_a_client_time() {
         assert_eq!(response.validity.timestamps.start(), Some(42_000));
         assert_eq!(response.validity.timestamps.end(), None);
         assert_eq!(
-            PoolAccount::decode(&response.post_state.unwrap())
+            PoolAccount::decode(response.post_state.as_ref().unwrap())
                 .unwrap()
                 .pool
                 .lifecycle,
@@ -223,7 +222,7 @@ fn permissionless_collection_uses_current_treasury_and_leaves_donations_as_surpl
         [800, 118],
     )
     .unwrap();
-    let collected = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+    let collected = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(
         (
             collected.pool.fees_accrued,
@@ -232,13 +231,26 @@ fn permissionless_collection_uses_current_treasury_and_leaves_donations_as_surpl
         ),
         (0, 7, 100)
     );
-    assert_eq!(response.sync_messages.len(), 1);
+    let [create, transfer] = response.sync_messages.as_slice() else {
+        panic!("expected treasury ATA creation before payment");
+    };
+    assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+    assert!(create.grants.is_empty());
     assert_eq!(
-        borsh::from_slice::<lez_compat_core::token::Message>(&response.sync_messages[0].message)
-            .unwrap(),
-        lez_compat_core::token::Message::Transfer {
+        borsh::from_slice::<ata::Message>(&create.message).unwrap(),
+        ata::Message::Create {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            owner: config.treasury,
             definition: TOKEN1,
-            recipient: config.treasury,
+        },
+    );
+    assert_eq!(transfer.to, ata_actor(pool_id()));
+    assert_eq!(
+        borsh::from_slice::<ata::Message>(&transfer.message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            definition: TOKEN1,
+            to: holding_address(config.treasury, TOKEN1),
             amount: 7
         }
     );
@@ -271,7 +283,7 @@ fn expired_withdrawal_pays_current_fees_and_principal_once_leaving_surplus() {
         [811, 118],
     )
     .unwrap();
-    let withdrawn = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+    let withdrawn = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(
         (
             withdrawn.pool.real_reserve0,
@@ -281,27 +293,26 @@ fn expired_withdrawal_pays_current_fees_and_principal_once_leaving_surplus() {
         ),
         (0, 0, 0, 7)
     );
-    let transfers: Vec<_> = response
-        .sync_messages
-        .iter()
-        .filter_map(|c| borsh::from_slice::<lez_compat_core::token::Message>(&c.message).ok())
-        .collect();
+    let transfers = ata_transfers(&response);
     assert_eq!(
         transfers,
         vec![
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: TOKEN1,
-                recipient: config.treasury,
+                to: holding_address(config.treasury, TOKEN1),
                 amount: 7
             },
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: TOKEN0,
-                recipient: HOLDER,
+                to: holding_address(owner(), TOKEN0),
                 amount: 800
             },
-            lez_compat_core::token::Message::Transfer {
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                 definition: TOKEN1,
-                recipient: HOLDER,
+                to: holding_address(owner(), TOKEN1),
                 amount: 100
             }
         ]
@@ -322,7 +333,10 @@ fn malformed_saved_policy_blocks_reads_activation_swaps_controls_and_settlement(
     for malformed in 0..3 {
         let mut state = pool_state();
         match malformed {
-            0 => state.pool.ending_policy = crate::EndingPolicy::Manual,
+            0 => {
+                state.pool.ending_policy = crate::EndingPolicy::Manual;
+                state.pool.close_timestamp = None;
+            }
             1 => state.pool.ending_policy = crate::EndingPolicy::Depletion,
             _ => state.pool.close_on_depletion = Some(pool::TokenSide::Token1),
         }
@@ -351,7 +365,6 @@ fn malformed_saved_policy_blocks_reads_activation_swaps_controls_and_settlement(
                 now: 1,
             },
             Message::SetPaused { paused: true },
-            Message::ClosePool { now: 1 },
             Message::CollectFees,
             Message::WithdrawReserves { now: 42 },
         ] {
@@ -404,15 +417,7 @@ fn saved_open_depletion_uses_selected_custody_reserve_and_blocks_controls() {
             Message::SetPaused { paused: true },
             Message::SetPaused { paused: false },
         ] {
-            assert!(matches!(
-                answer_reads(
-                    start(&state, message).unwrap(),
-                    &state,
-                    namespace(),
-                    balances
-                ),
-                Err(crate::Error::Closed)
-            ));
+            assert!(matches!(start(&state, message), Err(crate::Error::Closed)));
         }
     }
 }
@@ -433,7 +438,7 @@ fn depleted_policy_expiry_requires_lower_bound_when_inventory_remains() {
     assert_eq!(response.validity.timestamps.end(), None);
     assert!(!response.validity.timestamps.is_valid_for(41_999));
     assert!(response.validity.timestamps.is_valid_for(42_000));
-    let state = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+    let state = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(
         state.pool.ending_decision(),
         Ok(crate::EndingDecision::Manual)

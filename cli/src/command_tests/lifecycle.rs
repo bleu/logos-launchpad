@@ -4,10 +4,13 @@ use std::{
 };
 
 use clap::Parser;
-use common::{HashType, block::TransactionReceipt};
+use common::{HashType, block::TransactionReceipt, transaction::LeeTransaction};
+use curve_core::token_custody::{
+    ATA_PROGRAM_ACCOUNT_ID, holding_address, holding_seed, token_actor,
+};
 use factory_core::{CreationStage, SettlementStage};
 use launchpad_client::{FactorySale, MAX_FEE_COLLECTION_SALES, PublicWriteWallet, WriteTransport};
-use lee::AccountId;
+use lee::{AccountId, Authority, PublicAccountEvidence};
 use lee_core::account::Actor;
 use serde_json::Value;
 
@@ -21,6 +24,7 @@ use super::{
 };
 use crate::args::Cli;
 
+mod creator_handover;
 mod graduation;
 
 #[tokio::test]
@@ -312,15 +316,30 @@ async fn withdraw_for_lbp_sale(weighted: bool) -> (factory_core::Message, Accoun
     );
     assert_eq!(node.sent_count(), 1);
     let (transaction, _) = node.get_transaction(hash).await.unwrap().unwrap();
-    let holding = lez_compat_core::token::holding_address(
-        curve_core::TOKEN_PROGRAM_ACCOUNT_ID,
-        treasury,
-        launch.collateral_definition_id,
-    );
-    assert!(transaction.affected_public_account_ids().contains(&holding));
+    assert_ata_mentioned(&transaction, treasury, launch.collateral_definition_id);
     let (target, bytes) = transaction.public_call().unwrap();
     assert_eq!(target, factory);
     (borsh::from_slice(bytes).unwrap(), creator)
+}
+
+fn assert_ata_mentioned(transaction: &LeeTransaction, owner: AccountId, definition: AccountId) {
+    let LeeTransaction::Public(transaction) = transaction else {
+        panic!("expected a public transaction");
+    };
+    let message = transaction.message();
+    let holding = token_actor(holding_address(owner, definition));
+    assert_eq!(
+        message.public_context.actors.get(&holding),
+        Some(&Authority::None)
+    );
+    assert!(
+        message
+            .admission_evidence
+            .contains(&PublicAccountEvidence::Pda {
+                program: ATA_PROGRAM_ACCOUNT_ID,
+                seed: holding_seed(owner, definition),
+            })
+    );
 }
 
 #[tokio::test]
@@ -417,96 +436,6 @@ fn save_namespace_config(
         ))
         .unwrap(),
     );
-}
-
-#[tokio::test]
-async fn transfer_creator_requires_both_signatures_for_the_saved_role() {
-    use common::transaction::LeeTransaction;
-    use lee::{
-        SignedTransaction as _,
-        signature::{PublicAccountSecret, public_account_id},
-    };
-    use lez_compat_core::authority;
-    use wallet::WalletSequencerClient;
-
-    let (mut node, [address, _]) = fee_collection_fixture();
-    let sale = curve_sale();
-    let factory = Actor::new(address, sale.factory_program_id);
-    let role_program = curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
-    let role = Actor::new(curve_state(sale).creator_role_id, role_program);
-    let hash = HashType([41; 32]);
-    node.deploy(role_program, programs::clock().id());
-    node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
-    let successor_key = PublicAccountSecret::new([2; 32]);
-    let successor = public_account_id(&successor_key);
-    for both_keys in [false, true] {
-        let (_home, path, mut wallet, creator) = test_wallet(&node);
-        node.save_live(
-            role,
-            launchpad_transport::creator_role_state(role, factory, creator),
-        );
-        if both_keys {
-            wallet
-                .storage_mut()
-                .key_chain_mut()
-                .add_imported_public_account(successor_key.clone());
-        }
-        let cli = Cli::try_parse_from([
-            "launchpad",
-            "--json",
-            "--namespace",
-            &sale.namespace.to_string(),
-            "transfer-creator",
-            "--factory-program-account",
-            &factory.program_account_id.to_string(),
-            "--launch-salt",
-            &hex::encode(SALT),
-            "--authority-program-path",
-            path.to_str().unwrap(),
-            "--creator",
-            &creator.to_string(),
-            "--new-creator",
-            &successor.to_string(),
-        ])
-        .unwrap();
-        let mut output = Vec::new();
-        let code = run_cli(
-            cli,
-            || -> eyre::Result<FixtureTransport> { panic!("sale writes use the wallet") },
-            || Ok(wallet),
-            &mut output,
-            &mut Vec::new(),
-        )
-        .await
-        .unwrap();
-        let result: Value = serde_json::from_slice(&output).unwrap();
-        if !both_keys {
-            assert_eq!(code, 1, "{result}");
-            assert_eq!(
-                result["error"]["category"],
-                "public_signing_key_unavailable"
-            );
-            assert_eq!(node.sent_count(), 0);
-            continue;
-        }
-        assert_eq!(code, 0, "{result}");
-        assert_eq!(result["transaction_hash"], hex::encode(hash));
-        let (LeeTransaction::Public(tx), _) = node.get_transaction(hash).await.unwrap().unwrap()
-        else {
-            panic!("expected a public transfer");
-        };
-        let mut signed = tx.check_stateless().unwrap();
-        signed.sort_unstable();
-        let mut expected = [creator, successor];
-        expected.sort_unstable();
-        assert_eq!(signed, expected);
-        let root = &tx.message().execution.root;
-        assert_eq!(root.to, Actor::new(creator, role_program));
-        assert!(
-            matches!(borsh::from_slice::<authority::Message>(&root.message).unwrap(), authority::Message::Transfer { role: stable_role, successor: new_holder } if stable_role == role.account_id && new_holder == successor)
-        );
-        assert_eq!(node.sent_count(), 1);
-    }
 }
 
 fn curve_graduation_fixture() -> (FixtureTransport, Actor, factory_core::FactoryState) {

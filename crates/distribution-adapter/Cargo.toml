@@ -7,10 +7,10 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 borsh.workspace = true
+curve-core.workspace = true
 factory-core.workspace = true
 integer-math.workspace = true
 lee_core.workspace = true
-lez-compat-core.workspace = true
 risc0-zkvm.workspace = true
 serde.workspace = true
 
@@ -19,5 +19,4 @@ workspace = true
 
 [dev-dependencies]
 clock_core.workspace = true
-curve-core.workspace = true
 lbp-core.workspace = true

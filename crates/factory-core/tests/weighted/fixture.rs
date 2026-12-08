@@ -1,4 +1,6 @@
 use super::*;
+use curve_core::token_custody::ata_actor;
+use curve_core::token_custody::token::{TokenDefinition, TokenHolding, TokenState};
 
 pub(super) fn id(n: u8) -> AccountId {
     AccountId::new([n; 32])
@@ -43,7 +45,7 @@ pub(super) fn creation(value: WeightedInputs) -> ReceiveInput {
         from: None,
         grants: [
             Actor::new(value.creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
-            Actor::new(value.creator, factory_core::TOKEN_PROGRAM_ACCOUNT_ID),
+            ata_actor(value.creator),
         ]
         .into(),
         pre_state: vec![].into(),
@@ -68,35 +70,28 @@ pub(super) fn config() -> Vec<u8> {
         })
         .unwrap(),
     };
-    curve_core::handle(&input)
+    curve_core::handle(&input, id(7))
         .unwrap()
         .post_state
         .unwrap()
         .to_vec()
 }
 
-pub(super) fn holding(owner: AccountId, definition: AccountId, balance: u128) -> Vec<u8> {
-    borsh::to_vec(&TokenState::Holding {
-        owner,
-        definition,
-        kind: TokenKind::Fungible,
+pub(super) fn holding(definition: AccountId, balance: u128) -> Vec<u8> {
+    TokenState::Holding(TokenHolding {
+        definition_id: definition,
         balance,
     })
-    .unwrap()
+    .encode()
 }
 
 fn definition() -> Vec<u8> {
-    borsh::to_vec(&TokenState::Definition {
+    TokenState::Definition(TokenDefinition {
         name: inputs().name,
-        kind: TokenKind::Fungible,
-        supply: 1000,
-        metadata: Some(lez_compat_core::token::Metadata {
-            standard: lez_compat_core::token::MetadataStandard::Simple,
-            uri: inputs().uri,
-            creators: String::new(),
-        }),
+        total_supply: 1000,
+        authority: None,
     })
-    .unwrap()
+    .encode()
 }
 
 pub(super) fn reply(input: &ReceiveInput, response: &Response, value: Vec<u8>) -> ReceiveInput {
@@ -175,14 +170,7 @@ pub(super) fn advance(
         };
         assert_eq!(call.to, input.receiver);
         assert!(call.pda_seeds.is_empty());
-        assert_eq!(
-            call.grants,
-            [Actor::new(
-                check.to.account_id,
-                factory_core::TOKEN_PROGRAM_ACCOUNT_ID
-            )]
-            .into()
-        );
+        assert_eq!(call.grants, [ata_actor(check.to.account_id)].into());
         Some(call)
     } else {
         assert!(queued.is_empty());
@@ -190,30 +178,16 @@ pub(super) fn advance(
     };
     input = weighted_authorized(&input, &response);
     let mut response = handle(&input)?;
-    let mint = factory_core::compute_mint_pda(
-        state.namespace,
-        input.receiver.program_account_id,
-        state.launch_salt,
-    );
     let first = state.creation_stage == LbpCreationStage::Minted;
     let mut values = vec![
         definition(),
-        holding(
-            mint,
-            state.token_definition_id,
-            if first { 1000 } else { 0 },
-        ),
-        holding(
-            input.receiver.account_id,
-            state.token_definition_id,
-            if first { 0 } else { 800 },
-        ),
-        holding(
-            state.creator_escrow_id,
-            state.token_definition_id,
-            if first { 0 } else { 200 },
-        ),
+        holding(state.token_definition_id, if first { 1000 } else { 0 }),
+        holding(state.token_definition_id, if first { 0 } else { 800 }),
+        holding(state.token_definition_id, if first { 0 } else { 200 }),
     ];
+    if first {
+        values.push(holding(state.token_definition_id, 0));
+    }
     values.extend(extra);
     for value in values {
         assert!(
@@ -299,18 +273,18 @@ pub(super) fn prepared_with_terms(
         pre_state: vec![].into(),
         message: call.message.clone(),
     };
-    let mut pool = lbp_core::handle(&pool_input).unwrap();
+    let mut pool = lbp_core::handle(&pool_input, input.receiver.program_account_id).unwrap();
     let state = LbpLaunchState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
     for value in [
         config(),
         definition(),
         definition(),
-        holding(input.receiver.account_id, state.token_definition_id, 800),
-        holding(state.pool_id, state.token_definition_id, 0),
-        holding(state.pool_id, state.collateral_definition_id, 0),
+        holding(state.token_definition_id, 800),
+        holding(state.token_definition_id, 0),
+        holding(state.collateral_definition_id, 0),
     ] {
         pool_input = reply(&pool_input, &pool, value);
-        pool = lbp_core::handle(&pool_input).unwrap();
+        pool = lbp_core::handle(&pool_input, input.receiver.program_account_id).unwrap();
     }
     pool_input = ReceiveInput {
         receiver: pool_input.receiver,
@@ -319,7 +293,7 @@ pub(super) fn prepared_with_terms(
         pre_state: pool.post_state.unwrap(),
         message: borsh::to_vec(&clock_core::Reply::Timestamp(100_000)).unwrap(),
     };
-    let pool = lbp_core::handle(&pool_input).unwrap();
+    let pool = lbp_core::handle(&pool_input, input.receiver.program_account_id).unwrap();
     (input, prepared, pool.post_state.unwrap().to_vec(), setup)
 }
 

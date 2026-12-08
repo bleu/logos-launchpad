@@ -49,11 +49,11 @@ fn allowlist_policy_and_membership_have_fixed_independent_wire_bytes() {
 }
 
 #[test]
-fn shared_pause_controls_have_appended_tags_and_keep_weighted_aliases() {
+fn shared_pause_controls_keep_separate_messages_and_weighted_aliases() {
     for (paused, suffix) in [(false, "00"), (true, "01")] {
         assert_wire(
             curve_core::Message::SetPaused { paused },
-            &format!("11{suffix}"),
+            &format!("0f{suffix}"),
         );
         assert_wire(
             lbp_core::Message::SetPaused { paused },
@@ -67,11 +67,11 @@ fn shared_pause_controls_have_appended_tags_and_keep_weighted_aliases() {
             &format!("0d{}{suffix}", "05".repeat(32)),
         );
     }
-    for (module, tag) in [("curve", 17), ("lbp", 15)] {
+    for module in ["curve", "lbp"] {
         assert_eq!(
             variant(module, "Message", "SetPaused"),
             json!({
-                "tag":tag,"name":"SetPaused","fields":[{"name":"paused","type":"bool"}]
+                "tag":15,"name":"SetPaused","fields":[{"name":"paused","type":"bool"}]
             })
         );
     }

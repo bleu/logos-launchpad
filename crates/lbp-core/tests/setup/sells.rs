@@ -1,7 +1,9 @@
+use super::fixture::transfers;
 use super::fixture::{
-    config, exact_in, funded, id, operation, prepare, sale_events, settle, state_of,
+    config, exact_in, funded, handle, id, operation, prepare, sale_events, settle, state_of,
 };
-use lbp_core::{FixedPrice, Message, handle};
+use curve_core::token_custody::{TOKEN_PROGRAM_ACCOUNT_ID, ata, holding_address};
+use lbp_core::{FixedPrice, Message};
 use lee_core::account::Actor;
 
 #[test]
@@ -40,13 +42,13 @@ fn fixed_exact_output_sell_pays_requested_collateral_not_the_forward_quote() {
             ..
         }
     ));
-    let payout: lez_compat_core::token::Message =
-        borsh::from_slice(&response.sync_messages[1].message).unwrap();
+    let payout: ata::Message = borsh::from_slice(&response.sync_messages[2].message).unwrap();
     assert_eq!(
         payout,
-        lez_compat_core::token::Message::Transfer {
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition: id(42),
-            recipient: id(50),
+            to: holding_address(id(50), id(42)),
             amount: 2,
         }
     );
@@ -172,22 +174,20 @@ fn fixed_sells_use_reverse_floor_and_record_gross_output_fee_separately() {
             assert_eq!(next.remaining_inventory, 820);
             assert_eq!(response.validity.timestamps.start(), Some(100_000));
             assert_eq!(response.validity.timestamps.end(), Some(200_000));
-            let calls: Vec<lez_compat_core::token::Message> = response
-                .sync_messages
-                .iter()
-                .map(|c| borsh::from_slice(&c.message).unwrap())
-                .collect();
+            let calls: Vec<ata::Message> = transfers(&response);
             assert_eq!(
                 calls,
                 vec![
-                    lez_compat_core::token::Message::Transfer {
+                    ata::Message::Transfer {
+                        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                         definition: id(41),
-                        recipient: input.receiver.account_id,
+                        to: holding_address(input.receiver.account_id, id(41)),
                         amount: 20
                     },
-                    lez_compat_core::token::Message::Transfer {
+                    ata::Message::Transfer {
+                        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
                         definition: id(42),
-                        recipient: id(50),
+                        to: holding_address(id(50), id(42)),
                         amount: quoted.amount_out
                     },
                 ]
@@ -497,18 +497,13 @@ fn fixed_retained_collateral_stays_in_proceeds_after_fee_collection() {
     let next = state_of(&collected);
     assert_eq!((next.recorded_collateral, next.accrued_fees), (73, 0));
     let settled = settle(&input, &next, 200, config(9900, id(43), false), [73, 820]).unwrap();
-    let payouts: Vec<lez_compat_core::token::Message> = settled
-        .sync_messages
-        .iter()
-        .map(|call| borsh::from_slice(&call.message).unwrap())
-        .collect();
-    assert!(
-        payouts.contains(&lez_compat_core::token::Message::Transfer {
-            definition: id(42),
-            recipient: id(60),
-            amount: 73
-        })
-    );
+    let payouts: Vec<ata::Message> = transfers(&settled);
+    assert!(payouts.contains(&ata::Message::Transfer {
+        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+        definition: id(42),
+        to: holding_address(id(60), id(42)),
+        amount: 73
+    }));
     assert_eq!(state_of(&settled).recorded_collateral, 0);
 }
 
