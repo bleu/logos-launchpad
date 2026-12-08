@@ -1,6 +1,6 @@
 # LEZ actor development base
 
-This temporary development base targets LEZ v0.4.1, commit `347821138182b9daf09b5a8472ef003d959f51b2`. It supplies Role Authority, clock helpers, thin guests and IDL tools. Launchpad uses the [vendored Token and ATA guests](../../third-party/lez-programs/README.md). It has no sale rules. The root application is migrated to the same revision. There is no second supported platform implementation. Nothing is deployed to testnet or production.
+This temporary development base targets LEZ v0.4.1, commit `347821138182b9daf09b5a8472ef003d959f51b2`. It supplies Role Authority, clock helpers, thin guests and IDL tools. Launchpad uses the [vendored Token and ATA guests](../../third-party/lez-programs/README.md). This package has no sale rules. The application targets the same release. See the [workspace guide](../../docs/architecture/workspace-guide.md#execution-and-evidence-limits) for public testnet status and verification limits. There is no production deployment.
 
 ## Build requirements
 
@@ -29,7 +29,6 @@ bash verify/check-builds.sh --actor --preflight
 bash verify/check-pins.sh --actor
 cargo +1.98.1 test --manifest-path packages/lez-compat/Cargo.toml --workspace --locked
 RISC0_BUILD_LOCKED=1 cargo +1.98.1 build --manifest-path packages/lez-compat/methods/Cargo.toml --release --locked
-bash verify/generate-idl.sh --actor
 bash verify/check-idl.sh --actor
 bash verify/check-builds.sh --actor
 ```
@@ -52,7 +51,7 @@ Derive and pin separate role addresses for namespace administrators and sale cre
 
 Renunciation cannot reopen bootstrap.
 
-The generated [IDL](idl/compat.json) describes public message/state types, including internal messages that reject direct calls. `AccountId` and `PdaSeed` are 32 bytes. `Actor` is an account ID followed by a program account ID. Standard Borsh rules apply to enum tags, lengths, options and little-endian integers. The generator reads Rust declarations; the wire fixtures check independently specified bytes. Generate it again after a wire change.
+The generated [IDL](idl/compat.json) describes public message/state types, including internal messages that reject direct calls. `AccountId` and `PdaSeed` are 32 bytes. `Actor` is an account ID followed by a program account ID. Standard Borsh rules apply to enum tags, lengths, options and little-endian integers. The generator reads Rust declarations; the wire fixtures check independently specified bytes. After an intentional wire change, run `bash verify/generate-idl.sh --actor` to update the checked-in schemas.
 
 See the [workspace guide](../../docs/architecture/workspace-guide.md#execution-and-evidence-limits) for test coverage and limits.
 
@@ -62,7 +61,7 @@ Role Authority uses the [vendored LEZ authority slot](../../third-party/lez-auth
 
 Use the selected upstream [wallet](https://github.com/logos-blockchain/logos-execution-zone/blob/347821138182b9daf09b5a8472ef003d959f51b2/lez/wallet/src/lib.rs), [native fees](https://github.com/logos-blockchain/logos-execution-zone/blob/347821138182b9daf09b5a8472ef003d959f51b2/lez/programs/fee/core/src/lib.rs), [clock](https://github.com/logos-blockchain/logos-execution-zone/blob/347821138182b9daf09b5a8472ef003d959f51b2/lez/programs/clock/core/src/lib.rs) and [event](https://github.com/logos-blockchain/logos-execution-zone/blob/347821138182b9daf09b5a8472ef003d959f51b2/lee/state_machine/core/src/program/mod.rs) interfaces for application integration. This package does not replace them or supply an execution engine.
 
-The workspace guide tracks replacement of [token/ATA support](../../docs/architecture/workspace-guide.md#upstream-token-ata) and [role authority](../../docs/architecture/workspace-guide.md#upstream-authority), plus the [official-release compatibility check](../../docs/architecture/workspace-guide.md#release-check). Keep repository build, pin and IDL tools where useful. See [ADR 0034](../../docs/adr/0034-lez-v04-migration.md) for the decision.
+The workspace guide tracks replacement of [token/ATA support](../../docs/architecture/workspace-guide.md#upstream-token-ata) and [role authority](../../docs/architecture/workspace-guide.md#upstream-authority). Keep repository build, pin and IDL tools where useful. See [ADR 0034](../../docs/adr/0034-lez-v04-migration.md) for the release decision.
 
 ## Clock helpers
 

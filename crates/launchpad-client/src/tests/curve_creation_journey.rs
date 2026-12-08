@@ -75,9 +75,13 @@ async fn sends_one_creation_then_accepts_only_a_matching_repeat() {
     assert!(info.pool.unwrap().funded);
     assert_eq!(info.terms.buy_policy, request.buy_policy);
 
+    let reads =
+        || [factory_actor.account_id, state.pool_id].map(|id| transport.account_read_count(id));
+    let before = reads();
     let repeat = session.create_sale(sale, request.clone()).await.unwrap();
     assert!(repeat.transaction_hashes.is_empty());
     assert!(repeat.authority_holders.is_empty());
+    assert_eq!(reads(), before.map(|count| count + 1));
     for root in [None, Some([43; 32])] {
         request.buy_policy = curve_buy_policy(sale, root);
         assert!(matches!(

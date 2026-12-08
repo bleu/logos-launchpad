@@ -34,7 +34,6 @@ risc0-zkvm = { version = "3.1.0", default-features = false, features = ["std"] }
 curve-core = { path = "../../crates/curve-core" }
 factory-core = { path = "../../crates/factory-core" }
 lbp-core = { path = "../../crates/lbp-core" }
-private-flow-core = { path = "../../crates/private-flow-core" }
 token_program = { path = "../../third-party/lez-programs/programs/token" }
 
 # Part of program identity: the risc0 image ID is computed over the

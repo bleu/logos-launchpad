@@ -15,7 +15,6 @@ These are code and review boundaries, not assigned maintainers or branch-protect
 | `crates/lbp-core/` | Fixed-price and weighted pool state, setup, pricing, trades, fees, controls and settlement |
 | `crates/sale-policy/` | Shared fee, trade-control, ending and settlement-route rules; no custody state |
 | `crates/eligibility-policy/` | Shared public-trader membership checks |
-| `crates/private-flow-core/` | Private helper boundary; currently returns unsupported errors |
 | `packages/weighted-math/` | Independent unaudited math kernel, numerical fixtures, harness, fuzzing and guest parity; no sale policy |
 | `packages/lez-compat/` | Temporary role authority, clock helpers and IDL tools |
 | `third-party/lez-programs/` | Vendored fungible Token and ATA programs for the selected LEZ revision |

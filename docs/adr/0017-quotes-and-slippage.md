@@ -12,7 +12,7 @@ For public trades in all three engines, the SDK and CLI accept an explicit amoun
 
 The [CLI](../architecture/workspace-guide.md#cli-sale-creation-reads-and-public-write-results) can quote all four trade forms without a wallet. A quote does not check the participant's membership or reserve a price.
 
-The UI must show the tolerance and handle rejected limits without promising the quoted output. Test stale quotes and rejected limits in the SDK, CLI and app. See [curve evidence](../product/curve-contract.md#acceptance-evidence).
+The UI must show the tolerance and handle rejected limits without promising the quoted output. Test stale quotes and rejected limits in the SDK, CLI and app. See [execution and evidence limits](../architecture/workspace-guide.md#execution-and-evidence-limits).
 
 ## Sources
 

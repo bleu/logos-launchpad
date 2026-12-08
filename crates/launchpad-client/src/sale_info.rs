@@ -228,7 +228,7 @@ pub(super) async fn read_saved_factory_sale(
     Ok((factory, SavedFactorySale::Curve(sale, Box::new(state))))
 }
 
-async fn load_curve_pool(
+pub(super) async fn load_curve_pool(
     transport: &impl WalletSequencerClient,
     sale: FactorySale,
     state: &FactoryState,

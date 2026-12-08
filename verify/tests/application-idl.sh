@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-cd "$root"
-output="$(mktemp -d)"
-trap 'rm -rf "$output"' EXIT
-bash verify/generate-idl.sh --output-dir "$output"
-python3 - "$output" <<'PY'
+[ "$#" = 1 ] || { printf 'usage: application-idl.sh generated-schema-directory\n' >&2; exit 1; }
+python3 - "$1" <<'PY'
 import json
 from pathlib import Path
 import sys
@@ -41,4 +37,4 @@ for name, tag, fields in [
     assert [field['name'] for field in message['fields']] == fields
 assert not (root / 'private_buy.json').exists()
 PY
-printf 'application-idl: generated actor messages and dependencies\n'
+printf 'application-idl: actor messages and dependencies match expectations\n'

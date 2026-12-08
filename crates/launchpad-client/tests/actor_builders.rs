@@ -12,7 +12,8 @@ use lee_core::{
 };
 use lez_compat_core::authority::Message as RoleInstruction;
 
-fn curve_snapshot(frozen: bool) -> (FactorySale, curve_core::PoolAccount, curve_core::Config) {
+#[test]
+fn frozen_namespace_rejects_current_state_purchase_quotes() {
     let namespace = AccountId::new([11; 32]);
     let sale = FactorySale {
         namespace,
@@ -29,7 +30,7 @@ fn curve_snapshot(frozen: bool) -> (FactorySale, curve_core::PoolAccount, curve_
             50u16,
             AccountId::new([13; 32]),
             AccountId::new([14; 32]),
-            frozen,
+            true,
         ))
         .unwrap(),
     )
@@ -69,42 +70,12 @@ fn curve_snapshot(frozen: bool) -> (FactorySale, curve_core::PoolAccount, curve_
         })
         .unwrap(),
     };
-    (sale, pool, config)
-}
-
-#[test]
-fn frozen_namespace_rejects_current_state_purchase_quotes() {
-    let (_, pool, config) = curve_snapshot(true);
     assert_eq!(
         launchpad_client::quote_buy(&pool, &config, 200, 0, None)
             .unwrap_err()
             .to_string(),
         "namespace is frozen"
     );
-}
-
-#[test]
-fn purchase_preparation_checks_the_participant_cap_with_current_namespace_fees() {
-    let (sale, pool, config) = curve_snapshot(false);
-    let result = launchpad_client::prepare_buy_invocation(
-        sale,
-        AccountId::new([7; 32]),
-        &pool,
-        &config,
-        launchpad_client::ExactOutputTradeTerms {
-            amount_out: 200,
-            max_amount_in: 25,
-        },
-        None,
-        0,
-        None,
-    );
-    assert!(matches!(
-        result,
-        Err(launchpad_client::ClientError::QuoteBuy(
-            pool::SwapError::SlippageExceeded
-        ))
-    ));
 }
 
 #[test]

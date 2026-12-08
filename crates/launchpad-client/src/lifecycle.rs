@@ -7,18 +7,18 @@ use factory_core::{
 use lee::{AccountId, program::Program};
 use wallet::WalletSequencerClient;
 
-use crate::curve::{factory_pool_addresses, validate_factory_pool, validate_factory_state};
+use crate::curve::{factory_pool_addresses, validate_factory_state};
 use crate::invocation::authority_actor;
 use crate::lbp::{fixed_price_sale, lbp_addresses, weighted_sale};
-use crate::sale_info::{SavedFactorySale, load_funded_sale};
+use crate::sale_info::{SavedFactorySale, load_curve_pool, load_funded_sale};
 use crate::wallet_ops::submit_pinned_invocation;
 use crate::{
     AccountLocation, ClientError, CreateSaleRequest, EndingPolicy, FactorySale, ProgramHandle,
     PublicInvocation, PublicWriteWallet, Result, SaleInfo, SaleSelection,
     build_accept_role_invocation, build_create_fixed_price_invocation,
     build_create_sale_invocation, build_create_weighted_invocation, build_nominate_role_invocation,
-    build_withdraw_factory_proceeds_invocation, load_curve_config, load_factory_pool,
-    load_sale_info, submit_public_invocation,
+    build_withdraw_factory_proceeds_invocation, load_curve_config, load_sale_info,
+    submit_public_invocation,
 };
 
 impl SaleSelection {
@@ -419,8 +419,7 @@ impl<'a, C: WalletSequencerClient> FactorySession<'a, C> {
             .map_err(ClientError::DecodeResumableFactoryState)?;
         validate_factory_state(sale, &state)?;
         if state.creation_stage == CreationStage::Active {
-            let pool = load_factory_pool(self.wallet, sale).await?;
-            validate_factory_pool(sale, &state, &pool)?;
+            let pool = load_curve_pool(self.wallet.client(), sale, &state).await?;
             if !pool.funded {
                 return Err(ClientError::CreationIncomplete);
             }

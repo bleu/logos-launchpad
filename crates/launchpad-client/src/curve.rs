@@ -14,7 +14,7 @@ use crate::wallet_ops::read_actor_with_client;
 use crate::{
     BuyPolicy, ClientError, EndingPolicy, ExactInputTradeTerms, ExactOutputTradeTerms, FactorySale,
     GraduationHook, GraduationPolicy, MembershipPath, PausePolicy, PublicInvocation, Result,
-    TradeMode, quote_buy, quote_buy_with_collateral, quote_sell, sale_buy_policy,
+    TradeMode, sale_buy_policy,
 };
 use token_custody::{ATA_PROGRAM_ACCOUNT_ID, ata_actor, token_actor};
 
@@ -300,29 +300,6 @@ fn trade_invocation(
     }
     call
 }
-#[allow(clippy::too_many_arguments)]
-pub fn prepare_buy_invocation(
-    sale: FactorySale,
-    participant: AccountId,
-    pool: &curve_core::PoolAccount,
-    config: &Config,
-    terms: ExactOutputTradeTerms,
-    membership: Option<MembershipPath>,
-    now: u64,
-    observed_block: Option<u64>,
-) -> Result<PublicInvocation<CurveInstruction>> {
-    let quote = quote_buy(pool, config, terms.amount_out, now, observed_block)?;
-    if quote.amount_in > terms.max_amount_in {
-        return Err(ClientError::QuoteBuy(pool::SwapError::SlippageExceeded));
-    }
-    Ok(build_buy_invocation(
-        sale,
-        participant,
-        terms,
-        membership,
-        now,
-    ))
-}
 
 pub fn build_buy_invocation(
     sale: FactorySale,
@@ -343,31 +320,6 @@ pub fn build_buy_invocation(
         },
     )
 }
-#[allow(clippy::too_many_arguments)]
-pub fn prepare_buy_with_collateral_invocation(
-    sale: FactorySale,
-    participant: AccountId,
-    pool: &curve_core::PoolAccount,
-    config: &Config,
-    terms: ExactInputTradeTerms,
-    membership: Option<MembershipPath>,
-    now: u64,
-    observed_block: Option<u64>,
-) -> Result<PublicInvocation<CurveInstruction>> {
-    let quote = quote_buy_with_collateral(pool, config, terms.amount_in, now, observed_block)?;
-    if quote.amount_out < terms.min_amount_out {
-        return Err(ClientError::QuoteBuyWithCollateral(
-            pool::SwapError::SlippageExceeded,
-        ));
-    }
-    Ok(build_buy_with_collateral_invocation(
-        sale,
-        participant,
-        terms,
-        membership,
-        now,
-    ))
-}
 
 pub fn build_buy_with_collateral_invocation(
     sale: FactorySale,
@@ -387,20 +339,6 @@ pub fn build_buy_with_collateral_invocation(
             now,
         },
     )
-}
-pub fn prepare_sell_invocation(
-    sale: FactorySale,
-    participant: AccountId,
-    pool: &curve_core::PoolAccount,
-    config: &Config,
-    terms: ExactInputTradeTerms,
-    now: u64,
-) -> Result<PublicInvocation<CurveInstruction>> {
-    let quote = quote_sell(pool, config, terms.amount_in, now)?;
-    if quote.amount_out < terms.min_amount_out {
-        return Err(ClientError::QuoteSell(pool::SwapError::SlippageExceeded));
-    }
-    Ok(build_sell_invocation(sale, participant, terms, now))
 }
 
 pub fn build_sell_invocation(

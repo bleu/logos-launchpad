@@ -3,14 +3,13 @@ use lee::AccountId;
 
 use crate::args::Cli;
 
-#[path = "../../verify/fixtures/launchpad_transport.rs"]
-mod launchpad_transport;
 #[path = "../../verify/fixtures/lbp_sale.rs"]
 mod lbp_sale;
 
 mod allowlist;
 mod creation;
 mod curve_fixture;
+mod launchpad_transport;
 mod lbp_trades;
 mod lifecycle;
 mod namespace_writes;

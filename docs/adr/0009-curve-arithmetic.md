@@ -14,7 +14,7 @@ Curve pool quotes use current `k`. Retained sell collateral `r` increases it by 
 
 ## Reason and limits
 
-Separate real backing and pricing state prevent virtual liquidity from funding withdrawals. A state snapshot cannot prove the history of retained fees or `k` updates. See the [implementation](../../crates/pool/src/lib.rs), [invariant tests](../../crates/pool/tests/proptest_invariants.rs) and [evidence limits](../product/curve-contract.md#acceptance-evidence).
+Separate real backing and pricing state prevent virtual liquidity from funding withdrawals. A state snapshot cannot prove the history of retained fees or `k` updates. See the [implementation](../../crates/pool/src/lib.rs), [invariant tests](../../crates/pool/tests/proptest_invariants.rs) and [evidence limits](../architecture/workspace-guide.md#execution-and-evidence-limits).
 
 ## Sources
 

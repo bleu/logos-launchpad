@@ -24,6 +24,7 @@ for entry in "launchpad:$application" "compat:$compat"; do
     exit 1
   }
 done
+bash verify/tests/application-idl.sh "$generated"
 cargo +"$ACTOR_RUST_VERSION" test --manifest-path packages/lez-compat/Cargo.toml -p lez-compat-core --test wire --locked
 cargo +"$ACTOR_RUST_VERSION" test --manifest-path packages/lez-compat/Cargo.toml -p lez-compat-tools --test source_idl --locked
 source verify/token-ata-fixtures.env

@@ -4,8 +4,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 fixture="$(mktemp -d)"
 trap 'rm -rf "$fixture"' EXIT
-bash verify/generate-idl.sh --output-dir "$fixture"
 printf '{}\n' > "$fixture/launchpad.json"
+cp packages/lez-compat/idl/compat.json "$fixture/compat.json"
 if bash verify/check-idl.sh --schema-dir "$fixture" > "$fixture/output" 2>&1; then
   printf 'application-idl-drift: accepted stale application schema\n' >&2
   exit 1
