@@ -28,7 +28,7 @@ case "$*" in
     printf "%s\n" "${LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT:-unset}" >> "$FACTORY_LOG" ;;
 esac
 case "$*" in
-  *"build --workspace --release --locked"*|*"test --workspace --release --locked"*|*"--manifest-path methods/Cargo.toml"*|*"--test role_authority_guest"*)
+  *"build --workspace --release --locked"*|*"test --workspace --release --locked"*|*"--manifest-path methods/Cargo.toml"*|*"--test role_authority_guest"*|*"--example deploy_local_guest"*)
     printf "%s %s\n" "${LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT:-unset}" "${LAUNCHPAD_ATA_PROGRAM_ACCOUNT:-unset}" >> "$PIN_LOG" ;;
 esac
 case "$*" in
@@ -129,12 +129,13 @@ execution_lane() {
   [ "$status" = 0 ] || { printf '%s\n' "$output" >&2; exit 1; }
   [ "$(< "$FACTORY_LOG")" = "$(printf '%s\n' "$factory_pin" "$factory_pin" "$factory_pin" "$factory_pin")" ] || exit 1
   local pair="$token_pin $ata_pin"
-  [ "$(< "$PIN_LOG")" = "$(printf '%s\n' "$pair" "$pair" "$pair" "$pair" "$pair" "$pair")" ] || exit 1
+  [ "$(< "$PIN_LOG")" = "$(printf '%s\n' "$pair" "$pair" "$pair" "$pair" "$pair" "$pair" "$pair")" ] || exit 1
   local vendor="$fixture/third-party/lez-programs/target/riscv-guest"
   local token_elf="$vendor/token-methods/token-guest/riscv32im-risc0-zkvm-elf/release/token.bin"
   local ata_elf="$vendor/ata-methods/ata-guest/riscv32im-risc0-zkvm-elf/release/ata.bin"
   local fault_elf="$fixture/methods/target/riscv-guest/fixture/release/distribution_fault_token.bin"
   [ "$(< "$ELF_LOG")" = "$(printf '%s\n' "$token_elf $ata_elf unset" "$token_elf $ata_elf $fault_elf")" ] || exit 1
+  assert_contains "$(< "$COMMAND_LOG")" 'cargo +1.98.1 test -p launchpad-cli --example deploy_local_guest --release --locked'
   assert_contains "$(< "$COMMAND_LOG")" 'cargo +1.98.1 test --manifest-path methods/Cargo.toml --locked --features actor-execution-tests --test actor_sale'
   assert_contains "$(< "$COMMAND_LOG")" 'cargo +1.98.1 test -p launchpad-client --locked --features actor-execution-tests --test role_authority_guest -- --ignored'
   assert_contains "$output" 'selected actor execution fixtures passed; service integration, real proofs and deployment readiness not tested'

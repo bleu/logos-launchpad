@@ -116,6 +116,7 @@ run 'weighted-math host tests (release, locked)' cargo +"$ACTOR_RUST_VERSION" te
 run 'weighted-math guest parity (execution only, release, locked)' cargo +"$ACTOR_RUST_VERSION" run --manifest-path packages/weighted-math/zkvm/Cargo.toml --release --locked
 run 'release overflow tests (host and guest execution, locked)' cargo +"$ACTOR_RUST_VERSION" test --manifest-path methods/Cargo.toml --release --features overflow-tests --test release_overflow --locked
 if [ "${1:-}" = --execution ]; then
+  run 'deployment helper example tests (release, locked)' cargo +"$ACTOR_RUST_VERSION" test -p launchpad-cli --example deploy_local_guest --release --locked
   run 'seeded sale trade and fee actor execution (locked)' cargo +"$ACTOR_RUST_VERSION" test --manifest-path methods/Cargo.toml --locked --features actor-execution-tests --test actor_sale
   if [ -z "${LAUNCHPAD_CLOCK_ELF:-}" ]; then
     LAUNCHPAD_CLOCK_ELF="$(cargo +"$ACTOR_RUST_VERSION" metadata --format-version 1 --locked | python3 -c '
