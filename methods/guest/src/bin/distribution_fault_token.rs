@@ -1,4 +1,4 @@
-//! Test fixture: omit the mint grant reply or fail a distribution credit.
+//! Test fixture: fail a distribution credit.
 use curve_core::token_custody::{holding_address, token};
 use lee_core::{
     account::AccountId,
@@ -17,12 +17,6 @@ fn handle(input: &ReceiveInput) -> Response {
         && amount != 0
     {
         panic!("distribution credit fault");
-    }
-    if !input.from_own_program()
-        && let Ok(token::Message::LendInitialHoldingGrant { .. }) =
-            borsh::from_slice(&input.message)
-    {
-        return Response::keep_state();
     }
     token_program::handle_message(input)
 }

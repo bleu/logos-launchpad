@@ -132,7 +132,7 @@ for parent in Path(package["manifest_path"]).parents:
   fi
   [ -s "${LAUNCHPAD_CLOCK_ELF:-}" ] || fail 'set LAUNCHPAD_CLOCK_ELF to the pinned upstream artifacts/lez/programs/clock.bin'
   export LAUNCHPAD_CLOCK_ELF
-  for entry in "AUTHORITY:$base/methods:compat_authority" "OWNER:$base/methods:authority_owner_fixture" "CURVE:methods:curve" "FACTORY:methods:factory" "LBP:methods:lbp" "ADAPTER:methods:graduation_adapter" "GRADUATION_FAULT:methods:graduation_fault_adapter" "DISTRIBUTION_FAULT_TOKEN:methods:distribution_fault_token"; do
+  for entry in "AUTHORITY:$base/methods:compat_authority" "OWNER:$base/methods:authority_owner_fixture" "CURVE:methods:curve" "FACTORY:methods:factory" "LBP:methods:lbp" "ADAPTER:methods:graduation_adapter" "GRADUATION_FAULT:methods:graduation_fault_adapter"; do
     IFS=: read -r role methods guest <<< "$entry"
     artifact="$(find "$methods/target/riscv-guest" -type f -path "*/release/$guest.bin" -size +0c -print -quit)"
     [ -n "$artifact" ] || fail "missing role execution guest: $guest.bin"

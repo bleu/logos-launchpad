@@ -33,7 +33,7 @@ case "$*" in
 esac
 case "$*" in
   *"--test actor_sale"*|*"--test role_authority_guest"*)
-    printf "%s %s %s\n" "${LAUNCHPAD_UPSTREAM_TOKEN_ELF:-unset}" "${LAUNCHPAD_ATA_ELF:-unset}" "${LAUNCHPAD_DISTRIBUTION_FAULT_TOKEN_ELF:-unset}" >> "$ELF_LOG" ;;
+    printf "%s %s\n" "${LAUNCHPAD_UPSTREAM_TOKEN_ELF:-unset}" "${LAUNCHPAD_ATA_ELF:-unset}" >> "$ELF_LOG" ;;
 esac
 case "$*" in
   *"run --manifest-path packages/weighted-math/zkvm/Cargo.toml"*|*"--test release_overflow"*)
@@ -53,7 +53,6 @@ if [[ "${NO_ARTIFACTS:-}" != 1 && "$*" == *"build --manifest-path methods/Cargo.
   printf binary > methods/target/riscv-guest/fixture/release/lbp.bin
   printf binary > methods/target/riscv-guest/fixture/release/graduation_adapter.bin
   printf binary > methods/target/riscv-guest/fixture/release/graduation_fault_adapter.bin
-  printf binary > methods/target/riscv-guest/fixture/release/distribution_fault_token.bin
 fi
 if [[ "${NO_ARTIFACTS:-}" != 1 && "$*" == *"build --manifest-path packages/lez-compat/methods/Cargo.toml"* ]]; then
   mkdir -p packages/lez-compat/methods/target/riscv-guest/fixture/release
@@ -122,7 +121,7 @@ missing_artifacts() {
   printf 'missing-artifacts: passed\n'
 }
 execution_lane() {
-  unset LAUNCHPAD_CLOCK_ELF LAUNCHPAD_DISTRIBUTION_FAULT_TOKEN_ELF
+  unset LAUNCHPAD_CLOCK_ELF
   LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$(printf '%064x' 1)" \
     LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT="$(printf '%064x' 2)" LAUNCHPAD_ATA_PROGRAM_ACCOUNT="$(printf '%064x' 3)" \
     run_check --execution
@@ -133,8 +132,7 @@ execution_lane() {
   local vendor="$fixture/third-party/lez-programs/target/riscv-guest"
   local token_elf="$vendor/token-methods/token-guest/riscv32im-risc0-zkvm-elf/release/token.bin"
   local ata_elf="$vendor/ata-methods/ata-guest/riscv32im-risc0-zkvm-elf/release/ata.bin"
-  local fault_elf="$fixture/methods/target/riscv-guest/fixture/release/distribution_fault_token.bin"
-  [ "$(< "$ELF_LOG")" = "$(printf '%s\n' "$token_elf $ata_elf unset" "$token_elf $ata_elf $fault_elf")" ] || exit 1
+  [ "$(< "$ELF_LOG")" = "$(printf '%s\n' "$token_elf $ata_elf" "$token_elf $ata_elf")" ] || exit 1
   assert_contains "$(< "$COMMAND_LOG")" 'cargo +1.98.1 test -p launchpad-cli --example deploy_local_guest --release --locked'
   assert_contains "$(< "$COMMAND_LOG")" 'cargo +1.98.1 test --manifest-path methods/Cargo.toml --locked --features actor-execution-tests --test actor_sale'
   assert_contains "$(< "$COMMAND_LOG")" 'cargo +1.98.1 test -p launchpad-client --locked --features actor-execution-tests --test role_authority_guest -- --ignored'

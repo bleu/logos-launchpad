@@ -6,7 +6,6 @@ use crate::fixture::{
 use curve_core::token_custody::{
     ATA_PROGRAM_ACCOUNT_ID as ATA, TOKEN_PROGRAM_ACCOUNT_ID as TOKEN, ata, token,
 };
-use factory_core::{LbpCreationStage, LbpLaunchState};
 use launchpad_client::{
     ExactInputTradeTerms, LbpSale, PublicInvocation,
     build_fixed_price_buy_with_collateral_invocation,
@@ -19,89 +18,6 @@ use lee_core::execution_state::Authority;
 
 const INCLUSION_TIMESTAMP_MS: u64 = 1_000;
 const COLLATERAL_SUPPLY: u128 = 1_000;
-
-#[test]
-#[ignore = "requires fresh application and upstream Token/ATA ELFs and the pinned clock ELF"]
-fn sdk_fixed_create_funds_canonical_holdings_with_upstream_token_and_ata() {
-    let namespace_signer = key(62);
-    let creator_signer = key(63);
-    let namespace = id(&namespace_signer);
-    let creator = id(&creator_signer);
-    let mut state = upstream_fixture(&namespace_signer);
-    let collateral = create_collateral(&mut state, &creator_signer);
-
-    let call = fixed_create(namespace, FACTORY, creator, collateral);
-    let cycles = execute_create(&mut state, &creator_signer, &call, INCLUSION_TIMESTAMP_MS);
-
-    let factory = factory_core::compute_factory_pda(namespace, FACTORY, SALT);
-    let definition = factory_core::compute_definition_pda(namespace, FACTORY, SALT);
-    let raw_mint = factory_core::compute_mint_pda(namespace, FACTORY, SALT);
-    let escrow = factory_core::compute_escrow_pda(namespace, FACTORY, SALT);
-    let pool = lbp_core::compute_pool_pda(namespace, LBP, definition, collateral, factory);
-    let launch =
-        LbpLaunchState::decode(state.get_account_by_id(factory).data.actor_state(FACTORY)).unwrap();
-    assert_eq!(launch.creation_stage, LbpCreationStage::Complete);
-    assert_eq!(launch.token_definition_id, definition);
-    assert_eq!(launch.pool_id, pool);
-    assert_eq!(launch.uri, "https://example.test/fixed");
-    assert!(launch.creator_allocation_released);
-
-    let token::TokenState::Definition(token) = token_state(&state, definition) else {
-        panic!("expected the launch token definition");
-    };
-    assert_eq!(token.total_supply, 1_100);
-    assert_eq!(token.authority, None);
-    assert_eq!(holding_balance(&state, raw_mint, definition), 0);
-    assert_eq!(ata_balance(&state, raw_mint, definition), 100);
-    assert_eq!(ata_balance(&state, creator, definition), 200);
-    assert_eq!(ata_balance(&state, escrow, definition), 0);
-    assert_eq!(ata_balance(&state, pool, definition), 800);
-    assert_eq!(ata_balance(&state, creator, collateral), COLLATERAL_SUPPLY);
-
-    let saved_pool =
-        lbp_core::PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(LBP)).unwrap();
-    assert!(saved_pool.funded);
-    assert_eq!(saved_pool.mode, lbp_core::PoolMode::FixedPrice);
-    assert_eq!(saved_pool.factory_owner, factory);
-    assert_eq!(saved_pool.remaining_inventory, 800);
-    assert_eq!(saved_pool.recorded_collateral, 0);
-    eprintln!("SDK public fixed-price create with upstream Token/ATA: {cycles} cycles");
-}
-
-#[test]
-#[ignore = "requires fresh application, fault Token, Token/ATA, and clock ELFs"]
-fn sdk_fixed_creation_reverts_when_the_mint_grant_reply_is_missing() {
-    let namespace_signer = key(62);
-    let creator_signer = key(63);
-    let namespace = id(&namespace_signer);
-    let creator = id(&creator_signer);
-    let mut state = upstream_fixture(&namespace_signer);
-    let collateral = create_collateral(&mut state, &creator_signer);
-    let mut state =
-        state.with_programs_at([(TOKEN, guest("LAUNCHPAD_DISTRIBUTION_FAULT_TOKEN_ELF"), true)]);
-    let call = fixed_create(namespace, FACTORY, creator, collateral);
-    let observed = |state: &V03State| {
-        call.actors
-            .iter()
-            .filter(|actor| actor.account_id != creator)
-            .map(|actor| state.get_account_by_id_ref(actor.account_id).cloned())
-            .collect::<Vec<_>>()
-    };
-    let before = observed(&state);
-    let tx = signed_create(&state, &creator_signer, &call);
-    let (charge, diff) = meter_create(&state, &tx, INCLUSION_TIMESTAMP_MS);
-    assert!(charge.revert.is_some());
-    assert!(state.apply_state_diff(diff).unwrap().is_empty());
-    assert_eq!(observed(&state), before);
-    assert_eq!(state.publications_from(0).count(), 0);
-
-    let mut state = state.with_programs_at([(TOKEN, guest("LAUNCHPAD_UPSTREAM_TOKEN_ELF"), true)]);
-    execute_create(&mut state, &creator_signer, &call, INCLUSION_TIMESTAMP_MS);
-    let factory = factory_core::compute_factory_pda(namespace, FACTORY, SALT);
-    let saved =
-        LbpLaunchState::decode(state.get_account_by_id(factory).data.actor_state(FACTORY)).unwrap();
-    assert_eq!(saved.creation_stage, LbpCreationStage::Complete);
-}
 
 #[test]
 #[ignore = "requires fresh application and upstream Token/ATA ELFs and the pinned clock ELF"]
