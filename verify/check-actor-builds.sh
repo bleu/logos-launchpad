@@ -18,30 +18,24 @@ release_account() {
   if [[ ! "$account" =~ ^[0-9a-fA-F]{64}$ || "$account" =~ ^0{64}$ ]]; then
     fail "set $setting to a release program account (nonzero, 64 hex characters)"
   fi
-  printf '%s' "$account" | LC_ALL=C tr 'A-F' 'a-f'
+  account="$(printf '%s' "$account" | LC_ALL=C tr 'A-F' 'a-f')"
+  case "$account" in
+    "$fixture_factory"|"$(< verify/fixtures/token-program-account.hex)"|"$(< verify/fixtures/ata-program-account.hex)")
+      fail "local fixture accounts cannot be used for release: $setting" ;;
+    e3312a1f889fdcc6c3ba03f217012fd5cc964d68cbb7cf9274cd069172a15971)
+      fail "the compatibility Token account cannot be used for release: $setting" ;;
+  esac
+  printf '%s' "$account"
 }
 if [ "${1:-}" != --preflight ]; then
   fixture_factory="$(< verify/fixtures/factory-program-account.hex)"
 fi
 if [ "${1:-}" = --release ]; then
-  factory_account="${LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT:-}"
-  if [[ ! "$factory_account" =~ ^[0-9a-fA-F]{64}$ || "$factory_account" =~ ^0{64}$ ]]; then
-    fail 'set LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT to the release factory account (nonzero, 64 hex characters)'
-  fi
-  [ "$factory_account" != "$fixture_factory" ] || fail 'the local factory fixture is not a release factory account'
+  factory_account="$(release_account LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT)"
   token_account="$(release_account LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT)"
   ata_account="$(release_account LAUNCHPAD_ATA_PROGRAM_ACCOUNT)"
   [ "$token_account" != "$ata_account" ] || fail 'Token and ATA must use different release program accounts'
-  factory_account="$(printf '%s' "$factory_account" | LC_ALL=C tr 'A-F' 'a-f')"
   [ "$token_account" != "$factory_account" ] && [ "$ata_account" != "$factory_account" ] || fail 'Token and ATA must use release program accounts different from the factory'
-  for account in "$token_account" "$ata_account"; do
-    case "$account" in
-      "$fixture_factory"|"$(< verify/fixtures/token-program-account.hex)"|"$(< verify/fixtures/ata-program-account.hex)")
-        fail 'local fixture accounts cannot be used for release Token or ATA' ;;
-      e3312a1f889fdcc6c3ba03f217012fd5cc964d68cbb7cf9274cd069172a15971)
-        fail 'the compatibility Token account cannot be used for release Token or ATA' ;;
-    esac
-  done
   release_root="$(cd /tmp && pwd -P)/logos-launchpad-release/source"
   [ "$root" = "$release_root" ] || fail 'release builds require source at /tmp/logos-launchpad-release/source'
   [ -O "$root" ] && [ -O "$root/.." ] || fail 'release source and its parent must be owned by the current user'

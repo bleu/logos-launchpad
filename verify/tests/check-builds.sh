@@ -164,14 +164,18 @@ regressions() {
   done
   LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT='' run_check --release
   [ "$status" = 1 ] || exit 1
-  assert_contains "$output" 'set LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT to the release factory account'
-  LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$factory_pin" run_check --release
-  [ "$status" = 1 ] || exit 1
-  assert_contains "$output" 'the local factory fixture is not a release factory account'
+  assert_contains "$output" 'set LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT to a release program account'
   local release_factory release_token release_ata invalid
   release_factory="$(printf '%064x' 1)"
   release_token="$(printf '%064x' 171)"
   release_ata="$(printf '%064x' 205)"
+  for invalid in "$factory_pin" "$token_pin" "$(printf '%s' "$ata_pin" | tr 'a-f' 'A-F')"; do
+    LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$invalid" LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT="$release_token" \
+      LAUNCHPAD_ATA_PROGRAM_ACCOUNT="$release_ata" run_check --release
+    [ "$status" = 1 ] || exit 1
+    assert_contains "$output" 'local fixture accounts cannot be used for release'
+    [ ! -s "$COMMAND_LOG" ] || exit 1
+  done
   for invalid in '' "${release_token:1}" "${release_token}1" "${release_token:0:63}z" "$(printf '%064x' 0)"; do
     LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$release_factory" LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT="$invalid" \
       LAUNCHPAD_ATA_PROGRAM_ACCOUNT="$release_ata" run_check --release
@@ -193,11 +197,11 @@ regressions() {
   LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$release_factory" LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT="$release_token" \
     LAUNCHPAD_ATA_PROGRAM_ACCOUNT="$(printf '%s' "$token_pin" | tr 'a-f' 'A-F')" run_check --release
   [ "$status" = 1 ] || exit 1
-  assert_contains "$output" 'local fixture accounts cannot be used for release Token or ATA'
+  assert_contains "$output" 'local fixture accounts cannot be used for release: LAUNCHPAD_ATA_PROGRAM_ACCOUNT'
   LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$release_factory" LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT="$release_token" \
     LAUNCHPAD_ATA_PROGRAM_ACCOUNT="e3312a1f889fdcc6c3ba03f217012fd5cc964d68cbb7cf9274cd069172a15971" run_check --release
   [ "$status" = 1 ] || exit 1
-  assert_contains "$output" 'the compatibility Token account cannot be used for release Token or ATA'
+  assert_contains "$output" 'the compatibility Token account cannot be used for release: LAUNCHPAD_ATA_PROGRAM_ACCOUNT'
   LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$release_factory" LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT="$release_token" \
     LAUNCHPAD_ATA_PROGRAM_ACCOUNT="$release_ata" run_check --release
   [ "$status" = 1 ] || exit 1
