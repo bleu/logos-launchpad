@@ -55,41 +55,24 @@ Application, SDK and CLI timestamps use Unix seconds. Programs convert stored bo
 
 Run the [standalone LEZ checks](local-node-checks.md) to configure a namespace through the CLI and check Rust wallet recovery. These tests need a disposable node and are ignored by ordinary test runs.
 
-Run upstream private-route probes by hand only when evaluating a candidate dependency. Use a separate checkout and the tools required by that revision. Keep these probes out of Launchpad CI and leave the Launchpad pin unchanged. See [LOG-61](https://linear.app/bleu-builders/issue/LOG-61/check-logos-wallet-and-private-route-support) for commands and results.
-
-## CLI namespace administration
-
-The current administrator signs `nominate-admin --admin <ID> --nominee <ID>`. Use `--cancel` in place of `--nominee` to clear the nomination. The nominee signs `accept-admin --nominee <ID>` in a separate transaction. Both commands also need `--namespace`, `--curve-program-account` and `--role-authority-program-path`. Use the trusted Role Authority binary at that path. See [ADR 0006](../adr/0006-namespaces-and-authority.md) for the handover rules.
-
-Recreate disposable state that uses the old role format. There is no stored-state migration.
-
-## CLI payout terms
-
-`create-sale` uses `--graduation-launch-bps` and `--graduation-collateral-bps`. Both must be explicit with `--graduation-hook-program-id`, including zero values. [ADR 0020](../adr/0020-settlement-and-graduation.md) defines the payout rules.
-
-## CLI sale controls and settlement
-
-Use `--namespace`, `--factory-program-account`, `--factory-program-path` and `--launch-salt` with `pause-sale`, `resume-sale`, `claim`, `withdraw` and `graduate`. The SDK reads the funded sale to select the engine. `pause-sale`, `resume-sale`, `claim` and `withdraw` take the current holder's public `--creator` account.
-
-`pause-sale` applies to one sale. `freeze-namespace` and `unfreeze-namespace` take `--namespace`, `--curve-program-path` and `--curve-program-account`. Only the saved emergency authority can freeze or unfreeze a namespace. `namespace-info` shows `emergency_authority` and `frozen`. Namespace admin rights alone do not grant either sale control or freeze rights.
-
-The saved [ending rules](../adr/0025-sale-closing.md) apply at the inclusion block. There is no `close` command. Pause and freeze do not stop weighted sale time or extend the end. Resume does not lift a freeze or reopen a sale after its end. Eligible fee collection, claims and settlement can proceed during a freeze. A saved open state does not establish that trading is still open.
-
-For a funded bonding-curve sale, the current Creator signs `nominate-creator --creator <ID> --nominee <ID>`. Use `--cancel` in place of `--nominee` to clear the nomination. The nominee signs `accept-creator --nominee <ID>` in a separate transaction. Both commands need `--namespace`, `--factory-program-account`, `--launch-salt` and `--role-authority-program-path`. Use the trusted Role Authority binary at that path. See [ADR 0006](../adr/0006-namespaces-and-authority.md).
-
-`claim` pays the creator allocation when eligible. `withdraw` pays manual proceeds and can take several transactions for a bonding curve. If the sale has a saved adapter, use `graduate` even when the adapter shares are zero. Manual withdrawal cannot replace that route.
-
-`graduate` takes `--creator-hint` for the current holder and `--fee-payer` for the only signer. Use `--distribution` for a saved distribution adapter. Each call submits one transaction. After a successful receipt, the command reports the observed stage and whether another call is needed. The read does not show which transaction changed the stage. If the read cannot confirm progress, the result still reports `executed` and keeps the hash. Check the saved stage before you call again. A completed callback does not establish that DEX liquidity exists. See [ADR 0036](../adr/0036-graduation-adapter-delivery.md).
+Run upstream private-route probes by hand in a separate checkout when you evaluate a candidate dependency. Leave the Launchpad pin unchanged and keep these probes out of CI. See the [private execution limits](private-participation.md#evidence-still-required).
 
 ## CLI sale creation, reads and public write results
 
-`create-sale` requires `--engine bonding-curve`, `--engine fixed-price` or `--engine weighted`. Use an existing namespace and deployed program account IDs. Pass `--engine-program-account` for each engine and `--namespace-program-account` for fixed-price and weighted sales. `create-sale --help` lists the engine inputs.
+Run `launchpad <command> --help` for flags. See the ADRs for [role handover](../adr/0006-namespaces-and-authority.md), [ending rules](../adr/0025-sale-closing.md) and [payouts](../adr/0020-settlement-and-graduation.md). Creator pause and namespace freeze are separate controls. Use `graduate` when a sale has a saved adapter, even when its shares are zero. Check the saved stage before repeating a successful graduation call.
 
-For fixed-price creation, pass `--start-now` or `--start-at` with a Unix second and the price ratio in smallest units. For weighted creation, pass `--start-at`, `--end-timestamp`, the collateral seed and both weight endpoints on the `10^18` scale. The program checks chain time. See [fixed-price setup](../adr/0032-fixed-price-lbp-setup.md) and [weighted time and weight bounds](../adr/0026-lbp-clock-and-poke.md).
+This example uses a disposable local namespace, deployed programs, funded test accounts and a trusted Factory binary. Set the variables to values from that environment. Use a fresh 32-byte hex sale salt.
 
-Buys are open by default. To make a [sale allowlist](allowlist-proof.md), run `build-allowlist` with a JSON array of approved public trading addresses and the same sale identity as `create-sale`. Pass the bundle to `create-sale --allowlist-bundle` and reuse it on retries. Use `--allowlist-root` for a root made elsewhere. Keep the roster and bundle private. Send each member only their own proof through a private channel.
+```sh
+launchpad --json create-sale --engine bonding-curve --trade-mode buy-and-sell \
+  --namespace "$NAMESPACE" --launch-salt "$SALT" --creator "$CREATOR" \
+  --factory-program-account "$FACTORY_ACCOUNT" --factory-program-path "$FACTORY_ELF" \
+  --engine-program-account "$CURVE_PROGRAM_ACCOUNT" --collateral-definition "$COLLATERAL" \
+  --name "Example" --uri ipfs://example --sale-reserve 800 --creator-allocation 50 \
+  --virtual-token-reserve 2000 --virtual-collateral-reserve 100
+```
 
-Creation checks that setup finished and the pool is funded. The success result includes `pool`. Give that address to participants. A matching retry needs the current creator's signing key. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry.
+Set `POOL` to the `pool` address in the successful result. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry. See [allowlist setup](allowlist-proof.md) for restricted buys.
 
 ### Deployment profile
 
@@ -116,38 +99,19 @@ Fixed-price and weighted sales share the `lbp` engine. For that entry, set `prog
 ### Quote, trade and read sale terms
 
 ```sh
-launchpad price --pool "$POOL" --collateral 256
-launchpad buy --pool "$POOL" --collateral 256 --min-tokens 395
-launchpad sell --pool "$POOL" --tokens 100 --min-collateral 40
 launchpad sale-info --pool "$POOL"
+launchpad price --pool "$POOL" --tokens 100 --slippage-bps 100
+# Set CAP to the maximum spend from the quote before you run this command.
+launchpad buy --pool "$POOL" --tokens 100 --max-collateral "$CAP"
 ```
 
-Use `buy --tokens 400 --max-collateral 258` to fix the number of launch tokens to receive. Use `sell --collateral 40 --max-tokens 100` to fix the collateral to receive after both fees. Use `price --sell --collateral 40` to quote that sell. Sells require `BuyAndSell`.
+A quote does not reserve a price. Pass the approved maximum spend or minimum receipt as an absolute limit when you trade later. If you pass `--slippage-bps` to `buy` or `sell` instead, the CLI applies it to a fresh quote. Review the trade and limit before approval. See [ADR 0017](../adr/0017-quotes-and-slippage.md) for the limit rules. A saved sale state does not prove that trading is open. See [allowlist membership](allowlist-proof.md#participant-membership-file) for buys that require a proof.
 
-`sale-info` reads saved terms and setup progress. It does not estimate whether trading is open. For setup before the pool exists, use the explicit sale identity: `--namespace`, `--engine`, `--launch-salt`, `--collateral-definition` and the deployment accounts. See `sale-info --help`.
+In Rust, use `TradeClient::prepare` to quote and build a trade for review, then `PreparedTrade::submit` to send it once with the reviewed limit. For a separate `TradeClient::quote`, take the approved amount from its `bound` field and pass it as `TradeLimit::Absolute` for the same pool and order when you prepare the trade. Use the same node for review and submission.
 
-In Rust, bind the read transport and trusted deployments once with `TradeClient::new(&transport, &deployments)`. Call `client.quote(pool, trade).await?` or `client.prepare(pool, trade, participant).await?`. After review, submit with `prepared.submit(&wallet).await?` against the same node. Use `TradeRequest` for a custom limit and `TradeParticipant` for an allowlisted buy.
+The CLI prints `signed tx_hash=<hash>` to stderr before each public send. This is a signed hash, not a receipt. With `--json`, stdout still contains one result. `executed` requires a successful receipt. `pending` exits with code `3`, retains the hash, and stops later writes.
 
-Weighted quotes and previews show the saved chain second used for pricing. The program checks the inclusion window separately. `price` does not need a membership file.
-
-For an allowlisted sale, use the existing wallet to prepare a public trading address before the creator sets the allowlist:
-
-```sh
-wallet account new public --label member-a
-wallet account id --account-id member-a
-```
-
-Share only the base58 public address with the creator. Keep your keys, recovery data, private funding IDs and private return IDs to yourself.
-
-When you receive your [membership file](allowlist-proof.md#participant-membership-file), keep it in private storage. For either `buy` form, add `--membership-file <PATH>`. Use the approved address as `default_participant` or pass it with `--participant`. Use the wallet that controls that address. You can reuse the file for later buys. Omit it for open buys and sells. The CLI reads the supplied file for that command and does not keep a copy or print the proof.
-
-`buy` and `sell` preview the limit on standard error and ask for approval. For scripts, pass `--yes` to skip the prompt. A decline reports `cancelled` and exits `1` without sending. See [ADR 0017](../adr/0017-quotes-and-slippage.md) for limit options and the default.
-
-Before each public send, the CLI prints `signed tx_hash=<hash>` to stderr. This is the hash of the signed transaction. It does not show that the node received it. With `--json`, stdout still contains one result.
-
-A public write reports `executed` only after a successful receipt. An already-complete command can report `no_change`. Both exit `0`. Preparation failure, rejection before send and a reverted receipt exit `1`. Invalid command arguments exit `2`. A write with an unknown outcome reports `pending` and exits `3`. It includes the hash even if the node did not reply. A pending stage stops later writes. The result keeps hashes of earlier steps with successful receipts.
-
-Before you replace a pending transaction, run `launchpad tx-status <hash>` against the same configured node. It checks one hash without opening a signing wallet or sending a transaction. It reports `executed` (exit `0`), `reverted` (exit `1`), `included` when the block is known but execution is unknown (exit `3`), or `unknown` (exit `3`). An unknown result does not show that the transaction was never sent. The command does not verify base-chain finality.
+Before replacing a pending transaction, run `launchpad tx-status <hash>` against the same configured node. It submits nothing and needs no signing wallet. `included` or `unknown` does not establish execution or failure. This command does not verify base-chain finality.
 
 ## CI
 
@@ -193,12 +157,11 @@ Each replacement must switch client/program interfaces together, remove supersed
 - [ ] <a id="upstream-authority"></a> Replace the [vendored LEZ authority slot](../../third-party/lez-authority/README.md) when upstream supports the selected LEZ revision and the signed role tests pass. Preserve Launchpad's role rules in [ADR 0006](../adr/0006-namespaces-and-authority.md).
 - [ ] <a id="upstream-framework"></a> Replace temporary conversion/generation helpers where supported LEZ/SPEL helpers fit. Keep useful repository build, pin, IDL and verification commands; a full framework is not required.
 - [ ] <a id="upstream-wallet"></a> Integrate compatible wallet/provider and module interfaces under [ADR 0029](../adr/0029-wallet-integration.md). Use platform network-fee handling; missing support is a platform dependency, not grounds for a replacement wallet or fee mechanism. Finish package loading and backend smoke checks without replacing the existing shells.
-- [x] <a id="release-check"></a> Select the stable LEZ v0.4.1 release and verify its dependency pins, generated artifacts and node-free execution.
 - [ ] <a id="deferred-evidence"></a> Complete deferred service integration, real proofs, live verification and focused guest gaps listed above. Use host tests for routine work; do not require a full network. Full private-route completion remains separate work under [ADR 0018](../adr/0018-private-participation.md).
 
 ## Distribution adapter checks
 
-The handler is in `crates/distribution-adapter/`. The guest is `methods/guest/src/bin/distribution_adapter.rs`. It registers as `DISTRIBUTION_ADAPTER_ELF` in the methods crate. `distribution_fault_adapter` and `distribution_fault_token` are test fixtures; do not deploy them. The SDK owns configuration validation, previews and transaction account declarations.
+Do not deploy `distribution_fault_adapter` or `distribution_fault_token`. They are test guests. See [ADR 0036](../adr/0036-graduation-adapter-delivery.md) for the adapter rules and `launchpad distribution --help` for commands.
 
 After you select the [local build settings](#build-contexts), run:
 
@@ -207,18 +170,8 @@ cargo +1.98.1 test -p distribution-adapter --locked
 cargo +1.98.1 test -p launchpad-client --test distribution --locked
 ```
 
-The [full execution check](#manual-full-checks) runs distribution against the real factory, pool, Role Authority, Token, and ATA guests. It swaps test guests to inject and repair faults in disposable state. This does not verify live adapter replacement.
-
-The CLI accepts `distribution encode --file rules.json` and `distribution preview --file rules.json --launch-balance 101 --collateral-balance 11` without a wallet or namespace. These commands check structure and percentages only. JSON uses `version: 1` and the two rule lists; each rule has `destination` as a base58 string and `bps` as an integer. Preview balances are explicit inputs and are estimates until execution.
-
-For distribution sale creation, use `create-sale --distribution-configuration rules.json` with `--graduation-hook-program-id` and both graduation percentages. This option replaces `--graduation-hook-configuration`. Before it opens the wallet or submits creation, the CLI checks the recipients against custody for the selected namespace, factory deployment, adapter deployment and launch salt. SDK callers use `distribution::hook` and place its result in the typed sale inputs. Raw opaque configuration does not perform this sale-specific check.
-
-Use `distribution initialize` with the adapter deployment, factory deployment, launch salt, sale kind and fee payer in the selected namespace. It reads configuration from the factory. Use `graduate --distribution` to admit saved recipient accounts for any supported sale. Use `distribution remaining` with the same identity after graduation. Run `--help` for exact flags.
+The [full execution check](#manual-full-checks) covers distribution against the Factory, pool, Role Authority, Token, and ATA guests. Its fault fixtures do not verify live adapter replacement.
 
 ## Graduation reserve checks
 
-Creation accepts `graduation_reserve` for each sale type. CLI creation uses `--graduation-reserve`, with zero as the default. Status output includes the saved reserve. The reserve remains in the existing mint custody after allocation. It does not enter the pool or change prices. ADR 0020 owns the [reserve rules](../adr/0020-settlement-and-graduation.md#graduation-reserve).
-
-The distribution execution tests also cover reserve setup, sellout, manual payouts, surplus, pricing isolation and callback rollback. Rebuild guests and clients after a wire change. Recreate disposable local state.
-
-All sale types use the live namespace fee and can set `per_block_token_limit`. CLI creation uses `--per-block-token-limit` in the smallest launch-token units. Capped buys require a canonical block-ID reply and an exact following-block inclusion window. The LBP launch-state format is version 8. Recreate local sale state and rebuild guests and clients after the wire changes. Private-route proof validity and live inclusion success remain unverified.
+The distribution execution tests also cover reserve setup, sellout, manual payouts, surplus, pricing isolation and callback rollback. See [ADR 0020](../adr/0020-settlement-and-graduation.md#graduation-reserve) for the reserve and [ADR 0021](../adr/0021-modes-and-open-limits.md#limits-and-open-work) for the optional per-block buy limit.

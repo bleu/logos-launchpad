@@ -16,7 +16,7 @@ Curve creator transfers move all remaining creator rights, including allocation 
 
 Namespace administrator transfer preserves the fee rate and treasury. Renunciation is terminal and has no fee, active-pool or freeze guard. Transfer and renunciation preserve the separate emergency role.
 
-Fee-rate and treasury updates are separate explicit operations. Each preserves the other setting and administrator. Neither transfers administration. See the [namespace contract](../product/namespace-fee-contract.md).
+Fee-rate and treasury updates are separate explicit operations. Each preserves the other setting and administrator. Neither transfers administration. See the [roles in the product brief](../product/prd.md#users-and-interfaces).
 
 ## Reason and limits
 

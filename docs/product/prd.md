@@ -14,7 +14,8 @@ The admin app handles namespace administration. The configured-sales app handles
 
 | Actor | Goal | Rule |
 | --- | --- | --- |
-| Namespace administrator | Set the fee rate and treasury; manage administration | Administration does not grant creator rights ([0006](../adr/0006-namespaces-and-authority.md)) |
+| Namespace administrator | Set the fee rate and treasury in separate operations; manage administration | Each sale keeps its creation namespace. Administration does not grant creator rights ([0006](../adr/0006-namespaces-and-authority.md)) |
+| Emergency authority | Freeze or unfreeze swaps in a namespace | Separate from creator pause and namespace administration ([0028](../adr/0028-token-custody-and-freeze.md)) |
 | Creator | Configure and fund a sale | Immutable typed inputs and shared setup policies; separate pricing and custody ([0031](../adr/0031-shared-launch-factory.md)) |
 | Participant | Inspect, quote and trade | A fresh quote does not reserve a price. Use an explicit slippage limit; sell only when the trade mode permits ([0017](../adr/0017-quotes-and-slippage.md), [0021](../adr/0021-modes-and-open-limits.md)) |
 | Participant | Use a sale allowlist | Prove membership and control of an approved public trader. Wallet preparation and private execution remain pending ([allowlist design](../architecture/allowlist-proof.md)) |
@@ -28,22 +29,25 @@ The admin app handles namespace administration. The configured-sales app handles
 
 | Rule | Fixed-price sale | Bonding-curve sale | Weighted sale |
 | --- | --- | --- | --- |
-| Price | Positive exact ratio in smallest units | Constant product with virtual reserves and real-reserve limits | Balances and scheduled weights |
-| Buy forms | Exact input or exact output | Exact input or exact output | Exact input or exact output |
+| Pricing and backing | [Exact ratio in smallest units](../adr/0032-fixed-price-lbp-setup.md); [recorded collateral starts at zero](../adr/0033-fixed-price-lbp-recorded-collateral.md) | [Virtual reserves set prices; real reserves back payouts](../adr/0009-curve-arithmetic.md) | [Creator funds a collateral seed](../adr/0030-lbp-pricing-collateral.md); balances and [scheduled weights](../adr/0026-lbp-clock-and-poke.md) set prices |
 | Ending policy | `Scheduled`, `Depletion` or `Either` | `Scheduled`, `Depletion` or `Either` | `Scheduled` or `Either`; schedule end required |
-| Purchase limit per block | Optional | Optional | Optional |
-| Overview | [Fixed-price and weighted sales](lbp-contract.md) | [Bonding-curve sale](curve-contract.md) | [Fixed-price and weighted sales](lbp-contract.md) |
 
-All three factory engines support `BuyOnly` or `BuyAndSell`. Where sells are permitted, the programs accept either a fixed launch-token debit or a fixed net collateral receipt with a launch-token cap. See [trade modes](../adr/0021-modes-and-open-limits.md) and [client scope and trade limits](../adr/0017-quotes-and-slippage.md). Namespace fees use collateral buy input or sell output. Selected depletion is final; `Scheduled` waits for its end even when inventory is empty. See [fees](../adr/0015-fee-accounting.md) and [ending rules](../adr/0025-sale-closing.md).
+One [creator-signed transaction](../adr/0031-shared-launch-factory.md#shared-setup) creates and funds a fresh sale. The [graduation reserve `R`](../adr/0020-settlement-and-graduation.md#graduation-reserve) stays outside trading. Donations do not increase payout rights.
 
-See the architecture [creation and private-purchase sequences](../architecture/sequence-diagrams/README.md) for flows. Fee collection can run before settlement. A sale does not need a final trade to reach its scheduled end.
+All three sale types support exact-input and exact-output buys. `BuyAndSell` also enables both sell forms. Creators can set an optional [aggregate buy limit per block](../adr/0021-modes-and-open-limits.md#limits-and-open-work). Each capped buy is valid for one block only. This constrains the planned private route. See [trade modes](../adr/0021-modes-and-open-limits.md#sale-modes) and [slippage](../adr/0017-quotes-and-slippage.md).
+
+All sales use the current namespace fee on collateral. Anyone can collect accrued fees for the current treasury before settlement. Retained sell fees stay in reserves or recorded proceeds. See [fee accounting](../adr/0015-fee-accounting.md) and [ending rules](../adr/0025-sale-closing.md).
+
+See the [creation and private-purchase sequences](../architecture/sequence-diagrams/README.md) for flows.
 
 ## Scope limits
 
-The QML apps and shared core remain status placeholders. Private routes return explicit unsupported errors. Normal weighted trades use the pinned upstream clock; [ADR 0026](../adr/0026-lbp-clock-and-poke.md#pricing-clock) states its limits. Weighted math is unaudited. See the [workspace guide](../architecture/workspace-guide.md#execution-and-evidence-limits) for current checks and evidence gaps; no project deployment is claimed.
+Six programs are installed on the LEZ v0.4.1 public testnet. Namespace setup, sale creation and trades on testnet remain unverified. There is no production deployment. See the [workspace guide](../architecture/workspace-guide.md#execution-and-evidence-limits) for evidence and limits.
+
+The QML apps and shared core remain status placeholders. Private routes return explicit unsupported errors. Normal weighted trades use the pinned upstream clock; [ADR 0026](../adr/0026-lbp-clock-and-poke.md#pricing-clock) states its limits. Weighted math is unaudited.
 
 Allowlists apply to buys in all three engines. Approval permits repeated buys without a purchase cap and does not prove human uniqueness. The wallet should prefer an unused approved address and warn before deliberate reuse. Fresh addresses do not guarantee unlinkability. See [ADR 0021](../adr/0021-modes-and-open-limits.md) and the [public execution evidence](../architecture/allowlist-proof.md#public-execution-evidence).
 
-Fixed-price and weighted sales support an optional per-block allocation ceiling. A capped buy is valid for one block only, which constrains the planned private route. Fixed-price and weighted-sale fee departures and deferral of the minimum curve duration still need external review. Wallet integration awaits LP-0021 under [ADR 0029](../adr/0029-wallet-integration.md). Privacy warnings are required before approval; acknowledgement frequency remains undecided.
+The [proposal review register](proposal-departures.md) lists departures that still need Logos review. Wallet integration awaits LP-0021 under [ADR 0029](../adr/0029-wallet-integration.md). Privacy warnings are required before approval; acknowledgement frequency remains undecided.
 
 Use the existing indexer and explorer; a separate indexer and derived analytics view are outside scope. See [verification boundaries](../adr/0022-verification-boundaries.md) and [repository layout](../architecture/repository-layout.md).

@@ -19,7 +19,9 @@ Before the creator locks the list:
 3. The creator adds all three to the fixed list and delivers their membership data through a protected channel.
 4. Alex keeps the membership files in private storage. Alex uses the file for the address selected in the wallet.
 
-See the [wallet commands](workspace-guide.md#cli-sale-creation-reads-and-public-write-results) to prepare a public address. After membership delivery, Alex needs no per-purchase approval or service from the creator.
+For each public address, run `wallet account new public --label member-a` and `wallet account id --account-id member-a` with a distinct label. After membership delivery, Alex needs no per-purchase approval from the creator.
+
+Use `launchpad build-allowlist` with the sale identity and a JSON array of approved addresses. Pass its output to `create-sale --allowlist-bundle` and reuse it on retries. Keep the roster and bundle private. Send each member only their own proof.
 
 ## Participant membership file
 
