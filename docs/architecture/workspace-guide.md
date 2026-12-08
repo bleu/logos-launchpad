@@ -163,7 +163,7 @@ The [sale tests](../../methods/tests/actor_sale.rs) and [signed SDK tests](../..
 
 The contract tests cover trades, fee collection, settlement, graduation, distribution and [allowlisted buys](../../methods/tests/actor_sale/allowlist.rs). They check payouts to first-use treasury and distribution ATAs. The old Token guest and its state format are not used. Replacing a guest to inject a test fault does not establish live adapter replacement.
 
-The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) use a scripted transport to check that only the current administrator signs and that a descriptor mismatch prevents submission. They do not establish live CLI-to-sequencer transfer.
+The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) check that the current administrator signs the nomination and the nominee signs acceptance. They also check that the SDK stops before submission if the nominee's key is missing or the Role Authority image does not match. These tests use a scripted transport.
 
 Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. The sale tests check nested calls during pending graduation. They do not cover an adapter that never sends its graduation reply. Adapter size and cost remain unverified. Private routes remain unsupported. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
 
