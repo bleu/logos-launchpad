@@ -5,49 +5,11 @@ use lee_core::account::Actor;
 use crate::curve::factory_pool_addresses;
 use crate::{
     ClientError, ExactInputTradeTerms, ExactOutputTradeTerms, build_buy_invocation,
-    build_buy_with_collateral_invocation, build_sell_invocation, prepare_buy_invocation,
-    prepare_buy_with_collateral_invocation, prepare_sell_invocation, quote_buy,
+    build_buy_with_collateral_invocation, build_sell_invocation, quote_buy,
     quote_buy_with_collateral, quote_sell,
 };
 
 use super::fixtures::{CURVE_PROGRAM_ID, pool_snapshot, sale};
-
-#[test]
-fn exact_output_purchase_preparation_keeps_membership_and_price_limits() {
-    let (pool, config) = pool_snapshot();
-    let membership = curve_core::MembershipPath {
-        index: 3,
-        salt: [7; 32],
-        siblings: [[8; 32]; 17],
-    };
-    let call = prepare_buy_invocation(
-        sale(),
-        AccountId::new([9; 32]),
-        &pool,
-        &config,
-        ExactOutputTradeTerms {
-            amount_out: 200,
-            max_amount_in: 25,
-        },
-        Some(membership.clone()),
-        1,
-        None,
-    )
-    .unwrap();
-    let curve_core::Message::Execute { instruction, .. } = call.instruction else {
-        panic!("signed purchase");
-    };
-    assert_eq!(
-        *instruction,
-        curve_core::Message::SwapExactOutput {
-            amount_out: 200,
-            max_amount_in: 25,
-            token_in: sale().collateral_definition,
-            membership: Some(membership),
-            now: 1,
-        }
-    );
-}
 
 #[test]
 fn exact_output_buy_uses_collateral_input_and_typed_participant_limits() {
@@ -136,85 +98,6 @@ fn sell_uses_launch_token_input_and_typed_participant_limits() {
     assert!(
         matches!(*instruction, curve_core::Message::SwapExactInput { amount_in: 25, min_amount_out: 10, token_in, membership: None, now: 0 } if token_in == factory_pool_addresses(sale()).token_definition)
     );
-}
-
-#[test]
-fn collateral_purchase_preparation_keeps_membership_and_price_limits() {
-    let (pool, config) = pool_snapshot();
-    let membership = curve_core::MembershipPath {
-        index: 0x01020304,
-        salt: [7; 32],
-        siblings: [[8; 32]; 17],
-    };
-    let call = prepare_buy_with_collateral_invocation(
-        sale(),
-        AccountId::new([9; 32]),
-        &pool,
-        &config,
-        ExactInputTradeTerms {
-            amount_in: 25,
-            min_amount_out: 200,
-        },
-        Some(membership.clone()),
-        1,
-        None,
-    )
-    .unwrap();
-    let curve_core::Message::Execute { instruction, .. } = call.instruction else {
-        panic!("signed purchase");
-    };
-    assert_eq!(
-        *instruction,
-        curve_core::Message::SwapExactInput {
-            amount_in: 25,
-            min_amount_out: 200,
-            token_in: sale().collateral_definition,
-            membership: Some(membership),
-            now: 1,
-        }
-    );
-}
-
-#[test]
-fn collateral_purchase_preparation_rejects_output_below_participant_floor() {
-    let (pool, config) = pool_snapshot();
-    assert!(matches!(
-        prepare_buy_with_collateral_invocation(
-            sale(),
-            AccountId::new([9; 32]),
-            &pool,
-            &config,
-            ExactInputTradeTerms {
-                amount_in: 25,
-                min_amount_out: 201
-            },
-            None,
-            1,
-            None,
-        ),
-        Err(ClientError::QuoteBuyWithCollateral(
-            pool::SwapError::SlippageExceeded
-        ))
-    ));
-}
-
-#[test]
-fn sale_preparation_rejects_output_below_participant_floor() {
-    let (pool, config) = pool_snapshot();
-    assert!(matches!(
-        prepare_sell_invocation(
-            sale(),
-            AccountId::new([9; 32]),
-            &pool,
-            &config,
-            ExactInputTradeTerms {
-                amount_in: 250,
-                min_amount_out: 21
-            },
-            1
-        ),
-        Err(ClientError::QuoteSell(pool::SwapError::SlippageExceeded))
-    ));
 }
 
 #[test]

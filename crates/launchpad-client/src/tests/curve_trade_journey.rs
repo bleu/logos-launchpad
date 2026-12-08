@@ -720,6 +720,45 @@ async fn exact_input_sell_limits_the_net_receipt_after_both_fees() {
 }
 
 #[tokio::test]
+async fn exact_input_preparation_rejects_receipts_below_the_approved_floor() {
+    let transport = trade_fixture();
+    let client = trade_client(&transport);
+    let participant = AccountId::new([60; 32]);
+    let buy = client
+        .prepare(
+            pool_address(),
+            TradeRequest {
+                trade: Trade::BuyExactInput { collateral: 256 },
+                limit: Some(TradeLimit::Absolute(401)),
+            },
+            participant,
+        )
+        .await;
+    assert!(matches!(
+        buy,
+        Err(ClientError::QuoteBuyWithCollateral(
+            pool::SwapError::SlippageExceeded
+        ))
+    ));
+
+    let sell = client
+        .prepare(
+            pool_address(),
+            TradeRequest {
+                trade: Trade::SellExactInput { tokens: 100 },
+                limit: Some(TradeLimit::Absolute(44)),
+            },
+            participant,
+        )
+        .await;
+    assert!(matches!(
+        sell,
+        Err(ClientError::QuoteSell(pool::SwapError::SlippageExceeded))
+    ));
+    assert_eq!(transport.sent_count(), 0);
+}
+
+#[tokio::test]
 async fn preparation_rechecks_a_buy_cap_after_a_fee_change() {
     let transport = trade_fixture();
     let client = trade_client(&transport);
@@ -798,15 +837,32 @@ async fn prepared_buy_sends_the_reviewed_cap_once_after_a_fee_change() {
     );
     let home = tempfile::tempdir().unwrap();
     let (wallet, participant) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
-    let prepared = trade_client(wallet.client())
+    let client = trade_client(wallet.client());
+    let trade = Trade::BuyExactOutput { tokens: 400 };
+    let quote = client.quote(pool_address(), trade).await.unwrap();
+    let TradeBound::MaxInput(approved_cap) = quote.bound else {
+        panic!("an exact-output buy must cap the spend");
+    };
+    assert_eq!(quote.amounts.amount_in, 256);
+    assert_eq!(approved_cap, 258);
+
+    transport.save_live(
+        namespace_config_actor(),
+        borsh::to_vec(&config_with_fee(300)).unwrap(),
+    );
+    let prepared = client
         .prepare(
             pool_address(),
-            Trade::BuyExactOutput { tokens: 400 },
+            TradeRequest {
+                trade,
+                limit: Some(TradeLimit::Absolute(approved_cap)),
+            },
             participant,
         )
         .await
         .unwrap();
-    assert_eq!(prepared.quote().bound, TradeBound::MaxInput(258));
+    assert_eq!(prepared.quote().amounts.amount_in, 258);
+    assert_eq!(prepared.quote().bound, TradeBound::MaxInput(approved_cap));
 
     transport.save_live(
         namespace_config_actor(),
@@ -827,8 +883,8 @@ async fn prepared_buy_sends_the_reviewed_cap_once_after_a_fee_change() {
         *instruction,
         curve_core::Message::SwapExactOutput {
             amount_out: 400,
-            max_amount_in: 258,
+            max_amount_in,
             ..
-        }
+        } if max_amount_in == approved_cap
     ));
 }
