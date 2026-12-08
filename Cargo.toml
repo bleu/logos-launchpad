@@ -11,7 +11,6 @@ members = [
     "crates/lbp-core",
     "crates/launchpad-client",
     "crates/pool",
-    "crates/private-flow-core",
     "crates/sale-policy",
     "cli",
 ]
@@ -24,7 +23,6 @@ default-members = [
     "crates/integer-math",
     "crates/lbp-core",
     "crates/pool",
-    "crates/private-flow-core",
     "crates/sale-policy",
 ]
 exclude = [
@@ -65,7 +63,6 @@ factory-core = { path = "crates/factory-core" }
 distribution-adapter = { path = "crates/distribution-adapter" }
 lbp-core = { path = "crates/lbp-core" }
 launchpad-client = { path = "crates/launchpad-client" }
-private-flow-core = { path = "crates/private-flow-core" }
 
 eyre = "0.6"
 thiserror = "2"
