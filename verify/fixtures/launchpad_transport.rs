@@ -30,6 +30,7 @@ pub const TEST_ZONE: [u8; 32] = [7; 32];
 #[derive(Clone, Default)]
 pub struct FixtureTransport {
     accounts: BTreeMap<AccountId, Account>,
+    account_reads: Arc<Mutex<HashMap<AccountId, usize>>>,
     writes: Arc<Mutex<Writes>>,
     transaction_lookup_fails: bool,
     transaction_lookup_override: Option<HashType>,
@@ -140,6 +141,16 @@ impl FixtureTransport {
     #[allow(dead_code)]
     pub fn fail_zone_lookup(&mut self) {
         self.zone_lookup_fails = true;
+    }
+
+    #[allow(dead_code)]
+    pub fn account_read_count(&self, id: AccountId) -> usize {
+        self.account_reads
+            .lock()
+            .unwrap()
+            .get(&id)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn sent_count(&self) -> usize {
@@ -348,6 +359,7 @@ impl WalletSequencerClient for FixtureTransport {
     }
 
     async fn get_account(&self, id: AccountId) -> Result<Option<Account>, Self::Error> {
+        *self.account_reads.lock().unwrap().entry(id).or_default() += 1;
         let mut account = self.accounts.get(&id).cloned();
         if let Some(states) = self.writes.lock().unwrap().committed_actor_states.get(&id) {
             let account = account.get_or_insert_with(Account::default);
