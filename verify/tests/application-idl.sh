@@ -26,10 +26,8 @@ assert set(compat['modules']) == {'authority'}
 factory = schema['modules']['factory']
 creation = next(message for message in factory['Message']['variants'] if message['name'] == 'CreateFactoryPool')
 assert 'creator' in {field['name'] for field in creation['fields']}
-assert 'creator_nft_definition' not in {field['name'] for field in creation['fields']}
 state_fields = {field['name'] for field in factory['FactoryState']['fields']}
 assert 'creator_role_id' in state_fields
-assert not {'creator_nft_definition', 'creator_commitment'} & state_fields
 authority_messages = compat['modules']['authority']['Message']['variants']
 by_name = {message['name']: message for message in authority_messages}
 for name, tag, fields in [

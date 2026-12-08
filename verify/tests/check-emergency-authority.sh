@@ -57,7 +57,7 @@ default_authority() {
 valid_authority() {
   local fixture output
   fixture="$(< "$root/crates/curve-core/tests/fixtures/emergency-authority.hex")"
-  output="$(CURVE_EMERGENCY_AUTHORITY="$fixture" cargo test -p curve-core --test namespace_admin namespace_signer_creates_its_config_without_an_authority_nft --locked -- --exact 2>&1)"
+  output="$(CURVE_EMERGENCY_AUTHORITY="$fixture" cargo test -p curve-core --test namespace_admin namespace_signer_creates_its_config_and_admin_role --locked -- --exact 2>&1)"
   printf '%s\n' "$output"
   [[ "$output" == *'1 passed; 0 failed;'* ]] || {
     printf 'valid-authority: expected one actor test to pass\n' >&2

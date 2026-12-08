@@ -331,13 +331,9 @@ fn curve_creation_queues_the_namespace_read_before_its_continuations() {
 }
 
 #[test]
-fn curve_creation_wire_rejects_the_removed_creator_nft_argument() {
+fn curve_creation_rejects_trailing_bytes() {
     let mut input = creation();
-    let legacy_argument = [43; 32];
-    input.message.splice(
-        input.message.len() - 8..input.message.len() - 8,
-        legacy_argument,
-    );
+    input.message.push(0);
     assert!(matches!(handle(&input), Err(Error::InvalidMessage)));
 }
 

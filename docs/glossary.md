@@ -54,7 +54,6 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | App placement | Which mini-app presents a flow. The admin app presents namespace administration only, while the configured-sales app presents creator and participant flows. Placement does not change authority. |
 | `AccountId` | An account identifier used by LEZ. |
 | Role authority | Permission state held separately for each role. See [role rules](adr/0006-namespaces-and-authority.md) for transfer and renunciation. |
-| Authority NFT / NFT master | The legacy PoC role mechanism: a unique token whose holder could act. Launchpad role checks now use separate role authority. |
 | Token definition / mint authority | The token's defining record, and authority to create or manage that token definition when platform rules allow it. |
 | Custody / vault | Control of tokens, and an account that holds tokens for a program or sale. |
 | ATA | Associated token account: an account derived for an owner and token definition. |

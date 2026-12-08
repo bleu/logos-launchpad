@@ -9,7 +9,6 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Namespace | Independent launchpad identity with an `AccountId` administrator, protocol fee rate and treasury. Sales stay bound to their creation namespace. |
 | Namespace state | Logical administration and configuration state for one namespace. It does not select a registry, physical schema or cross-factory account owner. Its data-format version does not expose role-authority data. |
 | Role authority | Separate authority state for a namespace administrator or sale creator. Shared authority code does not share permissions. |
-| Authority NFT | Legacy PoC role mechanism. Launchpad roles use role authority instead. |
 | Emergency authority | Namespace role that controls swap freeze. |
 | Treasury | Current namespace destination for collected protocol fees. |
 | Fixed-price sale | Sale with a positive exact price in collateral and launch-token smallest units. |

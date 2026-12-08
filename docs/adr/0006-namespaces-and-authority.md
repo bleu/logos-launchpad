@@ -6,7 +6,7 @@ Status: Accepted; actor compatibility and execution limits remain.
 
 Use permissionless namespaces with stable identities. Bind each sale to its creation namespace. Keep namespace-scoped derivation and isolated ATA custody. Namespace state is logical configuration; this decision does not select a registry, shared physical schema or cross-factory account owner.
 
-Use separate role actors from `lez-compat-core::authority` for each namespace administrator and each sale creator. Each role actor uses the [vendored Admin Authority slot](../../third-party/lez-authority/README.md). Launchpad keeps its own role addresses and callbacks. Do not use Authority NFTs or a global administrator PDA. Namespace administration grants no creator rights. The factory controls each curve pool and its reserves. There is no transferable pool owner role.
+Use separate role actors from `lez-compat-core::authority` for each namespace administrator and each sale creator. Each role actor uses the [vendored Admin Authority slot](../../third-party/lez-authority/README.md). Launchpad keeps its own role addresses and callbacks. Do not use a global administrator PDA. Namespace administration grants no creator rights. The factory controls each curve pool and its reserves. There is no transferable pool owner role.
 
 Initialize each role with its creation signer. The signer must consent in the creation transaction. Leave no public claim window. Keep authority data behind its API; do not decode private role bytes or store a second administrator field. Readonly namespace data exposes a format version, not role bytes.
 

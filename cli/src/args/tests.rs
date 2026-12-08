@@ -8,14 +8,6 @@ const PUBLIC: &str = "11111111111111111111111111111111";
 const PRIVATE: &str = "Private/11111111111111111111111111111111";
 
 #[test]
-fn legacy_nft_authority_commands_are_not_available() {
-    for command in ["create-authority", "transfer-authority"] {
-        let error = Cli::try_parse_from(["launchpad", command]).unwrap_err();
-        assert_eq!(error.kind(), ErrorKind::InvalidSubcommand);
-    }
-}
-
-#[test]
 fn private_creator_lifecycle_is_rejected_before_wallet_access() {
     let salt = "11".repeat(32);
     for command in ["pause-sale", "resume-sale", "withdraw", "claim"] {

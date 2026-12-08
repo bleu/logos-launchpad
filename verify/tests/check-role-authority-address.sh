@@ -10,7 +10,7 @@ check_destination() {
   local expected="$1"
   shift
   EXPECTED_LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT="$expected" cargo test -p curve-core --locked "$@" \
-    --test namespace_admin namespace_signer_creates_its_config_without_an_authority_nft -- --exact
+    --test namespace_admin namespace_signer_creates_its_config_and_admin_role -- --exact
 }
 
 check_invalid() {

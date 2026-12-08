@@ -88,7 +88,7 @@ fn bootstrap_namespace() -> (ActorState, ActorState) {
 }
 
 #[test]
-fn namespace_signer_creates_its_config_without_an_authority_nft() {
+fn namespace_signer_creates_its_config_and_admin_role() {
     let (config, role_state) = bootstrap_namespace();
     let state = Config::decode(&config).unwrap();
     assert_eq!(state.protocol_fee_bps, 500);
