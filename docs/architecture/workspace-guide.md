@@ -20,7 +20,7 @@ export CURVE_EMERGENCY_AUTHORITY="$(< crates/curve-core/tests/fixtures/emergency
 
 The built guest contains that selection; transaction callers cannot replace it. See [ADR 0028](../adr/0028-token-custody-and-freeze.md).
 
-Application builds require separate `LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT` and `LAUNCHPAD_ATA_PROGRAM_ACCOUNT` pins. For a manual local build, run `source verify/token-ata-fixtures.env`. Curve and LBP guest builds also require `LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT`. Use nonzero 64-digit hex account addresses with no prefix. For deployment, use the actual program accounts and check the loader headers against the expected images. See [local deployment checks](local-node-checks.md#select-a-factory-header-before-building).
+Application builds require separate `LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT` and `LAUNCHPAD_ATA_PROGRAM_ACCOUNT` pins. For a manual local build, run `source verify/token-ata-fixtures.env`. Curve and LBP guest builds also require `LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT`. Use nonzero 64-digit hex account addresses with no prefix. Use the actual program accounts for [public deployment](public-testnet-deploy.md#deployment-stages). The [local namespace check](local-node-checks.md#configure-a-namespace) uses the Factory test address.
 
 | Workspace | Contents | Command from the repository root |
 | --- | --- | --- |

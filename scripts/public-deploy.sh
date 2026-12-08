@@ -48,7 +48,7 @@ unset RISC0_DEV_MODE
 
 state="$root/.local/launchpad"
 config="$state/public-deploy.json"
-[ -f "$config" ] || fail 'create .local/launchpad/public-deploy.json first (see docs/architecture/local-node-checks.md)'
+[ -f "$config" ] || fail 'create .local/launchpad/public-deploy.json first (see docs/architecture/public-testnet-deploy.md)'
 lock="$state/public-deploy.lock"
 mkdir "$lock" 2>/dev/null || fail "deployment lock is held: $lock"
 draft=''

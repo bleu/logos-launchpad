@@ -4,7 +4,7 @@ Public setup, trading, controls, fee collection, settlement and graduation use t
 
 ## Public testnet program instances
 
-The [public deploy script](local-node-checks.md#deploy-a-guest-to-a-public-testnet) installs six programs in two stages. Each box in the two deploy groups is one instance. Arrows point from the caller to the program it calls.
+The [public deploy script](public-testnet-deploy.md#deployment-stages) installs six programs in two stages. Each box in the two deploy groups is one instance. Arrows point from the caller to the program it calls.
 
 ```mermaid
 flowchart TB
