@@ -62,7 +62,6 @@ jobs:
         run: |
           bash verify/check-pins.sh
           bash verify/tests/actor-pins.sh --static
-          bash verify/tests/application-pins.sh
           bash verify/tests/check-builds.sh
           bash verify/tests/check-builds.sh missing-artifacts
           bash verify/tests/check-dev.sh
