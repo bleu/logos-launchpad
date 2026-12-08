@@ -7,17 +7,17 @@ use lez_compat_core::authority::Message;
 
 lee_core::actor_entrypoint!(raw handle);
 
-const AUTHORITY: AccountId = AccountId::new([
-    94, 144, 155, 106, 14, 146, 62, 120, 135, 16, 55, 144, 76, 89, 251, 81, 15, 154, 235, 51, 72,
-    22, 124, 218, 6, 52, 198, 24, 253, 158, 192, 243,
-]);
-
 fn handle(input: &ReceiveInput) -> Response {
-    let [mode, request @ ..] = input.message.as_slice() else {
+    let (authority, request) = input
+        .message
+        .split_first_chunk::<32>()
+        .expect("missing Role Authority account");
+    let authority = AccountId::new(*authority);
+    let [mode, request @ ..] = request else {
         panic!("missing owner fixture mode");
     };
     if *mode == 2 {
-        let seat = Actor::new(input.receiver.account_id, AUTHORITY);
+        let seat = Actor::new(input.receiver.account_id, authority);
         assert!(input.grants.contains(&seat), "relay needs the seat grant");
         return Response::keep_state().send(raw_call(seat, request).with_grants([seat]));
     }
@@ -27,7 +27,7 @@ fn handle(input: &ReceiveInput) -> Response {
     );
     let seed = PdaSeed::new(*input.receiver.account_id.value());
     let pda = AccountId::for_public_pda(&input.receiver.program_account_id, &seed);
-    let seat = Actor::new(pda, AUTHORITY);
+    let seat = Actor::new(pda, authority);
     match (*mode, request) {
         (0, request) => forward(input, seat, seed, request),
         (1, [grant @ (0 | 1), message @ ..]) => {
@@ -69,7 +69,7 @@ fn forward(input: &ReceiveInput, seat: Actor, seed: PdaSeed, request: &[u8]) -> 
             .with_pda_seeds([seed])
             .with_grants(
                 co_signer
-                    .map(|account| Actor::new(account, AUTHORITY))
+                    .map(|account| Actor::new(account, seat.program_account_id))
                     .filter(|actor| input.grants.contains(actor)),
             ),
     )

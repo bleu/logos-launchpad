@@ -46,7 +46,7 @@ fn program_controlled_admin_accepts_and_hands_off_to_a_signing_key() {
                 $state,
                 controller_actor,
                 declare(&actors, &[controller_actor]),
-                $request,
+                (AUTHORITY, $request),
                 &[&controller],
                 vec![lee::PublicAccountEvidence::Pda {
                     program: OWNER,
@@ -60,7 +60,10 @@ fn program_controlled_admin_accepts_and_hands_off_to_a_signing_key() {
         owner_call!(state, (1_u8, grant, message))
     };
     let relay_call = |state: &mut V03State, message: &authority::Message| {
-        owner_call!(state, (0_u8, RELAY, None::<AccountId>, 2_u8, message))
+        owner_call!(
+            state,
+            (0_u8, RELAY, None::<AccountId>, AUTHORITY, 2_u8, message)
+        )
     };
     let nomination = authority::Message::Nominate {
         role,
@@ -106,7 +109,7 @@ fn program_controlled_admin_accepts_and_hands_off_to_a_signing_key() {
                 state,
                 controller_actor,
                 declare(&actors, &[]),
-                forward_fee(250),
+                (AUTHORITY, forward_fee(250)),
                 &[],
                 vec![controller.evidence()],
                 1_000,
