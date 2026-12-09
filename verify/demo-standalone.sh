@@ -47,11 +47,21 @@ build() {
   CARGO_TARGET_DIR="$cache/$target" cargo +"$ACTOR_RUST_VERSION" build --locked "$@"
 }
 
+cached_executable() {
+  [[ -f "$1" && ! -L "$1" && -s "$1" && -x "$1" ]]
+}
+
 printf 'Launchpad revision=%s LEZ revision=%s\n' "$(git rev-parse HEAD)" "$ACTOR_LEZ_REV"
 printf 'Rust=%s RISC0=%s guest Rust=%s\n' "$ACTOR_RUST_VERSION" "$ACTOR_RISC0_VERSION" "$ACTOR_GUEST_RUST_VERSION"
-build lez --manifest-path "$lez/Cargo.toml" -p sequencer_service -p wallet --features sequencer_service/standalone
 node="$cache/lez/debug/sequencer_service"
 wallet="$cache/lez/debug/wallet"
+if [[ "${GITHUB_ACTIONS:-}" == true && "${LEZ_STANDALONE_CACHE_HIT:-}" == true ]] &&
+  cached_executable "$node" && cached_executable "$wallet"; then
+  printf 'Using cached LEZ sequencer and wallet\n'
+else
+  printf 'Building LEZ sequencer and wallet\n'
+  build lez --manifest-path "$lez/Cargo.toml" -p sequencer_service -p wallet --features sequencer_service/standalone
+fi
 
 port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 endpoint="http://127.0.0.1:$port"
