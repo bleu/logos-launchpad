@@ -31,6 +31,8 @@ runs:
         printf '%s\n' "$HOME/.cargo/bin" "$tools/bin" >> "$GITHUB_PATH"
     - name: Install pinned guest toolchain
       shell: bash
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
       run: |
         source verify/build-tools.env
         rzup install rust "$RISC0_RUST_VERSION"
