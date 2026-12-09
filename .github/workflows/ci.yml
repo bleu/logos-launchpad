@@ -76,13 +76,15 @@ jobs:
 
   standalone-s2:
     name: Standalone LEZ S2 checks
-    needs: checks
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_DEV_DEBUG: 0
+      LEZ_STANDALONE_BINARIES: |
+        target/standalone/lez/debug/sequencer_service
+        target/standalone/lez/debug/wallet
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -95,19 +97,35 @@ jobs:
           source verify/actor-tools.env
           [[ "$ACTOR_LEZ_REV" =~ ^[a-f0-9]{40}$ ]]
           printf 'revision=%s\n' "$ACTOR_LEZ_REV" >> "$GITHUB_OUTPUT"
+          printf 'runner-image=%s\n' "${ImageVersion:-}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: logos-blockchain/logos-execution-zone
           ref: ${{ steps.lez-pin.outputs.revision }}
           path: target/ci-lez
           persist-credentials: false
+      - name: Restore standalone LEZ binaries
+        id: lez-cache
+        if: steps.lez-pin.outputs.runner-image != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.LEZ_STANDALONE_BINARIES }}
+          key: >-
+            lez-standalone-${{ runner.os }}-${{ runner.arch }}-ubuntu24-${{ steps.lez-pin.outputs.runner-image }}-${{ steps.lez-pin.outputs.revision }}-${{ hashFiles('verify/actor-tools.env', 'verify/build-tools.env', 'verify/demo-standalone.sh', '.github/actions/setup-actor-tools/action.yml', '.github/workflows/ci.yml') }}
       - name: Run standalone checks
         env:
           LEZ_SRC: ${{ github.workspace }}/target/ci-lez
+          LEZ_STANDALONE_CACHE_HIT: ${{ steps.lez-cache.outputs.cache-hit }}
           TMPDIR: ${{ runner.temp }}
         run: |
           df -h "$GITHUB_WORKSPACE"
           bash verify/demo-standalone.sh
+      - name: Save standalone LEZ binaries
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.lez-cache.outputs.cache-primary-key != '' && steps.lez-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.LEZ_STANDALONE_BINARIES }}
+          key: ${{ steps.lez-cache.outputs.cache-primary-key }}
       - name: Report runner disk use
         if: ${{ always() }}
         run: df -h "$GITHUB_WORKSPACE"

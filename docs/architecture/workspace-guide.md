@@ -117,7 +117,7 @@ Before replacing a pending transaction, run `launchpad tx-status <hash>` against
 
 ## CI
 
-[Root CI](../../.github/workflows/ci.yml) runs formatting, static pins, mock shell regressions and the light host tests on pushes to `main` and pull requests. The standalone job runs the [sale suite](local-node-checks.md) on a fresh LEZ node after the light checks. Full builds, client/CLI and IDL checks, guest parity and node-free execution still require `workflow_dispatch` with `full` enabled. Package installation, app smoke actions, public testnet integration, fuzz campaigns and real proofs remain separate checks.
+[Root CI](../../.github/workflows/ci.yml) runs formatting, static pins, mock shell regressions and the light host tests on pushes to `main` and pull requests. The standalone job runs the [sale suite](local-node-checks.md) on a fresh LEZ node alongside the light checks. Full builds, client/CLI and IDL checks, guest parity and node-free execution still require `workflow_dispatch` with `full` enabled. Package installation, app smoke actions, public testnet integration, fuzz campaigns and real proofs remain separate checks.
 
 ## Execution and evidence limits
 
