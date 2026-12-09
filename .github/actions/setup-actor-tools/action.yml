@@ -1,0 +1,45 @@
+name: Set up pinned actor tools
+description: Install pinned host and guest tools and cache Cargo dependencies
+runs:
+  using: composite
+  steps:
+    - name: Set up pinned actor Rust
+      shell: bash
+      run: |
+        source verify/actor-tools.env
+        rustup toolchain install "$ACTOR_RUST_VERSION" --profile minimal --component clippy
+    - name: Install host prerequisites
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang cmake libclang-dev libpcsclite-dev libssl-dev pkg-config python3-dev
+    - name: Cache Cargo dependencies
+      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'verify/actor-tools.env', '**/Cargo.lock') }}
+        restore-keys: |
+          cargo-${{ runner.os }}-${{ runner.arch }}-
+    - name: Install pinned guest installer
+      shell: bash
+      run: |
+        source verify/build-tools.env
+        tools="$RUNNER_TEMP/launchpad-tools"
+        cargo install rzup --version "$RZUP_VERSION" --locked --root "$tools"
+        printf '%s\n' "$HOME/.cargo/bin" "$tools/bin" >> "$GITHUB_PATH"
+    - name: Install pinned guest toolchain
+      shell: bash
+      run: |
+        source verify/build-tools.env
+        rzup install rust "$RISC0_RUST_VERSION"
+        rzup install cpp "$RISC0_CPP_VERSION"
+        rzup install r0vm "$RISC0_TOOLS_VERSION"
+        rzup default r0vm "$RISC0_TOOLS_VERSION"
+        rzup install cargo-risczero "$RISC0_TOOLS_VERSION"
+        for binary in r0vm cargo-risczero; do
+          executable="$(find "$HOME/.risc0/extensions" -type f -path "*/v$RISC0_TOOLS_VERSION-*/$binary" -print -quit)"
+          test -n "$executable"
+          dirname "$executable" >> "$GITHUB_PATH"
+        done

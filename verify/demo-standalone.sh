@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+set +x
+set -euo pipefail
+umask 077
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
+cd "$root"
+source verify/actor-tools.env
+
+fail() { printf 'demo-standalone: %s\n' "$1" >&2; exit 1; }
+[ "$#" = 0 ] || fail 'usage: LEZ_SRC=/path/to/lez bash verify/demo-standalone.sh'
+[ -n "${LEZ_SRC:-}" ] || fail "set LEZ_SRC to a checkout at $ACTOR_LEZ_REV"
+lez="$(cd "$LEZ_SRC" && pwd -P)" || fail 'cannot open LEZ_SRC'
+[ "$(git -C "$lez" rev-parse HEAD 2>/dev/null)" = "$ACTOR_LEZ_REV" ] || fail "LEZ_SRC must be at $ACTOR_LEZ_REV"
+git -C "$lez" diff --quiet HEAD -- || fail 'LEZ_SRC has changes to tracked files'
+for tool in curl jq python3; do command -v "$tool" >/dev/null || fail "missing required tool: $tool"; done
+bash verify/check-builds.sh --preflight
+
+scratch="$(mktemp -d "${TMPDIR:-/tmp}/launchpad-standalone.XXXXXXXX")"
+node_pid=''
+cleanup() {
+  local status=$?
+  if [ -n "$node_pid" ]; then
+    kill "$node_pid" 2>/dev/null || true
+    wait "$node_pid" 2>/dev/null || true
+  fi
+  if [ "$status" != 0 ] && [ -f "$scratch/node.log" ]; then
+    printf 'Standalone sequencer log:\n' >&2
+    tail -40 "$scratch/node.log" >&2
+  fi
+  rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cache="$root/target/standalone"
+export RISC0_BUILD_LOCKED=1 RISC0_DEV_MODE=1
+export RISC0_SERVER_PATH="${RISC0_SERVER_PATH:-$(command -v r0vm)}"
+export LEE_WALLET_HOME_DIR="$scratch/wallet" LEE_WALLET_PASSWORD='' SUPPRESS_VERBOSE_PRINTS=1
+export NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost
+export LAUNCHPAD_LOCAL_DATA="$scratch"
+mkdir "$LEE_WALLET_HOME_DIR"
+
+build() {
+  local target="$1"
+  shift
+  CARGO_TARGET_DIR="$cache/$target" cargo +"$ACTOR_RUST_VERSION" build --locked "$@"
+}
+
+printf 'Launchpad revision=%s LEZ revision=%s\n' "$(git rev-parse HEAD)" "$ACTOR_LEZ_REV"
+printf 'Rust=%s RISC0=%s guest Rust=%s\n' "$ACTOR_RUST_VERSION" "$ACTOR_RISC0_VERSION" "$ACTOR_GUEST_RUST_VERSION"
+build lez --manifest-path "$lez/Cargo.toml" -p sequencer_service -p wallet --features sequencer_service/standalone
+node="$cache/lez/debug/sequencer_service"
+wallet="$cache/lez/debug/wallet"
+
+port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+endpoint="http://127.0.0.1:$port"
+node_command=(env -i HOME="$HOME" PATH="$PATH" RUST_LOG=warn RISC0_DEV_MODE=1 RISC0_SERVER_PATH="$RISC0_SERVER_PATH" "$node")
+# Empty blocks advance the upstream clock during scheduled sales.
+jq '.block_create_timeout = "2s"' "$lez/lez/sequencer/service/networks/local.json" > "$scratch/local.json"
+"${node_command[@]}" setup "$scratch/node" --config "$scratch/local.json" \
+  --funding-public-key 2e03b2eff5a45478e7e79668d2a146cf2c5c7925bce927f2b1c67f2ab4fc0d26 --create-channel
+"${node_command[@]}" start "$scratch/node" --rpc-listen-address "127.0.0.1:$port" \
+  --metrics-listen-address 127.0.0.1:0 --gossip-listen-addr 127.0.0.1:0 > "$scratch/node.log" 2>&1 &
+node_pid=$!
+
+rpc() {
+  curl --noproxy '*' --max-time 2 -fsS "$endpoint" -H 'Content-Type: application/json' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\"}"
+}
+ready=0
+for ((attempt = 0; attempt < 60; attempt++)); do
+  kill -0 "$node_pid" 2>/dev/null || fail 'standalone sequencer exited during start'
+  if rpc getLastBlockId 2>/dev/null | jq -e '(.result | tonumber) >= 1' >/dev/null; then
+    ready=1
+    break
+  fi
+  sleep 1
+done
+[ "$ready" = 1 ] || fail 'standalone sequencer did not produce its first block'
+printf 'Standalone endpoint=%s zone=%s\n' "$endpoint" "$(rpc getZoneId | jq -ce '.result // error("missing zone ID")')"
+jq --arg url "$endpoint" '.sequencer.sequencer_addr = $url | .seq_poll_timeout = "1s"' \
+  "$lez/lez/wallet/configs/debug/wallet_config.json" > "$LEE_WALLET_HOME_DIR/wallet_config.json"
+
+import_key() {
+  local output account
+  # The wallet can print a recovery phrase during its first command.
+  output="$("$wallet" account import public --secret "$1" 2> "$scratch/wallet.log")" || fail 'test wallet import failed'
+  account="$(printf '%s\n' "$output" | awk '/^Imported public account Public\// {sub(/^.*Public\//, ""); print}')"
+  [[ "$account" =~ ^[1-9A-HJ-NP-Za-km-z]+$ ]] || fail 'test wallet did not return one public account'
+  printf '%s\n' "$account"
+}
+fixture_signer() { import_key "$(printf '%064x' "$1")"; }
+account_hex() {
+  python3 - "$1" <<'PY'
+import sys
+alphabet = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz'
+value = 0
+for char in sys.argv[1]:
+    value = value * 58 + alphabet.index(char)
+print(value.to_bytes(32, 'big').hex())
+PY
+}
+
+# The two funded keys are from the pinned LEZ local genesis fixture.
+payer="$(import_key 10a26a9aec7d34b82364eeae45c5294dbb0a764b000b94eeb9b58511dc487c4d)"
+treasury="$(import_key 717940b1cc55e5d6b2066dbf1d9a3f26f212f4db08d02388177fcfedd8a9be1b)"
+token="$(fixture_signer 1)"
+ata="$(fixture_signer 2)"
+authority="$(fixture_signer 3)"
+factory="$(fixture_signer 4)"
+curve="$(fixture_signer 5)"
+lbp="$(fixture_signer 6)"
+export LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT="$(account_hex "$token")"
+export LAUNCHPAD_ATA_PROGRAM_ACCOUNT="$(account_hex "$ata")"
+export LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT="$(account_hex "$authority")"
+export LAUNCHPAD_FACTORY_PROGRAM_ACCOUNT="$(account_hex "$factory")"
+export CURVE_EMERGENCY_AUTHORITY="$(account_hex "$treasury")"
+
+build vendor --release --manifest-path third-party/lez-programs/Cargo.toml -p token-methods -p ata-methods
+build compat --release --manifest-path packages/lez-compat/methods/Cargo.toml
+build methods --release --manifest-path methods/Cargo.toml --features standalone-test
+build cli -p launchpad-cli --features standalone-test --bin launchpad --example deploy_local_guest
+
+vendor_guests="$cache/vendor/riscv-guest"
+compat_guests="$cache/compat/riscv-guest/lez-compat-methods/lez-compat-guests"
+app_guests="$cache/methods/riscv-guest/launchpad_methods/launchpad_programs"
+guest_suffix=riscv32im-risc0-zkvm-elf/release
+token_bin="$vendor_guests/token-methods/token-guest/$guest_suffix/token.bin"
+ata_bin="$vendor_guests/ata-methods/ata-guest/$guest_suffix/ata.bin"
+authority_bin="$compat_guests/$guest_suffix/compat_authority.bin"
+factory_bin="$app_guests/$guest_suffix/factory.bin"
+curve_bin="$app_guests/$guest_suffix/curve.bin"
+lbp_bin="$app_guests/$guest_suffix/lbp.bin"
+deploy="$cache/cli/debug/examples/deploy_local_guest"
+
+install_guest() {
+  local name="$1" expected="$2" output="$scratch/$1.json"
+  shift 2
+  "$deploy" "$@" --payer "$payer" > "$scratch/$name.txt"
+  jq -Rse --arg guest "$name" --arg account "$expected" '
+    split("\n") as $lines
+    | [$lines[] | select(startswith("program_account=")) | ltrimstr("program_account=")] as $accounts
+    | [$lines[] | select(startswith("image_id=")) | ltrimstr("image_id=") | fromjson] as $images
+    | select($accounts == [$account] and ($images | length) == 1 and ($images[0] | type) == "array")
+    | {guest: $guest, program_account: $account, image_id: $images[0]}
+  ' "$scratch/$name.txt" > "$output" || fail "unexpected $name installation"
+  jq -c . "$output"
+}
+install_guest token "$token" "$token_bin" --kind token
+install_guest ata "$ata" "$ata_bin" --kind ata
+install_guest authority "$authority" "$authority_bin" --kind other --header "$authority"
+for guest in factory curve lbp; do
+  account="$guest"; binary="${guest}_bin"
+  install_guest "$guest" "${!account}" "${!binary}" --kind launchpad --header "${!account}" \
+    --token-guest "$token_bin" --ata-guest "$ata_bin" --authority-guest "$authority_bin"
+done
+
+jq -n --arg url "$endpoint" --arg factory "$factory" --slurpfile curve "$scratch/curve.json" \
+  --slurpfile lbp "$scratch/lbp.json" '{sequencer_url: $url, deployments: [
+  {factory: $factory, engine: {kind: "bonding-curve", program: $curve[0].program_account}, image_id: $curve[0].image_id},
+  {factory: $factory, engine: {kind: "lbp", program: $lbp[0].program_account, namespace_program: $curve[0].program_account}, image_id: $lbp[0].image_id}
+]}' > "$scratch/profile.json"
+
+export LAUNCHPAD_LOCAL_CREATOR="$(fixture_signer 11)" LAUNCHPAD_LOCAL_PARTICIPANT="$(fixture_signer 12)"
+export LAUNCHPAD_LOCAL_SUCCESSOR="$(fixture_signer 13)" LAUNCHPAD_LOCAL_NEXT_ADMIN="$(fixture_signer 14)"
+export LAUNCHPAD_LOCAL_COLLATERAL="$(fixture_signer 15)" LAUNCHPAD_LOCAL_INITIAL_HOLDING="$(fixture_signer 16)"
+export LAUNCHPAD_LOCAL_FACTORY_ELF="$factory_bin" LAUNCHPAD_LOCAL_FACTORY_ACCOUNT="$factory"
+export LAUNCHPAD_LOCAL_AUTHORITY_ELF="$authority_bin" LAUNCHPAD_LOCAL_LBP_ACCOUNT="$lbp"
+export LAUNCHPAD_LOCAL_NAMESPACE="$payer" LAUNCHPAD_LOCAL_TREASURY="$treasury"
+export LAUNCHPAD_LOCAL_CURVE_ELF="$curve_bin" LAUNCHPAD_LOCAL_CURVE_ACCOUNT="$curve"
+CARGO_TARGET_DIR="$cache/cli" cargo +"$ACTOR_RUST_VERSION" test --locked -p launchpad-cli --features standalone-test \
+  --test local_node demonstrate_sale_journeys_on_standalone_lez -- --ignored --nocapture --test-threads=1

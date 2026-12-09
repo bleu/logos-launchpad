@@ -9,6 +9,10 @@ use wallet::{
     program_facades::{CreditDelivery, native_token_transfer::NativeTokenTransfer},
 };
 
+#[path = "local_node/fee_rollback.rs"]
+mod fee_rollback;
+#[path = "local_node/journeys.rs"]
+mod journeys;
 #[path = "local_node/recording_client.rs"]
 mod recording_client;
 #[path = "local_node/wallet_config.rs"]
@@ -17,30 +21,40 @@ mod wallet_config;
 use recording_client::{RecordingClient, SavedTransaction};
 use wallet_config::{local_wallet_config, required};
 
+fn launchpad_command() -> Command {
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_launchpad"));
+    cli.arg("--json").env(wallet::SUPPRESS_VERBOSE_PRINTS, "1");
+    cli
+}
+
 fn launchpad(args: &[&str]) -> Result<Value> {
-    let output = Command::new(env!("CARGO_BIN_EXE_launchpad"))
-        .arg("--json")
-        .args(args)
-        .env(wallet::SUPPRESS_VERBOSE_PRINTS, "1")
-        .output()?;
+    println!(
+        "launchpad --json {}",
+        args.iter()
+            .map(|arg| format!("{arg:?}"))
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
+    let output = launchpad_command().args(args).output()?;
     let json: serde_json::Result<Value> = serde_json::from_slice(&output.stdout);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        let message = json
-            .as_ref()
-            .ok()
-            .and_then(|value| value["error"]["message"].as_str())
-            .unwrap_or(&stderr);
-        return Err(eyre!("launchpad {} failed: {message}", args[2]));
+        return Err(eyre!(
+            "launchpad exited {}: {}\n{stderr}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+        ));
     }
-    json.wrap_err("read Launchpad CLI JSON")
+    let json = json.wrap_err("read Launchpad CLI JSON")?;
+    println!("{json}");
+    Ok(json)
 }
 
 async fn check_receipt<C: WalletSequencerClient>(
     wallet: &WalletCore<C>,
     hash: HashType,
     success: bool,
-) -> Result<LeeTransaction> {
+) -> Result<(LeeTransaction, u64)> {
     let (transaction, block_id) =
         tokio::time::timeout(Duration::from_secs(60), wallet.poller().poll_tx(hash))
             .await
@@ -60,20 +74,31 @@ async fn check_receipt<C: WalletSequencerClient>(
         .get_block(block_id)
         .await?
         .ok_or_else(|| eyre!("missing inclusion block {block_id}"))?;
+    let position = block
+        .body
+        .transactions
+        .iter()
+        .position(|tx| tx.hash() == hash)
+        .ok_or_else(|| eyre!("inclusion block {block_id} does not contain {hash}"))?;
     ensure!(
-        block.body.transactions.iter().any(|tx| tx.hash() == hash),
-        "inclusion block {block_id} does not contain {hash}"
+        block.body.receipts.get(position) == Some(&receipt),
+        "inclusion block {block_id} has a different receipt for {hash}"
     );
+    let included_at = block.header.timestamp / 1_000;
     println!(
-        "hash={hash} included_in={block_id} execution_success={} standalone_status={:?}",
+        "hash={hash} included_in={block_id} included_at={included_at} execution_success={} standalone_status={:?}",
         receipt.success, block.bedrock_status
     );
-    Ok(transaction)
+    Ok((transaction, included_at))
 }
 
 #[tokio::test]
 #[ignore = "requires disposable standalone LEZ and deployed Launchpad guests"]
 async fn configure_namespace_on_standalone_lez() -> Result<()> {
+    configure_namespace().await
+}
+
+async fn configure_namespace() -> Result<()> {
     local_wallet_config()?;
     let namespace = required("LAUNCHPAD_LOCAL_NAMESPACE")?;
     let treasury = required("LAUNCHPAD_LOCAL_TREASURY")?;
@@ -173,7 +198,7 @@ async fn wallet_recovers_a_saved_public_transfer_by_hash() -> Result<()> {
 
     let saved = SavedTransaction::read(&path)?;
     assert_eq!(saved.hash, admitted_hash);
-    let included = check_receipt(&wallet, saved.hash, true).await?;
+    let (included, _) = check_receipt(&wallet, saved.hash, true).await?;
     ensure!(
         included.public_call().is_some(),
         "expected a public transfer"
