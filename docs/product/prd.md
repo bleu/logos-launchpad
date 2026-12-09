@@ -40,17 +40,20 @@ All sales use the current namespace fee on collateral. Anyone can collect accrue
 
 See the [creation and private-purchase sequences](../architecture/sequence-diagrams/README.md) for flows.
 
-## RFP-015 mini-app acceptance criteria
+## Mini-app acceptance criteria
 
-These checks define the expected public flows for the bonding-curve launchpad. They do not report test results. See the [private trade acceptance scenarios](../architecture/private-participation.md#acceptance-scenarios) for the private route.
+These checks define the expected public flows for all three sale types in the same two mini-apps. See the [private trade acceptance scenarios](../architecture/private-participation.md#acceptance-scenarios) for the private route.
 
 | App and flow | Pass condition |
 | --- | --- |
 | Admin: create and select a namespace | A signer can create a namespace without permission from another namespace. Selecting it shows its fee rate and treasury. Changing the selection shows the settings for the new namespace. |
 | Admin: update fees or treasury | The current administrator can change either setting without changing the other. A signer who only administers a different namespace cannot change either setting and sees why the action failed. |
 | Admin: hand over or renounce administration | The current administrator keeps control until the nominee accepts. After acceptance, only the new administrator can change settings. After renunciation, no account can use the former administrator role. |
-| Configured sales: create a bonding-curve sale | The creator can review the allocation, price inputs and sale policies before approval. Successful creation funds the sale inventory in the configured namespace. The graduation reserve is separate and cannot be bought. |
-| Configured sales: quote and trade | Before approval, the participant sees quoted input and output, fees, the current price, price impact, and the maximum input or minimum receipt. The app submits the approved limit. If the required input exceeds the maximum or the receipt falls below the minimum, the trade fails. The app reports why and does not retry automatically. A `BuyOnly` sale does not offer a sell action. |
+| Configured sales: create a sale | The creator can review the allocation, pricing inputs and sale policies before approval. Successful creation funds the sale inventory in the configured namespace. The graduation reserve is separate and cannot be bought. |
+| Configured sales: set up pricing | A bonding-curve sale requires virtual reserves. A fixed-price sale requires a positive price. A weighted sale requires a collateral seed, start and end weights, and an explicit start with a later end. An invalid price or weight schedule prevents creation, and the app shows which input to correct. |
+| Configured sales: check quotes | A bonding-curve quote uses the current virtual reserves. A fixed-price quote uses the saved price and shows fees separately. A new weighted quote uses current pricing balances and the scheduled weight for the pricing second from the LEZ clock. It does not require a separate weight checkpoint. |
+| Configured sales: approve a trade | Before approval, the participant sees quoted input and output, fees, the current price, price impact, and the maximum input or minimum receipt. The app submits the approved limit. If the required input exceeds the maximum or the receipt falls below the minimum, the trade fails. The app reports why and does not retry automatically. A `BuyOnly` sale does not offer a sell action. |
+| Configured sales: buy on an allowlisted sale | An approved public trading account can buy with its matching membership proof when the other trade checks pass. A missing proof or one for a different account or sale does not permit a buy. Before approval, the app shows that the trading address and its proof are public. |
 | Configured sales: manage and settle | The current creator can pause and resume trades if the sale permits pause. Settlement is unavailable before the saved ending condition. After that condition, the creator can settle manually if there is no adapter. If there is an adapter, the app offers the saved graduation route without a manual bypass. |
 | Configured sales: inspect and collect fees | The app shows the accrued fees for each sale. Any caller can collect them for one sale or several sales in the configured namespace. The fees go to the current treasury. Collecting again with no new accrual makes no second payment. |
 | Configured sales: browse sales and history | The app shows its configured namespace and its fee rate and treasury. Listings and purchase history include only that namespace. Stale listings do not override current trade or settlement rules. |
