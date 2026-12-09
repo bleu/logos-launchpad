@@ -2,6 +2,18 @@
 
 Run these checks from the Launchpad root in a separate Bash shell. Use a disposable LEZ v0.4.1 node and wallet on loopback. Do not use real funds or log wallet keys, recovery phrases, or signed transactions.
 
+## Run the sale check
+
+Install the [pinned tools](workspace-guide.md#build-contexts), `curl`, `jq`, and Python 3. Point `LEZ_SRC` at a clean checkout of `ACTOR_LEZ_REV` in [`verify/actor-tools.env`](../../verify/actor-tools.env).
+
+```sh
+LEZ_SRC=/path/to/lez bash verify/demo-standalone.sh
+```
+
+The command uses a fresh standalone node and test wallet. It reuses builds in `target/standalone/` and removes the node data and wallet when it exits. The CLI runs bonding-curve, fixed-price, and weighted sales through funding, trades, and manual settlement. The suite checks competing buys and failed trades against execution receipts and on-node balances. It also checks role changes, fee collection and rollback, and recovery from a lost sale creation reply.
+
+The [standalone job in Rust CI](../../.github/workflows/ci.yml) runs the same command. For individual wallet and namespace checks, use the manual steps below.
+
 ## Start the node
 
 Set up the [pinned tools and emergency-authority fixture](workspace-guide.md#build-contexts). Set `LEZ_SRC` to a separate LEZ checkout at `ACTOR_LEZ_REV` in [`verify/actor-tools.env`](../../verify/actor-tools.env). If port 3040 is in use, choose a free port and use it in the commands and wallet config below.

@@ -53,7 +53,7 @@ Root handlers accept `ReceiveInput` and return `Result<Response, Error>`. Guests
 
 Application, SDK and CLI timestamps use Unix seconds. Programs convert stored bounds to LEZ milliseconds with checked arithmetic. Response validity windows enforce start-inclusive, end-exclusive inclusion-block time. Saved clock data cannot enforce the current block's deadline. See [sale closing](../adr/0025-sale-closing.md).
 
-Run the [standalone LEZ checks](local-node-checks.md) to configure a namespace through the CLI and check Rust wallet recovery. These tests need a disposable node and are ignored by ordinary test runs.
+Run the [standalone LEZ checks](local-node-checks.md) for sale creation, trades, settlement, and recovery through the CLI and Rust SDK. These integration tests need a disposable node and wallet. Ordinary Cargo test runs ignore them.
 
 Run upstream private-route probes by hand in a separate checkout when you evaluate a candidate dependency. Leave the Launchpad pin unchanged and keep these probes out of CI. See the [private execution limits](private-participation.md#evidence-still-required).
 
@@ -115,7 +115,7 @@ Before replacing a pending transaction, run `launchpad tx-status <hash>` against
 
 ## CI
 
-[Root CI](../../.github/workflows/ci.yml) runs formatting, static pins, mock shell regressions and the light host tests on pushes and pull requests. Full builds, client/CLI and IDL checks, guest parity and node-free execution run only through `workflow_dispatch` with `full` enabled. The full job is manual for now. Package installation, app smoke actions, live service integration, fuzz campaigns and real proofs remain separate checks.
+[Root CI](../../.github/workflows/ci.yml) runs formatting, static pins, mock shell regressions and the light host tests on pushes to `main` and pull requests. The standalone job runs the [sale suite](local-node-checks.md) on a fresh LEZ node after the light checks. Full builds, client/CLI and IDL checks, guest parity and node-free execution still require `workflow_dispatch` with `full` enabled. Package installation, app smoke actions, public testnet integration, fuzz campaigns and real proofs remain separate checks.
 
 ## Execution and evidence limits
 
@@ -131,7 +131,7 @@ The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs
 
 Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. The sale tests check nested calls during pending graduation. They do not cover an adapter that never sends its graduation reply. Adapter size and cost remain unverified. Private routes remain unsupported. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
 
-Ordinary post-close settlement has local execution coverage. The separate delayed-settlement scope item remains unresolved. SDK and CLI tests for public creation and trades use scripted node replies. The live CLI-to-sequencer paths remain unverified.
+The standalone suite checks public creation, trades, and post-close settlement against a disposable sequencer. Its receipts do not prove base-chain finality. The separate delayed-settlement scope item remains unresolved.
 
 For stable release image IDs, the build script requires `/tmp/logos-launchpad-release/source` with `--release`. Build paths can change guest binaries and IDs; cross-OS identity remains unverified. See [verification boundaries](../adr/0022-verification-boundaries.md).
 
