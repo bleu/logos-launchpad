@@ -65,7 +65,9 @@ Start at the leaf. At each level, the low bit of the current index selects wheth
 
 ## Earlier measurements
 
-The [standalone verifier benchmark](https://github.com/bleu/logos-launchpad/blob/b17de27db81bf2f0acbae891580c8d230c9f56db/packages/eligibility-proof-lite/README.md#measured-results) measures local verification cost. It does not measure pool buys, native private proofs or live latency.
+The [SHA-256 and Poseidon comparison](https://github.com/bleu/logos-launchpad/blob/767360b88a410a67afd1be9ddceffa3b6529d4b1/docs/research/lbp-eligibility-proof.md#L68-L84) used a depth-17 tree with 100,000 approved addresses. It measured tree construction and complete membership-check executions in the earlier RISC Zero guest. The guest cycle counts include the full membership check rather than individual hash calls.
+
+The [standalone verifier benchmark](https://github.com/bleu/logos-launchpad/blob/b17de27db81bf2f0acbae891580c8d230c9f56db/packages/eligibility-proof-lite/README.md#measured-results) measured local verification cost for the selected SHA-256 public verifier. Neither benchmark measures current pool buys, native private proofs or live latency.
 
 ## Purchase authorization
 
