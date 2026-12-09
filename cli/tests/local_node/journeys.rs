@@ -17,6 +17,8 @@ mod sales;
 
 use sales::{Engine, Journey, Sale, Trade};
 
+const NAMESPACE_FEE_BPS: u16 = 125;
+
 #[tokio::test]
 #[ignore = "requires the disposable standalone fixture from verify/demo-standalone.sh"]
 async fn demonstrate_sale_journeys_on_standalone_lez() -> Result<()> {
@@ -27,7 +29,7 @@ async fn demonstrate_sale_journeys_on_standalone_lez() -> Result<()> {
     assert_eq!(seeded.participant_collateral, 100_000);
     assert_eq!(seeded.creator_collateral, 100_000);
 
-    journey.update_namespace_fee(125).await?;
+    journey.update_namespace_fee(NAMESPACE_FEE_BPS).await?;
     // Guest simulation and CLI startup can take longer on shared runners.
     let end = journey.now().await? + 360;
     let weighted = journey.create(Engine::Weighted, end).await?;
