@@ -192,6 +192,7 @@ fn fixed_factory_env_with_sell_fee_and_policy(
         sell_fee_bps,
         graduation_policy,
         0,
+        curve_core::EarlyClosePolicy::Disabled,
     )
 }
 
@@ -206,6 +207,7 @@ pub(super) fn fixed_factory_env_with_reserve(
     sell_fee_bps: u16,
     graduation_policy: factory_core::GraduationPolicy,
     graduation_reserve: u128,
+    early_close_policy: curve_core::EarlyClosePolicy,
 ) -> FixedFactoryEnv {
     let key = PublicAccountSecret::new([23; 32]);
     let creator = public_account_id(&key);
@@ -289,6 +291,7 @@ pub(super) fn fixed_factory_env_with_reserve(
                 per_block_token_limit: None,
                 buy_policy: policy.clone(),
                 pause_policy,
+                early_close_policy,
                 ending_policy,
                 trade_mode,
                 sell_fee_bps,
@@ -336,9 +339,14 @@ pub(super) fn fixed_factory_env_with_reserve(
     );
     assert_eq!(stored.buy_policy, policy);
     assert_eq!(stored.ending_policy, ending_policy);
+    assert_eq!(stored.early_close_policy, early_close_policy);
     assert_eq!(stored.sell_fee_bps, sell_fee_bps);
     let sale = fixed_pool(&state, pool);
     assert!(sale.funded);
+    assert_eq!(
+        sale.early_close,
+        lbp_core::EarlyCloseControl::new(early_close_policy)
+    );
     assert_eq!(sale.factory_owner, factory);
     assert_eq!(sale.factory_program_id, FACTORY);
     assert_eq!(

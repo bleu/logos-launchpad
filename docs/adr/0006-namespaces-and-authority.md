@@ -12,7 +12,7 @@ Initialize each role with its creation signer. The signer must consent in the cr
 
 Use the [original LEZ two-step handover](https://github.com/mmlado/lez-authority/blob/07194421bc8d1c09ac641275878808a57245bb9d/lez-admin-authority/README.md#two-step-handover) for the namespace administrator and every sale creator. The current holder nominates an address and keeps all rights until the nominee accepts. The holder can replace the nomination or cancel it with the zero address. A signing-key nominee signs its own acceptance. A program-derived address (PDA) accepts through its deriving program, with a runtime seed grant. Handover does not change the role address.
 
-Curve creator transfers move all remaining creator rights, including allocation and manual settlement after a valid ending. Transfer does not change the sale terms or custody. The creator cannot close the sale early or withdraw pool reserves directly. The curve creator role cannot renounce because lifecycle operations such as settlement need an authorized caller.
+A creator handover transfers all remaining creator rights, including [early close](0025-sale-closing.md#creator-early-close) if the sale permits it, allocation claims and manual settlement. Transfer does not change the sale terms or custody. The creator cannot withdraw pool reserves directly. The curve creator role cannot renounce because lifecycle operations such as settlement need an authorized caller.
 
 Namespace administrator transfer preserves the fee rate and treasury. Renunciation is terminal and has no fee, active-pool or freeze guard. Transfer and renunciation preserve the separate emergency role.
 

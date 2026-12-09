@@ -105,6 +105,7 @@ pub(super) fn prepare(
                 per_block_token_limit: state.per_block_token_limit,
                 buy_policy: state.buy_policy.clone(),
                 pause_policy: state.pause_policy,
+                early_close_policy: state.early_close_policy,
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
                 sell_fee_bps: state.sell_fee_bps,
@@ -133,6 +134,7 @@ pub(super) fn prepare(
                 per_block_token_limit: state.per_block_token_limit,
                 buy_policy: state.buy_policy.clone(),
                 pause_policy: state.pause_policy,
+                early_close_policy: state.early_close_policy,
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
                 sell_fee_bps: state.sell_fee_bps,
@@ -181,6 +183,7 @@ pub(super) fn validate_completion(
     }
     if pool.buy_policy != state.buy_policy
         || pool.trade_control.policy() != state.pause_policy
+        || pool.early_close != curve_core::EarlyCloseControl::new(state.early_close_policy)
         || pool.funded
         || pool.settlement_progress != SettlementProgress::Unselected
         || pool.mode != state.mode.pool_mode()

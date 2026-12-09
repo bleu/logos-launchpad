@@ -152,6 +152,7 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
             | Command::UnfreezeNamespace(_)
             | Command::PauseSale(_)
             | Command::ResumeSale(_)
+            | Command::CloseSale(_)
             | Command::NominateCreator(_)
             | Command::AcceptCreator(_)
             | Command::Claim(_)
@@ -335,6 +336,9 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::ResumeSale(args) => {
             lifecycle::set_sale_paused(require_namespace()?, args, false, open_wallet).await?
+        }
+        Command::CloseSale(args) => {
+            lifecycle::close_sale(require_namespace()?, args, open_wallet).await?
         }
         Command::NominateCreator(args) => {
             lifecycle::creator_handover(

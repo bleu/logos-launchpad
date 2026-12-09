@@ -552,13 +552,24 @@ impl Pool {
     }
 
     pub fn close_pool(&mut self, now: u64) -> Result<(), CloseError> {
-        self.validate_policy()
-            .map_err(|_| CloseError::InvalidPolicy)?;
-        if self.effective_lifecycle(now) != PoolLifecycle::Open {
+        self.close(Some(now)).map(|_| ())
+    }
+
+    /// Persist closure. The caller must enforce the returned inclusion bounds.
+    pub fn close_for_inclusion(&mut self) -> Result<TimeBounds, CloseError> {
+        self.close(None)
+    }
+
+    fn close(&mut self, now: Option<u64>) -> Result<TimeBounds, CloseError> {
+        let bounds = self.trade_bounds().map_err(|error| match error {
+            SwapError::Closed => CloseError::AlreadyClosed,
+            _ => CloseError::InvalidPolicy,
+        })?;
+        if now.is_some_and(|now| !bounds.contains(now)) {
             return Err(CloseError::AlreadyClosed);
         }
         self.lifecycle = PoolLifecycle::Closed;
-        Ok(())
+        Ok(bounds)
     }
 
     pub fn withdraw_reserves(&mut self, now: u64) -> Result<(u128, u128), WithdrawError> {

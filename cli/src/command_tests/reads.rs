@@ -141,13 +141,14 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
             None::<u128>,
             BuyPolicy::Open,
             PausePolicy::Disabled,
+            curve_core::EarlyClosePolicy::Disabled,
             ending,
             TradeMode::BuyOnly,
             0_u16,
             None::<factory_core::GraduationHook>,
             GraduationPolicy::default(),
             format,
-            8_u16,
+            9_u16,
         ),
         (
             factory_core::compute_creator_role_pda(namespace, factory_program, SALT),
@@ -221,8 +222,10 @@ async fn sale_info_shows_funded_pool_observations_without_a_trading_estimate() {
     let (actor, mut state) = lbp_state(false);
     state.creation_stage = factory_core::LbpCreationStage::Complete;
     state.pause_policy = PausePolicy::AuthorityControlled;
+    state.early_close_policy = launchpad_client::EarlyClosePolicy::CreatorControlled;
     let mut pool = lbp_sale::funded_pool(actor, &state);
     pool.trade_control.set_paused(true).unwrap();
+    pool.early_close.exercise().unwrap();
     pool.closure_observed = true;
     pool.settlement_progress = lbp_core::SettlementProgress::ManualComplete;
     let mut transport = FixtureTransport::default();
@@ -290,12 +293,14 @@ async fn sale_info_shows_funded_pool_observations_without_a_trading_estimate() {
         assert_eq!(view["terms"]["namespace"], state.namespace.to_string());
         assert_eq!(view["terms"]["pool"], state.pool_id.to_string());
         assert_eq!(view["setup_stage"], "complete");
+        assert_eq!(view["terms"]["early_close_policy"], "CreatorControlled");
         assert_eq!(view["settlement_progress"], "unselected");
         assert_eq!(
             view["pool_observation"],
             serde_json::json!({
                 "funded": true,
                 "paused": true,
+                "early_close_exercised": true,
                 "closure_observed": true,
                 "settlement_progress": "manual_complete",
             })

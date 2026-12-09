@@ -106,6 +106,8 @@ pub enum ClientError {
     InvalidTradeTime,
     #[error("pool swaps are paused")]
     PoolPaused,
+    #[error("sale was closed early by the creator")]
+    SaleClosedEarly,
     #[error("cannot quote purchase: {0}")]
     #[strum(serialize = "quote_buy")]
     QuoteBuy(#[source] pool::SwapError),

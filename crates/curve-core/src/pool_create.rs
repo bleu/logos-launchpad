@@ -28,6 +28,7 @@ pub fn begin(
     let Message::CreatePool {
         ref buy_policy,
         pause_policy,
+        early_close_policy,
         ending_policy,
         sell_fee_bps,
         per_block_token_limit,
@@ -91,6 +92,7 @@ pub fn begin(
     let state = PoolAccount {
         buy_policy: buy_policy.clone(),
         trade_control: crate::TradeControl::new(pause_policy),
+        early_close: crate::EarlyCloseControl::new(early_close_policy),
         allowed_input_token: side(allowed_input_token)?,
         funded: false,
         closure_observed: false,
@@ -177,6 +179,7 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
     }
     let Message::CreatePool {
         pause_policy,
+        early_close_policy,
         ending_policy,
         sell_fee_bps,
         per_block_token_limit,
@@ -188,6 +191,7 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
         return Err(Error::InvalidMessage);
     };
     if pending.state.trade_control.policy() != pause_policy
+        || pending.state.early_close != crate::EarlyCloseControl::new(early_close_policy)
         || pending.state.pool.ending_policy != ending_policy
         || pending.state.pool.sell_fee_bps != sell_fee_bps
         || pending.state.block_allocation.limit != per_block_token_limit

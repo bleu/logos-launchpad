@@ -22,6 +22,7 @@ pub(super) fn creation() -> CreateSaleRequest {
     CreateSaleRequest {
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: curve_core::PausePolicy::Disabled,
+        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Depletion,
         trade_mode: factory_core::TradeMode::BuyAndSell,
         sell_fee_bps: 0,
@@ -46,6 +47,7 @@ pub(super) fn pool_snapshot() -> (curve_core::PoolAccount, curve_core::Config) {
     let pool = curve_core::PoolAccount {
         buy_policy: curve_core::BuyPolicy::Open,
         trade_control: curve_core::TradeControl::Unrestricted,
+        early_close: curve_core::EarlyCloseControl::Disabled,
         allowed_input_token: None,
         funded: true,
         closure_observed: false,
@@ -96,6 +98,7 @@ pub(super) fn valid_factory_state(sale: FactorySale) -> FactoryState {
     }
     field!(curve_core::BuyPolicy::Open);
     field!(curve_core::PausePolicy::Disabled);
+    field!(curve_core::EarlyClosePolicy::Disabled);
     field!(curve_core::EndingPolicy::Depletion);
     field!(factory_core::TradeMode::BuyAndSell);
     field!(0u16);
@@ -147,6 +150,7 @@ pub(super) fn matching_factory_pool(state: &FactoryState) -> curve_core::PoolAcc
     pool.pool.sell_fee_bps = state.sell_fee_bps;
     pool.pool.ending_policy = state.ending_policy;
     pool.pool.close_timestamp = state.end_timestamp;
+    pool.early_close = curve_core::EarlyCloseControl::new(state.early_close_policy);
     pool.pool.close_on_depletion = match state.ending_policy {
         curve_core::EndingPolicy::Scheduled => None,
         _ => Some(pool::TokenSide::Token0),
@@ -193,6 +197,7 @@ pub(super) fn fixed_creation() -> factory_core::FixedPriceInputs {
             root: [42; 32],
         }),
         pause_policy: curve_core::PausePolicy::Disabled,
+        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Either,
         trade_mode: TradeMode::BuyOnly,
         sell_fee_bps: 0,
@@ -226,6 +231,7 @@ pub(super) fn weighted_creation() -> factory_core::WeightedInputs {
         per_block_token_limit: None,
         buy_policy: fixed.buy_policy,
         pause_policy: curve_core::PausePolicy::AuthorityControlled,
+        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: TradeMode::BuyOnly,
         sell_fee_bps: 0,
@@ -263,6 +269,7 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     field!(None::<u128>);
     field!(curve_core::BuyPolicy::Open);
     field!(curve_core::PausePolicy::Disabled);
+    field!(curve_core::EarlyClosePolicy::Disabled);
     field!(if weighted {
         curve_core::EndingPolicy::Scheduled
     } else {
@@ -276,7 +283,7 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     }));
     field!(GraduationPolicy::default());
     field!(if weighted { *b"LZWGLAUN" } else { *b"LZFXLAUN" });
-    field!(8u16);
+    field!(9u16);
     field!(factory_core::compute_creator_role_pda(
         sale.namespace,
         sale.factory_program_id,

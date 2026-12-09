@@ -143,6 +143,7 @@ fn curve_request() -> CreateSaleRequest {
     CreateSaleRequest {
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: curve_core::PausePolicy::Disabled,
+        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Either,
         trade_mode: factory_core::TradeMode::BuyAndSell,
         sell_fee_bps: 777,
@@ -256,6 +257,7 @@ fn fixed_create(
             per_block_token_limit: None,
             buy_policy: curve_core::BuyPolicy::Open,
             pause_policy: curve_core::PausePolicy::Disabled,
+            early_close_policy: curve_core::EarlyClosePolicy::Disabled,
             ending_policy: lbp_core::EndingPolicy::Either,
             trade_mode: lbp_core::TradeMode::BuyOnly,
             sell_fee_bps: 0,
@@ -297,6 +299,7 @@ fn weighted_create(
             per_block_token_limit: None,
             buy_policy: curve_core::BuyPolicy::Open,
             pause_policy: curve_core::PausePolicy::Disabled,
+            early_close_policy: curve_core::EarlyClosePolicy::Disabled,
             ending_policy: lbp_core::EndingPolicy::Scheduled,
             trade_mode: lbp_core::TradeMode::BuyOnly,
             sell_fee_bps: 0,

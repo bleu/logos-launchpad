@@ -280,6 +280,7 @@ mod tests {
             block_allocation: crate::BlockAllocation::default(),
             buy_policy: BuyPolicy::Open,
             trade_control: TradeControl::Unrestricted,
+            early_close: crate::EarlyCloseControl::Disabled,
             ending_policy: if weighted {
                 EndingPolicy::Scheduled
             } else {
@@ -305,7 +306,7 @@ mod tests {
             closure_observed: false,
             namespace: id(40),
             namespace_program_id: id(6),
-            factory_owner: id(7),
+            factory_owner: AccountId::for_public_pda(&id(8), &PdaSeed::new([3; 32])),
             factory_program_id: id(8),
             factory_seed: [3; 32],
             token_definition_id: id(41),
@@ -361,6 +362,185 @@ mod tests {
         let (callback, calls) = response.sync_messages.split_last().unwrap();
         assert_eq!(callback.to, applied(response).factory);
         calls
+    }
+
+    #[test]
+    fn early_close_is_one_funded_factory_action_and_preserves_payouts_and_retries() {
+        use curve_core::events::{
+            ClosureReasonV1, EventTimeBoundsV1, SaleEventKindV1, SaleEventV1,
+        };
+        for weighted in [false, true] {
+            let (mut state, receiver) = fixture(weighted);
+            state.trade_control = TradeControl::Paused;
+            let factory = Actor::new(state.factory_owner, state.factory_program_id);
+            let call = |state: &PoolAccount, from, message| ReceiveInput {
+                receiver,
+                from,
+                grants: [receiver].into(),
+                pre_state: borsh::to_vec(state).unwrap().into(),
+                message: borsh::to_vec(&message).unwrap(),
+            };
+            let invoke = |state: &PoolAccount, from, message| {
+                crate::handle(&call(state, from, message), factory.program_account_id)
+            };
+            let close = |state: &PoolAccount| invoke(state, Some(factory), Message::CloseEarly);
+            assert_eq!(close(&state).err(), Some(Error::EarlyCloseDisabled));
+            state.early_close = EarlyCloseControl::Available;
+            state.funded = false;
+            assert_eq!(close(&state).err(), Some(Error::PendingFunding));
+            state.funded = true;
+            for from in [
+                None,
+                Some(Actor::new(factory.account_id, id(99))),
+                Some(Actor::new(id(99), factory.program_account_id)),
+            ] {
+                assert_eq!(
+                    invoke(&state, from, Message::CloseEarly).err(),
+                    Some(Error::Unauthorized)
+                );
+            }
+            let mut wrong_seed = state.clone();
+            wrong_seed.factory_seed = [9; 32];
+            assert_eq!(close(&wrong_seed).err(), Some(Error::Unauthorized));
+            assert_eq!(
+                crate::handle(&call(&state, Some(factory), Message::CloseEarly), id(99)).err(),
+                Some(Error::Unauthorized),
+            );
+            let mut sold_out = state.clone();
+            sold_out.ending_policy = EndingPolicy::Either;
+            sold_out.remaining_inventory = 0;
+            assert_eq!(close(&sold_out).err(), Some(Error::Closed));
+
+            let response = close(&state).unwrap();
+            let window = response.validity.timestamps;
+            assert_eq!(window.start(), None);
+            assert_eq!(window.end(), Some(200_000));
+            assert!(window.is_valid_for(1_000));
+            assert!(window.is_valid_for(199_999));
+            assert!(!window.is_valid_for(200_000));
+            assert!(response.sync_messages.is_empty());
+            let [event] = response.events.as_slice() else {
+                panic!("expected one close event")
+            };
+            let event: SaleEventV1 = borsh::from_slice(&event.data).unwrap();
+            assert_eq!(
+                event.kind,
+                SaleEventKindV1::Closed {
+                    reason: ClosureReasonV1::Manual,
+                    inclusion_bounds: EventTimeBoundsV1 {
+                        at_least: None,
+                        before: Some(200)
+                    },
+                }
+            );
+            let closed = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+            state.early_close = EarlyCloseControl::Exercised;
+            state.closure_observed = true;
+            assert_eq!(closed, state);
+            assert_eq!(close(&closed).err(), Some(Error::Closed));
+            assert_eq!(
+                invoke(&closed, Some(factory), Message::SetPaused { paused: false }).err(),
+                Some(Error::Closed)
+            );
+            assert_eq!(
+                crate::quote_trade(
+                    &closed,
+                    crate::QuoteRequest::BuyExactInput {
+                        collateral_in: 5,
+                        min_tokens_out: 1,
+                    },
+                    0,
+                    100
+                )
+                .err(),
+                Some(Error::Closed)
+            );
+
+            let creator = id(50);
+            let route = SettlementRoute::Graduation;
+            let message = Message::Settle {
+                route,
+                creator,
+                adapter: closed.graduation_adapter,
+            };
+            let mut response = invoke(&closed, Some(factory), message.clone()).unwrap();
+            let namespace = curve_core::handle(
+                &ReceiveInput {
+                    receiver: Actor::new(
+                        curve_core::compute_config_pda(
+                            closed.namespace,
+                            closed.namespace_program_id,
+                        ),
+                        closed.namespace_program_id,
+                    ),
+                    from: Some(Actor::new(closed.namespace, closed.namespace_program_id)),
+                    grants: Default::default(),
+                    pre_state: vec![].into(),
+                    message: borsh::to_vec(&curve_core::Message::InitializeNamespace {
+                        namespace: closed.namespace,
+                        protocol_fee_bps: 0,
+                        treasury: id(43),
+                    })
+                    .unwrap(),
+                },
+                factory.program_account_id,
+            )
+            .unwrap()
+            .post_state
+            .unwrap();
+            let mut config = curve_core::Config::decode(&namespace).unwrap();
+            config.emergency.is_frozen = true;
+            let holding = |definition_id, balance| {
+                curve_core::token_custody::token::TokenState::Holding(
+                    curve_core::token_custody::token::TokenHolding {
+                        definition_id,
+                        balance,
+                    },
+                )
+                .encode()
+            };
+            for bytes in [
+                borsh::to_vec(&config).unwrap(),
+                holding(closed.collateral_definition_id, 1000),
+                holding(closed.token_definition_id, 900),
+            ] {
+                response = crate::handle(
+                    &ReceiveInput {
+                        receiver,
+                        from: Some(response.sync_messages[0].to),
+                        grants: Default::default(),
+                        pre_state: response.post_state.unwrap(),
+                        message: borsh::to_vec(&StateReply {
+                            state: bytes.into(),
+                        })
+                        .unwrap(),
+                    },
+                    factory.program_account_id,
+                )
+                .unwrap();
+            }
+            let receipt = applied(&response);
+            assert_eq!(receipt.eligible.launch_tokens, closed.remaining_inventory);
+            assert_eq!(receipt.eligible.collateral, closed.recorded_collateral);
+            assert_eq!(response.validity.timestamps.start(), None);
+            assert!(response.events.iter().all(|event| {
+                let event: SaleEventV1 = borsh::from_slice(&event.data).unwrap();
+                !matches!(event.kind, SaleEventKindV1::Closed { .. })
+            }));
+            let done = crate::handle(
+                &finalize(&response, receiver, &receipt),
+                factory.program_account_id,
+            )
+            .unwrap();
+            assert_eq!(done.validity.timestamps.start(), None);
+            let final_state = PoolAccount::decode(&done.post_state.unwrap()).unwrap();
+            assert_eq!(final_state.close_time_bound(), Ok(None));
+            assert_eq!(
+                invoke(&final_state, Some(factory), message).err(),
+                Some(Error::InvalidState)
+            );
+        }
+        assert_eq!(borsh::to_vec(&Message::CloseEarly).unwrap(), [22]);
     }
 
     #[test]

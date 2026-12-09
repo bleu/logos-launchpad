@@ -1,20 +1,45 @@
 use super::*;
 
 #[test]
-fn settlement_and_graduation_use_expiry_only_for_a_saved_open_pool() {
+fn settlement_and_graduation_use_expiry_until_the_creator_closes_the_pool() {
     for hook in [false, true] {
-        for (lifecycle, expected) in [
-            (pool::PoolLifecycle::Open, Some(400_000)),
-            (pool::PoolLifecycle::Closed, None),
-        ] {
-            let (input, active) = active_for_route(hook);
-            let state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
-            let mut saved = pool_state(&state, input.receiver, true);
-            saved.pool.lifecycle = lifecycle;
-            let (_, response) = settlement(&input, &active, saved, 100, 0, hook);
-            assert_eq!(response.validity.timestamps.start(), expected);
-            assert_eq!(response.validity.timestamps.end(), None);
-        }
+        let (mut input, mut active) = active_for_route(hook);
+        let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
+        state.early_close_policy = EarlyClosePolicy::CreatorControlled;
+        active.post_state = Some(borsh::to_vec(&state).unwrap().into());
+        let saved = pool_state(&state, input.receiver, true);
+        let (_, scheduled) = settlement(&input, &active, saved.clone(), 100, 0, hook);
+        assert_eq!(scheduled.validity.timestamps.start(), Some(400_000));
+
+        input.pre_state = active.post_state.clone().unwrap();
+        input.from = None;
+        input.message = borsh::to_vec(&Message::CloseSale { creator: id(42) }).unwrap();
+        let check = handle(&input).unwrap();
+        let forward = handle(&proof(&input, &check, id(42))).unwrap();
+        let call = &forward.sync_messages[0];
+        let mut close = ReceiveInput {
+            receiver: call.to,
+            from: Some(input.receiver),
+            grants: Default::default(),
+            pre_state: borsh::to_vec(&saved).unwrap().into(),
+            message: call.message.clone(),
+        };
+        let closed = curve_core::handle(&close, input.receiver.program_account_id).unwrap();
+        assert!(closed.validity.timestamps.is_valid_for(399_999));
+        assert!(!closed.validity.timestamps.is_valid_for(400_000));
+        assert_eq!(closed.events.len(), 1);
+        assert!(closed.sync_messages.is_empty());
+        close.pre_state = closed.post_state.unwrap();
+        assert_eq!(
+            curve_core::handle(&close, input.receiver.program_account_id).err(),
+            Some(curve_core::Error::Closed)
+        );
+
+        let saved = curve_core::PoolAccount::decode(&close.pre_state).unwrap();
+        assert!(saved.early_close.is_exercised());
+        let (_, response) = settlement(&input, &active, saved, 100, 0, hook);
+        assert_eq!(response.validity.timestamps.start(), None);
+        assert_eq!(response.validity.timestamps.end(), None);
     }
 }
 

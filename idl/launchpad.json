@@ -170,6 +170,39 @@
       }
     },
     "controls": {
+      "EarlyCloseControl": {
+        "variants": [
+          {
+            "fields": [],
+            "name": "Disabled",
+            "tag": 0
+          },
+          {
+            "fields": [],
+            "name": "Available",
+            "tag": 1
+          },
+          {
+            "fields": [],
+            "name": "Exercised",
+            "tag": 2
+          }
+        ]
+      },
+      "EarlyClosePolicy": {
+        "variants": [
+          {
+            "fields": [],
+            "name": "Disabled",
+            "tag": 0
+          },
+          {
+            "fields": [],
+            "name": "CreatorControlled",
+            "tag": 1
+          }
+        ]
+      },
       "PausePolicy": {
         "variants": [
           {
@@ -354,6 +387,10 @@
                 "type": "PausePolicy"
               },
               {
+                "name": "early_close_policy",
+                "type": "EarlyClosePolicy"
+              },
+              {
                 "name": "ending_policy",
                 "type": "EndingPolicy"
               },
@@ -534,6 +571,11 @@
             ],
             "name": "SellExactOutput",
             "tag": 16
+          },
+          {
+            "fields": [],
+            "name": "CloseEarly",
+            "tag": 17
           }
         ]
       },
@@ -546,6 +588,10 @@
           {
             "name": "trade_control",
             "type": "TradeControl"
+          },
+          {
+            "name": "early_close",
+            "type": "EarlyCloseControl"
           },
           {
             "name": "allowed_input_token",
@@ -1560,6 +1606,10 @@
             "type": "PausePolicy"
           },
           {
+            "name": "early_close_policy",
+            "type": "EarlyClosePolicy"
+          },
+          {
             "name": "ending_policy",
             "type": "EndingPolicy"
           },
@@ -1692,6 +1742,10 @@
               {
                 "name": "pause_policy",
                 "type": "PausePolicy"
+              },
+              {
+                "name": "early_close_policy",
+                "type": "EarlyClosePolicy"
               },
               {
                 "name": "ending_policy",
@@ -1955,6 +2009,16 @@
             ],
             "name": "CollectFees",
             "tag": 14
+          },
+          {
+            "fields": [
+              {
+                "name": "creator",
+                "type": "AccountId"
+              }
+            ],
+            "name": "CloseSale",
+            "tag": 15
           }
         ]
       },
@@ -2287,6 +2351,10 @@
           {
             "name": "pause_policy",
             "type": "PausePolicy"
+          },
+          {
+            "name": "early_close_policy",
+            "type": "EarlyClosePolicy"
           },
           {
             "name": "ending_policy",
@@ -2634,6 +2702,11 @@
             ],
             "name": "SellWeightedExactOutput",
             "tag": 21
+          },
+          {
+            "fields": [],
+            "name": "CloseEarly",
+            "tag": 22
           }
         ]
       },
@@ -2662,6 +2735,10 @@
           {
             "name": "trade_control",
             "type": "TradeControl"
+          },
+          {
+            "name": "early_close",
+            "type": "EarlyCloseControl"
           },
           {
             "name": "ending_policy",
@@ -2821,6 +2898,10 @@
           {
             "name": "pause_policy",
             "type": "PausePolicy"
+          },
+          {
+            "name": "early_close_policy",
+            "type": "EarlyClosePolicy"
           },
           {
             "name": "ending_policy",
@@ -3007,6 +3088,10 @@
             "type": "PausePolicy"
           },
           {
+            "name": "early_close_policy",
+            "type": "EarlyClosePolicy"
+          },
+          {
             "name": "ending_policy",
             "type": "EndingPolicy"
           },
@@ -3129,6 +3214,10 @@
           {
             "name": "pause_policy",
             "type": "PausePolicy"
+          },
+          {
+            "name": "early_close_policy",
+            "type": "EarlyClosePolicy"
           },
           {
             "name": "ending_policy",
@@ -3402,6 +3491,10 @@
           {
             "name": "pause_policy",
             "type": "PausePolicy"
+          },
+          {
+            "name": "early_close_policy",
+            "type": "EarlyClosePolicy"
           },
           {
             "name": "ending_policy",

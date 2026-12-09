@@ -11,6 +11,7 @@ pub(super) fn inputs() -> WeightedInputs {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: curve_core::PausePolicy::AuthorityControlled,
+        early_close_policy: factory_core::EarlyClosePolicy::default(),
         ending_policy: factory_core::EndingPolicy::Scheduled,
         trade_mode: factory_core::TradeMode::BuyOnly,
         sell_fee_bps: 0,

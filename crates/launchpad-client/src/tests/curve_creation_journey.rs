@@ -47,18 +47,17 @@ async fn sends_one_creation_then_accepts_only_a_matching_repeat() {
     let session = FactorySession::new(&wallet, &factory, AccountLocation::Public(signer));
     let mut request = creation();
     request.buy_policy = curve_buy_policy(sale, Some([42; 32]));
+    request.early_close_policy = crate::EarlyClosePolicy::CreatorControlled;
     let mut state = valid_factory_state(sale);
     state.buy_policy = request.buy_policy.clone();
+    state.early_close_policy = request.early_close_policy;
     let mut pool = matching_factory_pool(&state);
     pool.buy_policy = state.buy_policy.clone();
     let factory_actor = factory_actor(sale);
+    let pool_actor = Actor::new(state.pool_id, sale.curve_program_id);
     let role = role_actor(&state);
     transport.save_after_receipt(HASH, factory_actor, borsh::to_vec(&state).unwrap());
-    transport.save_after_receipt(
-        HASH,
-        Actor::new(state.pool_id, sale.curve_program_id),
-        borsh::to_vec(&pool).unwrap(),
-    );
+    transport.save_after_receipt(HASH, pool_actor, borsh::to_vec(&pool).unwrap());
     transport.save_after_receipt(HASH, role, creator_role_state(role, factory_actor, signer));
 
     let receipt = session.create_sale(sale, request.clone()).await.unwrap();
@@ -74,6 +73,12 @@ async fn sends_one_creation_then_accepts_only_a_matching_repeat() {
     assert_eq!(info.setup_stage, CreationStage::Active);
     assert!(info.pool.unwrap().funded);
     assert_eq!(info.terms.buy_policy, request.buy_policy);
+    assert_eq!(info.terms.early_close_policy, request.early_close_policy);
+
+    pool.early_close.exercise().unwrap();
+    pool.pool.lifecycle = pool::PoolLifecycle::Closed;
+    pool.closure_observed = true;
+    transport.save_live(pool_actor, borsh::to_vec(&pool).unwrap());
 
     let reads =
         || [factory_actor.account_id, state.pool_id].map(|id| transport.account_read_count(id));

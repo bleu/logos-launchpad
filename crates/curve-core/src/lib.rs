@@ -9,9 +9,9 @@ use lee_core::{
 pub use sale_policy::block_allocation::BlockAllocation;
 pub use sale_policy::events;
 pub use sale_policy::{
-    EndingDecision, EndingError, EndingPolicy, EndingReason, PausePolicy, SellFeeRate,
-    SettlementAmounts, SettlementError, SettlementProgress, SettlementRoute, TimeBounds,
-    TradeControl, TradeMode,
+    EarlyCloseControl, EarlyClosePolicy, EndingDecision, EndingError, EndingPolicy, EndingReason,
+    PausePolicy, SellFeeRate, SettlementAmounts, SettlementError, SettlementProgress,
+    SettlementRoute, TimeBounds, TradeControl, TradeMode,
 };
 
 pub mod token_custody;
@@ -44,6 +44,7 @@ pub enum Error {
     Closed,
     PauseDisabled,
     Paused,
+    EarlyCloseDisabled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -77,6 +78,7 @@ pub enum Message {
     CreatePool {
         buy_policy: BuyPolicy,
         pause_policy: PausePolicy,
+        early_close_policy: EarlyClosePolicy,
         ending_policy: EndingPolicy,
         sell_fee_bps: u16,
         per_block_token_limit: Option<u128>,
@@ -127,6 +129,7 @@ pub enum Message {
         max_amount_in: u128,
         now: u64,
     },
+    CloseEarly,
 }
 pub type Instruction = Message;
 
@@ -265,9 +268,10 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                     .with_grants(input.grants.get(&ata_actor).copied()),
             ))
         }
-        Message::WithdrawReserves { .. } | Message::CollectFees | Message::SetPaused { .. } => {
-            pool_lifecycle::begin(input, message)
-        }
+        Message::WithdrawReserves { .. }
+        | Message::CollectFees
+        | Message::SetPaused { .. }
+        | Message::CloseEarly => pool_lifecycle::begin(input, message, factory_program_account),
         Message::SwapExactInput { .. }
         | Message::SwapExactOutput { .. }
         | Message::SellExactOutput { .. } => pool_swap::begin(input, message),
@@ -396,6 +400,7 @@ mod tests;
 pub struct PoolAccount {
     pub buy_policy: BuyPolicy,
     pub trade_control: TradeControl,
+    pub early_close: EarlyCloseControl,
     pub allowed_input_token: Option<pool::TokenSide>,
     pub funded: bool,
     pub closure_observed: bool,
@@ -422,6 +427,13 @@ impl PoolAccount {
             )
         {
             return Err(Error::WrongAccount);
+        }
+        if self.early_close.is_exercised()
+            && (!self.funded
+                || !self.closure_observed
+                || self.pool.lifecycle == pool::PoolLifecycle::Open)
+        {
+            return Err(Error::InvalidState);
         }
         self.block_allocation
             .validate()

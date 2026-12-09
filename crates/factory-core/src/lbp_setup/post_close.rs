@@ -8,23 +8,17 @@ fn fungible_holding_actor(owner: AccountId, definition: AccountId) -> Actor {
 
 pub(crate) fn begin_payout(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
     let mut state = LbpLaunchState::decode(&input.pre_state)?;
-    if input.receiver.account_id
-        != compute_factory_pda(
-            state.namespace,
-            input.receiver.program_account_id,
-            state.launch_salt,
-        )
-    {
-        return Err(Error::WrongAccount);
-    }
+    state.validate_factory(input.receiver)?;
     let weighted = matches!(
         command,
         Message::SetWeightedPaused { .. }
             | Message::WithdrawWeightedProceeds { .. }
             | Message::ClaimWeightedAllocation { .. }
     );
-    if !matches!(command, Message::SetPaused { .. })
-        && matches!(state.mode, LbpSetupMode::Weighted { .. }) != weighted
+    if !matches!(
+        command,
+        Message::SetPaused { .. } | Message::CloseSale { .. }
+    ) && matches!(state.mode, LbpSetupMode::Weighted { .. }) != weighted
     {
         return Err(Error::InvalidState);
     }
@@ -36,6 +30,7 @@ pub(crate) fn begin_payout(input: &ReceiveInput, command: Message) -> Result<Res
         | Message::ClaimCreatorAllocation { creator, .. }
         | Message::SetPaused { creator, .. }
         | Message::SetWeightedPaused { creator, .. }
+        | Message::CloseSale { creator }
         | Message::WithdrawWeightedProceeds { creator }
         | Message::ClaimWeightedAllocation { creator } => creator,
         _ => return Err(Error::InvalidMessage),
@@ -92,13 +87,11 @@ pub(super) fn resume_authorized(
     mut pending: Pending,
 ) -> Result<Response, Error> {
     match pending.command {
-        Message::SetPaused { paused, .. } => Ok(state.response().send(
-            SyncMessage::new(
-                Actor::new(state.pool_id, state.lbp_program_id),
-                &lbp_core::Message::SetPaused { paused },
-            )
-            .with_pda_seeds([compute_factory_seed(state.namespace, state.launch_salt)]),
+        Message::SetPaused { paused, .. } => Ok(forward_control(
+            &state,
+            &lbp_core::Message::SetPaused { paused },
         )),
+        Message::CloseSale { .. } => Ok(forward_control(&state, &lbp_core::Message::CloseEarly)),
         Message::SetWeightedPaused { paused, .. } => Ok(state.response().send_sync(
             Actor::new(state.pool_id, state.lbp_program_id),
             &lbp_core::Message::SetWeightedPaused { paused },
@@ -117,6 +110,13 @@ pub(super) fn resume_authorized(
     }
 }
 
+fn forward_control(state: &LbpLaunchState, message: &lbp_core::Message) -> Response {
+    state.response().send(
+        SyncMessage::new(Actor::new(state.pool_id, state.lbp_program_id), message)
+            .with_pda_seeds([compute_factory_seed(state.namespace, state.launch_salt)]),
+    )
+}
+
 pub(super) fn finish_allocation(
     input: &ReceiveInput,
     mut state: LbpLaunchState,
@@ -124,37 +124,7 @@ pub(super) fn finish_allocation(
     values: &[Vec<u8>],
 ) -> Result<Response, Error> {
     let pool = lbp_core::PoolAccount::decode(&values[0]).map_err(|_| Error::InvalidState)?;
-    if pool.graduation_policy != state.graduation_policy
-        || pool.graduation_adapter != state.adapter(input.receiver)
-        || pool.ending_policy != state.ending_policy
-        || pool.trade_mode != state.trade_mode
-        || pool.block_allocation.limit != state.per_block_token_limit
-        || pool.sell_fee_bps != state.sell_fee_bps
-    {
-        return Err(Error::InvalidCustody);
-    }
-    if pool.buy_policy != state.buy_policy
-        || pool.trade_control.policy() != state.pause_policy
-        || !payout_mode_matches(state.mode, pool.mode)
-        || pool.namespace != state.namespace
-        || pool.namespace_program_id != state.namespace_program_id
-        || pool.factory_owner != input.receiver.account_id
-        || pool.factory_program_id != input.receiver.program_account_id
-        || pool.factory_seed != *compute_factory_seed(state.namespace, state.launch_salt).as_bytes()
-        || pool.token_definition_id != state.token_definition_id
-        || pool.collateral_definition_id != state.collateral_definition_id
-        || pool.sale_inventory != state.sale_inventory
-        || pool.creator_allocation != state.creator_allocation
-        || pool.price != state.price
-        || pool.start_timestamp != state.start_timestamp
-        || pool.end_timestamp != state.end_timestamp
-        || pool.creator_allocation_release != state.allocation_release
-    {
-        return Err(Error::InvalidState);
-    }
-    if !pool.funded {
-        return Err(Error::CreationPending);
-    }
+    state.validate_pool_binding(input.receiver, &pool)?;
     let expiry = pool.close_time_bound().map_err(|error| match error {
         lbp_core::Error::NotClosed => Error::NotClosed,
         _ => Error::InvalidTerms,
@@ -290,6 +260,7 @@ impl LbpLaunchState {
         }
         if pool.buy_policy != self.buy_policy
             || pool.trade_control.policy() != self.pause_policy
+            || pool.early_close.policy() != self.early_close_policy
             || !payout_mode_matches(self.mode, pool.mode)
             || pool.namespace != self.namespace
             || pool.namespace_program_id != self.namespace_program_id

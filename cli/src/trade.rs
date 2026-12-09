@@ -2,8 +2,8 @@ use std::{io::Write, path::PathBuf};
 
 use eyre::Result;
 use launchpad_client::{
-    AccountLocation, PrivateBuyRequest, PublicWriteWallet, SaleSelection, Trade, TradeBound,
-    TradeClient, TradeLimit, TradeParticipant, TradeQuote, TradeRequest,
+    AccountLocation, EarlyClosePolicy, PrivateBuyRequest, PublicWriteWallet, SaleSelection, Trade,
+    TradeBound, TradeClient, TradeLimit, TradeParticipant, TradeQuote, TradeRequest,
     allowlist::TradeMembership,
 };
 use serde::Serialize;
@@ -23,6 +23,7 @@ struct TradePreview {
     namespace: String,
     pool: String,
     operation: &'static str,
+    early_close_policy: EarlyClosePolicy,
     amount_in: u128,
     raw_amount_out: u128,
     amount_out: u128,
@@ -58,6 +59,7 @@ fn write_preview(
         namespace: namespace.to_string(),
         pool: quote.sale.pool_address().to_string(),
         operation,
+        early_close_policy: quote.early_close_policy,
         amount_in: quote.amounts.amount_in,
         raw_amount_out: quote.amounts.raw_amount_out,
         amount_out: quote.amounts.amount_out,
@@ -86,6 +88,11 @@ fn write_preview(
             preview.engine, preview.operation, preview.namespace
         )?;
         writeln!(output, "  Pool: {}.", preview.pool)?;
+        let early_close = match preview.early_close_policy {
+            EarlyClosePolicy::Disabled => "The creator cannot close this sale early.",
+            EarlyClosePolicy::CreatorControlled => "The creator can close this sale early.",
+        };
+        writeln!(output, "  {early_close}")?;
         if let Some(participant) = participant {
             writeln!(output, "  Participant: {participant}.")?;
         }

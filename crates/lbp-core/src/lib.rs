@@ -1,11 +1,12 @@
 //! Fixed-price and weighted sale setup, trades, fees and mechanism-specific settlement.
 
 pub use curve_core::{AllowlistPolicy, BuyPolicy, MembershipPath};
-use sale_policy::{EndingError, TimeBounds};
 pub use sale_policy::{
-    EndingPolicy, GraduationPolicy, PausePolicy, SettlementAmounts, SettlementPayouts,
-    SettlementProgress, SettlementRoute, TradeControl, TradeMode,
+    EarlyCloseControl, EarlyClosePolicy, EndingPolicy, GraduationPolicy, PausePolicy,
+    SettlementAmounts, SettlementPayouts, SettlementProgress, SettlementRoute, TradeControl,
+    TradeMode,
 };
+use sale_policy::{EndingDecision, EndingError, TimeBounds};
 
 mod events;
 pub use sale_policy::block_allocation::BlockAllocation;
@@ -71,6 +72,7 @@ pub struct FixedPricePoolInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: BuyPolicy,
     pub pause_policy: PausePolicy,
+    pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
@@ -103,6 +105,7 @@ pub struct WeightedPoolInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: BuyPolicy,
     pub pause_policy: PausePolicy,
+    pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
@@ -219,6 +222,7 @@ pub enum Message {
         amount_out: u128,
         max_amount_in: u128,
     },
+    CloseEarly,
 }
 pub type Instruction = Message;
 
@@ -245,6 +249,7 @@ pub struct PoolAccount {
     pub block_allocation: BlockAllocation,
     pub buy_policy: BuyPolicy,
     pub trade_control: TradeControl,
+    pub early_close: EarlyCloseControl,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
@@ -304,6 +309,7 @@ pub enum Error {
     PauseDisabled,
     TradeDirectionUnsupported,
     BlockAllocationExceeded,
+    EarlyCloseDisabled,
 }
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -316,15 +322,21 @@ impl PoolAccount {
         borsh::from_slice(bytes).map_err(|_| Error::InvalidState)
     }
     pub fn close_time_bound(&self) -> Result<Option<u64>, Error> {
+        Ok(self.ending_decision()?.inclusion_bounds().at_least)
+    }
+    fn ending_decision(&self) -> Result<EndingDecision, Error> {
         self.validate_policies()?;
-        Ok(self
-            .ending_policy
+        if self.early_close.is_exercised() {
+            return Ok(EndingDecision::Manual);
+        }
+        self.ending_policy
             .settlement(self.end_timestamp, self.remaining_inventory)
-            .map_err(ending_error)?
-            .inclusion_bounds()
-            .at_least)
+            .map_err(ending_error)
     }
     pub fn trade_bounds(&self) -> Result<TimeBounds, Error> {
+        if self.early_close.is_exercised() {
+            return Err(Error::Closed);
+        }
         self.ending_policy
             .trade_bounds(
                 Some(self.start_timestamp),
@@ -334,6 +346,11 @@ impl PoolAccount {
             .map_err(ending_error)
     }
     fn validate_policies(&self) -> Result<(), Error> {
+        if self.early_close.is_exercised()
+            && (!self.funded || self.pending.is_some() || !self.closure_observed)
+        {
+            return Err(Error::InvalidState);
+        }
         self.block_allocation.validate()?;
         self.graduation_policy
             .validate(self.graduation_adapter.is_some())
@@ -682,6 +699,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                 block_allocation: BlockAllocation::new(inputs.per_block_token_limit)?,
                 buy_policy: inputs.buy_policy,
                 trade_control: TradeControl::new(inputs.pause_policy),
+                early_close: EarlyCloseControl::new(inputs.early_close_policy),
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
                 sell_fee_bps: inputs.sell_fee_bps,
@@ -814,6 +832,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                 block_allocation: BlockAllocation::new(inputs.per_block_token_limit)?,
                 buy_policy: inputs.buy_policy,
                 trade_control: TradeControl::new(inputs.pause_policy),
+                early_close: EarlyCloseControl::new(inputs.early_close_policy),
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
                 sell_fee_bps: inputs.sell_fee_bps,
@@ -917,6 +936,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             weighted_lifecycle::set_paused(input, paused)
         }
         Message::SetPaused { paused } => weighted_lifecycle::set_paused(input, paused),
+        Message::CloseEarly => weighted_lifecycle::close_early(input, factory_program_account),
         Message::SettleWeighted { .. } | Message::Settle { .. } => trading::begin(input, message),
         Message::FinalizeSettlement { .. } => Err(Error::InvalidState),
         Message::PokeWeighted => weighted_lifecycle::poke(input),

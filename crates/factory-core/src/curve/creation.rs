@@ -8,6 +8,7 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
     let Message::CreateFactoryPool {
         buy_policy,
         pause_policy,
+        early_close_policy,
         ending_policy,
         trade_mode,
         sell_fee_bps,
@@ -70,6 +71,7 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
     let state = FactoryState {
         buy_policy,
         pause_policy,
+        early_close_policy,
         ending_policy,
         trade_mode: TradeMode::try_from(trade_mode).map_err(|_| Error::InvalidTerms)?,
         sell_fee_bps,
@@ -315,6 +317,9 @@ pub(super) fn finish_stage(
     if state.creation_stage == CreationStage::PoolPrepared {
         let saved = curve_core::PoolAccount::decode(&values[4]).map_err(|_| Error::InvalidState)?;
         validate_pool(&state, input.receiver, &saved)?;
+        if saved.early_close != curve_core::EarlyCloseControl::new(state.early_close_policy) {
+            return Err(Error::InvalidState);
+        }
         if saved.funded
             || saved.pool.k != saved.pool.initial_k
             || saved.pool.virtual_reserve0 != state.virtual_token_reserve
@@ -347,6 +352,7 @@ pub(super) fn finish_stage(
                 &curve_core::Message::CreatePool {
                     buy_policy: state.buy_policy.clone(),
                     pause_policy: state.pause_policy,
+                    early_close_policy: state.early_close_policy,
                     ending_policy: state.ending_policy,
                     sell_fee_bps: state.sell_fee_bps,
                     per_block_token_limit: state.per_block_token_limit,

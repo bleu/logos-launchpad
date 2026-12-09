@@ -144,6 +144,37 @@ fn manual_close_allows_full_withdrawal_for_a_pool_without_expiry() {
 }
 
 #[test]
+fn inclusion_close_keeps_the_schedule_and_rejects_prior_closure() {
+    for (ending_policy, close_timestamp) in [
+        (EndingPolicy::Either, Some(42)),
+        (EndingPolicy::Depletion, None),
+    ] {
+        let mut pool = Pool::create(PoolCreateParams {
+            ending_policy,
+            close_timestamp,
+            close_on_depletion: Some(TokenSide::Token0),
+            ..policy_params()
+        })
+        .unwrap();
+        let mut depleted = pool.clone();
+        depleted.real_reserve0 = 0;
+        assert_eq!(
+            depleted.close_for_inclusion(),
+            Err(CloseError::AlreadyClosed)
+        );
+        assert_eq!(depleted.ending_decision(), Ok(EndingDecision::Depleted));
+
+        let bounds = pool.close_for_inclusion().unwrap();
+        assert_eq!(bounds.at_least, None);
+        assert_eq!(bounds.before, close_timestamp);
+        assert_eq!(pool.close_timestamp, close_timestamp);
+        assert_eq!(pool.ending_policy, ending_policy);
+        assert_eq!(pool.close_for_inclusion(), Err(CloseError::AlreadyClosed));
+        assert_eq!(pool.withdraw_reserves(1), Ok((80, 100)));
+    }
+}
+
+#[test]
 fn direct_curve_policy_matrix_preserves_all_existing_endings() {
     for ending in [
         EndingPolicy::Manual,

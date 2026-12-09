@@ -9,8 +9,8 @@ use wallet::WalletSequencerClient;
 use crate::curve::{validate_factory_pool, validate_factory_state};
 use crate::lbp::{validate_lbp_factory_state, validate_lbp_pool_binding};
 use crate::{
-    BuyPolicy, ClientError, CreationStage, EndingPolicy, FactorySale, GraduationHook,
-    GraduationPolicy, LbpSale, PausePolicy, Result, SettlementStage, TradeMode,
+    BuyPolicy, ClientError, CreationStage, EarlyClosePolicy, EndingPolicy, FactorySale,
+    GraduationHook, GraduationPolicy, LbpSale, PausePolicy, Result, SettlementStage, TradeMode,
 };
 
 mod resolver;
@@ -52,6 +52,7 @@ pub struct SavedSaleTerms {
     pub total_supply: u128,
     pub buy_policy: BuyPolicy,
     pub pause_policy: PausePolicy,
+    pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
@@ -76,6 +77,7 @@ pub struct CurveSaleInfo {
 pub struct CurvePoolObservation {
     pub state: pool::Pool,
     pub funded: bool,
+    pub early_close_exercised: bool,
     /// Net tokens sold, when the pool still holds its reserves.
     pub tokens_sold: Option<u128>,
 }
@@ -94,6 +96,7 @@ pub struct LbpSaleInfo {
 #[derive(Debug)]
 pub struct LbpPoolObservation {
     pub funded: bool,
+    pub early_close_exercised: bool,
     pub paused: bool,
     pub closure_observed: bool,
     pub settlement_progress: SettlementProgress,
@@ -272,6 +275,7 @@ fn curve_info(
             Ok(Box::new(CurvePoolObservation {
                 state: saved.pool,
                 funded: saved.funded,
+                early_close_exercised: saved.early_close.is_exercised(),
                 tokens_sold,
             }))
         })
@@ -293,6 +297,7 @@ fn curve_info(
             total_supply: state.total_supply,
             buy_policy: state.buy_policy,
             pause_policy: state.pause_policy,
+            early_close_policy: state.early_close_policy,
             ending_policy: state.ending_policy,
             trade_mode: state.trade_mode,
             sell_fee_bps: state.sell_fee_bps,
@@ -429,6 +434,7 @@ fn validate_lbp_snapshot(
         || state.creator_allocation_release != launch.allocation_release
         || state.buy_policy != launch.buy_policy
         || state.trade_control.policy() != launch.pause_policy
+        || state.early_close.policy() != launch.early_close_policy
         || state.ending_policy != launch.ending_policy
         || state.trade_mode != launch.trade_mode
         || state.sell_fee_bps != launch.sell_fee_bps
@@ -448,6 +454,7 @@ fn lbp_info(
 ) -> SaleInfo {
     let pool = pool.map(|state| LbpPoolObservation {
         funded: state.funded,
+        early_close_exercised: state.early_close.is_exercised(),
         paused: state.trade_control.is_paused(),
         closure_observed: state.closure_observed,
         settlement_progress: state.settlement_progress,
@@ -492,6 +499,7 @@ fn lbp_sale_info(
             total_supply: state.total_supply,
             buy_policy: state.buy_policy,
             pause_policy: state.pause_policy,
+            early_close_policy: state.early_close_policy,
             ending_policy: state.ending_policy,
             trade_mode: state.trade_mode,
             sell_fee_bps: state.sell_fee_bps,

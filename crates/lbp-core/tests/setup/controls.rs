@@ -12,18 +12,29 @@ fn fixed_controls_preserve_policy_and_emit_only_changes_before_start() {
     else {
         unreachable!()
     };
-    for policy in [
-        lbp_core::PausePolicy::Disabled,
-        lbp_core::PausePolicy::AuthorityControlled,
+    for (pause, early_close) in [
+        (
+            lbp_core::PausePolicy::Disabled,
+            lbp_core::EarlyClosePolicy::default(),
+        ),
+        (
+            lbp_core::PausePolicy::AuthorityControlled,
+            lbp_core::EarlyClosePolicy::CreatorControlled,
+        ),
     ] {
-        inputs.pause_policy = policy;
+        inputs.pause_policy = pause;
+        inputs.early_close_policy = early_close;
         input.message = borsh::to_vec(&Message::PrepareFixedPrice {
             inputs: inputs.clone(),
         })
         .unwrap();
         let state = state_of(&handle(&input).unwrap());
-        assert_eq!(state.trade_control.policy(), policy);
+        assert_eq!(state.trade_control.policy(), pause);
         assert!(!state.trade_control.is_paused());
+        assert_eq!(
+            state.early_close,
+            lbp_core::EarlyCloseControl::new(early_close)
+        );
     }
     let (input, mut state) = funded();
     state.trade_control = lbp_core::TradeControl::new(lbp_core::PausePolicy::AuthorityControlled);

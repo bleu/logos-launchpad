@@ -55,6 +55,7 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
         (
             BuyPolicy::Open,
             PausePolicy::Disabled,
+            curve_core::EarlyClosePolicy::Disabled,
             EndingPolicy::Depletion,
             TradeMode::BuyAndSell,
             0_u16,
@@ -107,6 +108,7 @@ pub(super) fn funded_curve_pool(state: &FactoryState, factory: Actor) -> curve_c
     curve_core::PoolAccount {
         buy_policy: state.buy_policy.clone(),
         trade_control: curve_core::TradeControl::Unrestricted,
+        early_close: curve_core::EarlyCloseControl::new(state.early_close_policy),
         allowed_input_token: None,
         funded: true,
         closure_observed: false,

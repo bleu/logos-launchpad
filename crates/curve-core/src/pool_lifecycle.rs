@@ -6,20 +6,28 @@ use crate::{
     program_events::transferred_amount,
 };
 use lee_core::{
-    account::Actor,
+    account::{AccountId, Actor},
     program::{ReceiveInput, Response},
 };
-use sale_policy::events::{
-    ClosureReasonV1, PayoutPurposeV1, SaleEventKindV1, SettlementEffectV1, SettlementStepV1,
+use sale_policy::{
+    EarlyCloseError,
+    events::{
+        ClosureReasonV1, PayoutPurposeV1, SaleEventKindV1, SettlementEffectV1, SettlementStepV1,
+    },
 };
 
-pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> {
+pub fn begin(
+    input: &ReceiveInput,
+    message: Message,
+    factory_program_account: AccountId,
+) -> Result<Response, Error> {
     let state = PoolAccount::decode(&input.pre_state)?;
     state.validate_address(input.receiver)?;
     if !state.funded {
         return Err(Error::PendingFunding);
     }
     match message {
+        Message::CloseEarly => return close_early(input, state, factory_program_account),
         Message::WithdrawReserves { .. } => {
             let owner = crate::authority::owner(input, &state)?;
             Pending::new(
@@ -43,6 +51,40 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
     }
     .advance(input.receiver)
 }
+
+fn close_early(
+    input: &ReceiveInput,
+    mut state: PoolAccount,
+    factory_program_account: AccountId,
+) -> Result<Response, Error> {
+    if factory_program_account == AccountId::default()
+        || state.owner_program.0 != factory_program_account
+    {
+        return Err(Error::Unauthorized);
+    }
+    crate::authority::owner(input, &state)?;
+    let bounds = state
+        .pool
+        .close_for_inclusion()
+        .map_err(|error| match error {
+            pool::CloseError::InvalidPolicy => Error::InvalidPool,
+            pool::CloseError::AlreadyClosed => Error::Closed,
+        })?;
+    state.early_close.exercise().map_err(|error| match error {
+        EarlyCloseError::Disabled => Error::EarlyCloseDisabled,
+        EarlyCloseError::AlreadyExercised => Error::Closed,
+    })?;
+    let event = state
+        .observe_closure(input.receiver, ClosureReasonV1::Manual, bounds)
+        .ok_or(Error::Closed)?;
+    Ok(crate::with_time_bounds(
+        Response::set_state(borsh::to_vec(&state).unwrap()),
+        bounds.at_least,
+        bounds.before,
+    )?
+    .event(event))
+}
+
 pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, Error> {
     pending.state.validate_address(receiver)?;
     if let Message::SetPaused { paused } = pending.message {

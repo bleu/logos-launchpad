@@ -1,10 +1,11 @@
-//! Weighted controls, schedule validation and observer checkpoints.
+//! Sale controls and weighted observer checkpoints.
 use crate::{Error, PoolAccount, PoolMode, WEIGHT_TOTAL, valid_weight_endpoints};
 use borsh::{BorshDeserialize, BorshSerialize};
 use lee_core::{
-    account::Actor,
-    program::{ProgramEvent, ReceiveInput, Response},
+    account::{AccountId, Actor},
+    program::{PdaSeed, ProgramEvent, ReceiveInput, Response},
 };
+use sale_policy::{EarlyCloseError, TimeBounds, events::ClosureReasonV1};
 use weighted_math_core::interpolate_weight;
 
 pub(super) fn end(state: &PoolAccount) -> Result<u64, Error> {
@@ -62,6 +63,45 @@ pub(super) fn set_paused(input: &ReceiveInput, paused: bool) -> Result<Response,
             response
         },
     )
+}
+
+pub(super) fn close_early(
+    input: &ReceiveInput,
+    factory_program_account: AccountId,
+) -> Result<Response, Error> {
+    let mut state = PoolAccount::decode(&input.pre_state)?;
+    state.validate_address(input.receiver)?;
+    if !state.funded || state.pending.is_some() {
+        return Err(Error::PendingFunding);
+    }
+    if factory_program_account == AccountId::default()
+        || state.factory_program_id != factory_program_account
+        || state.factory_owner
+            != AccountId::for_public_pda(
+                &factory_program_account,
+                &PdaSeed::new(state.factory_seed),
+            )
+        || input.from != Some(Actor::new(state.factory_owner, factory_program_account))
+    {
+        return Err(Error::Unauthorized);
+    }
+    if state.settlement_progress.is_complete() {
+        return Err(Error::Closed);
+    }
+    let bounds = TimeBounds {
+        at_least: None,
+        before: state.trade_bounds()?.before,
+    };
+    state.early_close.exercise().map_err(|error| match error {
+        EarlyCloseError::Disabled => Error::EarlyCloseDisabled,
+        EarlyCloseError::AlreadyExercised => Error::Closed,
+    })?;
+    let event = state
+        .record_closure(input.receiver, ClosureReasonV1::Manual, bounds)
+        .ok_or(Error::Closed)?;
+    curve_core::with_time_bounds(state.response(), bounds.at_least, bounds.before)
+        .map_err(|_| Error::InvalidTerms)
+        .map(|response| response.event(event))
 }
 
 // ---------------------------------------------------------------------------

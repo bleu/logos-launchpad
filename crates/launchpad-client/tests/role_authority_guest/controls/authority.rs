@@ -369,7 +369,13 @@ fn namespace_freeze_and_emergency_transfer_do_not_control_another_namespace_sale
         first.collateral,
         &[id(&key(48)), id(&participant)],
     );
-    create_controls_sale(&mut second, 1, None, curve_core::PausePolicy::Disabled);
+    create_controls_sale(
+        &mut second,
+        1,
+        None,
+        curve_core::PausePolicy::Disabled,
+        curve_core::EarlyClosePolicy::Disabled,
+    );
     assert_ne!(first.pool, second.pool);
     let state = &mut second.state;
     let actors = &second.actors;

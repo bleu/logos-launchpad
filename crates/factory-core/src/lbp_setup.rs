@@ -11,6 +11,7 @@ pub(super) use post_close::{begin_hook, begin_payout};
 
 const MINT_COMMIT: [u8; 8] = *b"LZLBMINT";
 const FUNDING_COMMIT: [u8; 8] = *b"LZLBFUND";
+const LAUNCH_STATE_VERSION: u16 = 9;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize,
@@ -24,6 +25,7 @@ pub struct FixedPriceInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: curve_core::BuyPolicy,
     pub pause_policy: PausePolicy,
+    pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
@@ -51,6 +53,7 @@ pub struct WeightedInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: curve_core::BuyPolicy,
     pub pause_policy: PausePolicy,
+    pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
@@ -118,6 +121,7 @@ pub struct LbpLaunchState {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: curve_core::BuyPolicy,
     pub pause_policy: PausePolicy,
+    pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
@@ -180,6 +184,7 @@ struct SetupInputs {
     per_block_token_limit: Option<u128>,
     buy_policy: curve_core::BuyPolicy,
     pause_policy: PausePolicy,
+    early_close_policy: EarlyClosePolicy,
     ending_policy: EndingPolicy,
     trade_mode: TradeMode,
     sell_fee_bps: u16,
@@ -216,6 +221,7 @@ pub(super) fn create_fixed(
             per_block_token_limit: inputs.per_block_token_limit,
             buy_policy: inputs.buy_policy,
             pause_policy: inputs.pause_policy,
+            early_close_policy: inputs.early_close_policy,
             ending_policy: inputs.ending_policy,
             trade_mode: inputs.trade_mode,
             sell_fee_bps: inputs.sell_fee_bps,
@@ -283,6 +289,7 @@ pub(super) fn create_weighted(
             per_block_token_limit: inputs.per_block_token_limit,
             buy_policy: inputs.buy_policy,
             pause_policy: inputs.pause_policy,
+            early_close_policy: inputs.early_close_policy,
             ending_policy: inputs.ending_policy,
             trade_mode: inputs.trade_mode,
             sell_fee_bps: inputs.sell_fee_bps,
@@ -424,6 +431,7 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
         per_block_token_limit: inputs.per_block_token_limit,
         buy_policy: inputs.buy_policy,
         pause_policy: inputs.pause_policy,
+        early_close_policy: inputs.early_close_policy,
         ending_policy: inputs.ending_policy,
         trade_mode: inputs.trade_mode,
         sell_fee_bps: inputs.sell_fee_bps,
@@ -433,7 +441,7 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
             LbpSetupMode::FixedPrice => *b"LZFXLAUN",
             LbpSetupMode::Weighted { .. } => *b"LZWGLAUN",
         },
-        version: 8,
+        version: LAUNCH_STATE_VERSION,
         creator_role_id: compute_creator_role_pda(inputs.namespace, program, inputs.launch_salt),
         mode: inputs.mode,
         creation_stage: LbpCreationStage::Minted,
@@ -634,6 +642,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 | Message::WithdrawFactoryProceeds { creator, .. }
                 | Message::SetPaused { creator, .. }
                 | Message::SetWeightedPaused { creator, .. }
+                | Message::CloseSale { creator }
                 | Message::WithdrawWeightedProceeds { creator }
                 | Message::ClaimWeightedAllocation { creator } => creator,
                 _ => return Err(Error::InvalidState),
@@ -647,6 +656,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 pending.command,
                 Message::SetPaused { .. }
                     | Message::SetWeightedPaused { .. }
+                    | Message::CloseSale { .. }
                     | Message::WithdrawWeightedProceeds { .. }
                     | Message::WithdrawFactoryProceeds { .. }
                     | Message::ClaimCreatorAllocation { .. }
@@ -908,7 +918,7 @@ impl LbpLaunchState {
             LbpSetupMode::FixedPrice => *b"LZFXLAUN",
             LbpSetupMode::Weighted { .. } => *b"LZWGLAUN",
         };
-        if self.format != expected || self.version != 8 {
+        if self.format != expected || self.version != LAUNCH_STATE_VERSION {
             return Err(Error::InvalidState);
         }
         Ok(())

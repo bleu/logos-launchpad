@@ -13,6 +13,7 @@ pub(super) fn seeded_state(
     let pool_state = PoolAccount {
         buy_policy: curve_core::BuyPolicy::Open,
         trade_control: curve_core::TradeControl::Unrestricted,
+        early_close: curve_core::EarlyCloseControl::Disabled,
         allowed_input_token: Some(pool::TokenSide::Token1),
         funded: true,
         closure_observed: false,
@@ -183,9 +184,11 @@ pub(super) fn curve_factory_env_with_reserve(
         graduation_reserve,
         [24; 32],
         0,
+        curve_core::EarlyClosePolicy::Disabled,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn curve_factory_env_with_fee(
     hook: bool,
     configuration: Vec<u8>,
@@ -194,6 +197,7 @@ pub(super) fn curve_factory_env_with_fee(
     graduation_reserve: u128,
     salt: [u8; 32],
     protocol_fee_bps: u16,
+    early_close_policy: curve_core::EarlyClosePolicy,
 ) -> FixedFactoryEnv {
     let mut env = curve_factory_fixture(salt);
     let creator = env.creator();
@@ -203,6 +207,7 @@ pub(super) fn curve_factory_env_with_fee(
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: policy.clone(),
         pause_policy: curve_core::PausePolicy::Disabled,
+        early_close_policy,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: 0,
         sell_fee_bps: 0,
@@ -229,6 +234,7 @@ pub(super) fn curve_factory_env_with_fee(
     let stored = saved_curve_factory(&env);
     assert_eq!(stored.creation_stage, factory_core::CreationStage::Active);
     assert_eq!(stored.buy_policy, policy);
+    assert_eq!(stored.early_close_policy, early_close_policy);
     assert_eq!(stored.ending_policy, curve_core::EndingPolicy::Scheduled);
     assert_eq!(stored.sell_fee_bps, 0u16);
     env.state = clock_state(env.state, 100_000).with_programs_at([(
@@ -441,6 +447,7 @@ pub(super) fn curve_factory_setup_case(
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: policy.clone(),
         pause_policy: curve_core::PausePolicy::Disabled,
+        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy,
         trade_mode: u8::from(sell_fee_bps > 0),
         sell_fee_bps,

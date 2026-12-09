@@ -65,6 +65,7 @@ fn closed_sale(
             factory_core::Message::CreateFactoryPool {
                 buy_policy: curve_core::BuyPolicy::Open,
                 pause_policy: curve_core::PausePolicy::Disabled,
+                early_close_policy: curve_core::EarlyClosePolicy::Disabled,
                 ending_policy: curve_core::EndingPolicy::Either,
                 trade_mode: 0,
                 sell_fee_bps: 0,

@@ -5,7 +5,7 @@ use curve_core::token_custody::{create_holding, token as fungible, transfer_from
 mod controls;
 mod creation;
 mod settlement;
-pub(super) use controls::begin_pause;
+pub(super) use controls::begin_control;
 pub(super) use creation::{begin, create};
 pub(super) use settlement::{begin_claim, begin_settlement};
 
@@ -26,6 +26,7 @@ fn validate_pool(
         .map_err(|_| Error::InvalidState)?;
     if saved.buy_policy != state.buy_policy
         || saved.trade_control.policy() != state.pause_policy
+        || saved.early_close.policy() != state.early_close_policy
         || saved.namespace != state.namespace
         || saved.owner != actor.account_id
         || saved.owner_program
@@ -101,7 +102,8 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 | Message::ContinueCreation { creator, .. }
                 | Message::ClaimCreatorAllocation { creator, .. }
                 | Message::WithdrawFactoryProceeds { creator, .. }
-                | Message::SetPaused { creator, .. } => creator,
+                | Message::SetPaused { creator, .. }
+                | Message::CloseSale { creator } => creator,
                 Message::ExecuteGraduationHook { creator_hint } => {
                     creator_hint.ok_or(Error::Unauthorized)?
                 }
@@ -115,8 +117,17 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             } else {
                 authority::verify(input, role, creator)?;
             }
-            if let Message::SetPaused { paused, .. } = pending.command {
-                return Ok(controls::finish_pause(&state, paused));
+            match pending.command {
+                Message::SetPaused { paused, .. } => {
+                    return Ok(controls::forward(
+                        &state,
+                        &curve_core::Message::SetPaused { paused },
+                    ));
+                }
+                Message::CloseSale { .. } => {
+                    return Ok(controls::forward(&state, &curve_core::Message::CloseEarly));
+                }
+                _ => {}
             }
             pending.proof = false;
             state.pending = Some(pending);

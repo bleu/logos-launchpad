@@ -1,5 +1,5 @@
 use factory_core::{LbpLaunchState, LbpSetupMode, compute_factory_seed, compute_graduation_pda};
-use lbp_core::{BlockAllocation, PoolAccount, PoolMode, TradeControl};
+use lbp_core::{BlockAllocation, EarlyCloseControl, PoolAccount, PoolMode, TradeControl};
 use lee_core::account::Actor;
 
 pub fn funded_pool(factory: Actor, launch: &LbpLaunchState) -> PoolAccount {
@@ -28,6 +28,7 @@ pub fn funded_pool(factory: Actor, launch: &LbpLaunchState) -> PoolAccount {
         BlockAllocation::new(launch.per_block_token_limit).unwrap(),
         &launch.buy_policy,
         TradeControl::new(launch.pause_policy),
+        EarlyCloseControl::new(launch.early_close_policy),
         launch.ending_policy,
         launch.trade_mode,
         launch.sell_fee_bps,

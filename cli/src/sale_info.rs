@@ -160,6 +160,7 @@ pub(super) fn show(
             "initial_virtual_collateral_reserve": info.initial_virtual_collateral_reserve,
             "pool_observation": info.pool.map(|pool| json!({
                 "funded": pool.funded,
+                "early_close_exercised": pool.early_close_exercised,
                 "saved_lifecycle": match pool.state.lifecycle {
                     pool::PoolLifecycle::Open => "open",
                     pool::PoolLifecycle::Closed => "closed",
@@ -212,6 +213,7 @@ fn terms(terms: &SavedSaleTerms) -> Value {
         "total_supply": terms.total_supply,
         "buy_policy": terms.buy_policy,
         "pause_policy": terms.pause_policy,
+        "early_close_policy": terms.early_close_policy,
         "ending_policy": terms.ending_policy,
         "trade_mode": TradeModeArg::from(terms.trade_mode),
         "sell_fee_bps": terms.sell_fee_bps,
@@ -249,6 +251,7 @@ fn lbp_view(engine: &str, sale: &LbpSaleInfo) -> Value {
         "pool_observation": sale.pool.as_ref().map(|pool| json!({
             "funded": pool.funded,
             "paused": pool.paused,
+            "early_close_exercised": pool.early_close_exercised,
             "closure_observed": pool.closure_observed,
             "settlement_progress": settlement_progress(pool.settlement_progress),
         })),

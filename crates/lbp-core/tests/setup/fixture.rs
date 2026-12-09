@@ -28,6 +28,7 @@ pub(super) fn prepare_from(factory_program: AccountId) -> ReceiveInput {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: lbp_core::PausePolicy::Disabled,
+        early_close_policy: lbp_core::EarlyClosePolicy::default(),
         ending_policy: lbp_core::EndingPolicy::Either,
         trade_mode: lbp_core::TradeMode::BuyOnly,
         sell_fee_bps: 0,

@@ -599,6 +599,7 @@ fn graduation_reserve_manual_settlement_returns_to_creator_once_all_engines() {
                 0,
                 factory_core::GraduationPolicy::default(),
                 120,
+                curve_core::EarlyClosePolicy::Disabled,
             ),
             factory_core::GraduationIntentKind::Weighted => {
                 let (state, factory, pool, launch, escrow, key, actors, salt) =

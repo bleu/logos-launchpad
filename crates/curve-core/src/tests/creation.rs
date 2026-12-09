@@ -352,19 +352,35 @@ fn activation_binds_open_and_expired_branches_to_inclusion_time() {
 }
 
 #[test]
-fn pause_policy_survives_deferred_creation_and_activation() {
-    for policy in [
-        crate::PausePolicy::Disabled,
-        crate::PausePolicy::AuthorityControlled,
+fn controls_survive_deferred_creation_and_activation() {
+    for (pause, early_close) in [
+        (
+            crate::PausePolicy::Disabled,
+            crate::EarlyClosePolicy::default(),
+        ),
+        (
+            crate::PausePolicy::AuthorityControlled,
+            crate::EarlyClosePolicy::CreatorControlled,
+        ),
     ] {
         let mut message = create_message();
-        if let Message::CreatePool { pause_policy, .. } = &mut message {
-            *pause_policy = policy;
+        if let Message::CreatePool {
+            pause_policy,
+            early_close_policy,
+            ..
+        } = &mut message
+        {
+            *pause_policy = pause;
+            *early_close_policy = early_close;
         }
         let created = handle(&create_request(message)).unwrap();
         let created = answer_reads(created, &pool_state(), namespace(), [0, 0]).unwrap();
         let state = PoolAccount::decode(&created.post_state.unwrap()).unwrap();
-        assert_eq!(state.trade_control, crate::TradeControl::new(policy));
+        assert_eq!(state.trade_control, crate::TradeControl::new(pause));
+        assert_eq!(
+            state.early_close,
+            crate::EarlyCloseControl::new(early_close)
+        );
         let activated = answer_reads(
             start(&state, Message::ActivatePool { now: 1 }).unwrap(),
             &state,
@@ -372,13 +388,9 @@ fn pause_policy_survives_deferred_creation_and_activation() {
             [state.pool.real_reserve0, state.pool.real_reserve1],
         )
         .unwrap();
-        assert_eq!(
-            PoolAccount::decode(&activated.post_state.unwrap())
-                .unwrap()
-                .trade_control
-                .policy(),
-            policy
-        );
+        let activated = PoolAccount::decode(&activated.post_state.unwrap()).unwrap();
+        assert_eq!(activated.trade_control, state.trade_control);
+        assert_eq!(activated.early_close, state.early_close);
     }
 }
 

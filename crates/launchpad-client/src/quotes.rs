@@ -21,6 +21,9 @@ pub fn quote_lbp_trade(
         return Err(ClientError::PoolSelectionMismatch);
     }
     validate_lbp_pool_binding(sale, pool_account)?;
+    if pool_account.early_close.is_exercised() {
+        return Err(ClientError::SaleClosedEarly);
+    }
     if config.emergency.is_frozen {
         return Err(ClientError::NamespaceFrozen);
     }
@@ -88,15 +91,7 @@ pub fn quote_buy(
     now: u64,
     observed_block: Option<u64>,
 ) -> Result<pool::SwapOutcome> {
-    if config.emergency.is_frozen {
-        return Err(ClientError::NamespaceFrozen);
-    }
-    if !pool_account.funded {
-        return Err(ClientError::PoolFundingPending);
-    }
-    if pool_account.trade_control.is_paused() {
-        return Err(ClientError::PoolPaused);
-    }
+    check_curve_quote(pool_account, config)?;
     if pool_account
         .allowed_input_token
         .is_some_and(|side| side != pool::TokenSide::Token1)
@@ -166,7 +161,10 @@ pub(super) fn quote_sell_exact_output(
         .map_err(ClientError::QuoteSellExactOutput)
 }
 
-fn check_curve_sell(pool_account: &curve_core::PoolAccount, config: &Config) -> Result<()> {
+fn check_curve_quote(pool_account: &curve_core::PoolAccount, config: &Config) -> Result<()> {
+    if pool_account.early_close.is_exercised() {
+        return Err(ClientError::SaleClosedEarly);
+    }
     if config.emergency.is_frozen {
         return Err(ClientError::NamespaceFrozen);
     }
@@ -176,6 +174,11 @@ fn check_curve_sell(pool_account: &curve_core::PoolAccount, config: &Config) -> 
     if pool_account.trade_control.is_paused() {
         return Err(ClientError::PoolPaused);
     }
+    Ok(())
+}
+
+fn check_curve_sell(pool_account: &curve_core::PoolAccount, config: &Config) -> Result<()> {
+    check_curve_quote(pool_account, config)?;
     if pool_account
         .allowed_input_token
         .is_some_and(|side| side != pool::TokenSide::Token0)
@@ -193,15 +196,7 @@ pub fn quote_buy_with_collateral(
     now: u64,
     observed_block: Option<u64>,
 ) -> Result<pool::SwapOutcome> {
-    if config.emergency.is_frozen {
-        return Err(ClientError::NamespaceFrozen);
-    }
-    if !pool_account.funded {
-        return Err(ClientError::PoolFundingPending);
-    }
-    if pool_account.trade_control.is_paused() {
-        return Err(ClientError::PoolPaused);
-    }
+    check_curve_quote(pool_account, config)?;
     if pool_account
         .allowed_input_token
         .is_some_and(|side| side != pool::TokenSide::Token1)

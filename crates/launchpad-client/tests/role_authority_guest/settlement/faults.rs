@@ -125,6 +125,7 @@ fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: curve_core::PausePolicy::Disabled,
+        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Either,
         trade_mode: 0,
         sell_fee_bps: 0,

@@ -80,6 +80,7 @@ fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
         state.per_block_token_limit,
         state.buy_policy,
         state.pause_policy,
+        state.early_close_policy,
         state.ending_policy,
         state.trade_mode,
         state.sell_fee_bps,
@@ -91,9 +92,9 @@ fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
         + 8;
     assert_eq!(
         &bytes[version_offset..version_offset + 2],
-        &8_u16.to_le_bytes()
+        &9_u16.to_le_bytes()
     );
-    for old_version in [2_u16, 5, 6] {
+    for old_version in [2_u16, 5, 6, 8] {
         bytes[version_offset..version_offset + 2].copy_from_slice(&old_version.to_le_bytes());
         assert_eq!(
             factory_core::LbpLaunchState::decode(&bytes).err(),

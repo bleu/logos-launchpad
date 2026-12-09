@@ -141,6 +141,81 @@ fn pause_policy_and_trade_control_have_independent_wire_tags() {
 }
 
 #[test]
+fn early_close_messages_append_to_each_program() {
+    assert_wire(curve_core::Message::CloseEarly, "11");
+    assert_wire(lbp_core::Message::CloseEarly, "16");
+    assert_wire(
+        factory_core::Message::CloseSale {
+            creator: AccountId::new([5; 32]),
+        },
+        &format!("0f{}", "05".repeat(32)),
+    );
+    for (module, tag) in [("curve", 17), ("lbp", 22)] {
+        assert_eq!(
+            variant(module, "Message", "CloseEarly"),
+            json!({"tag":tag,"name":"CloseEarly","fields":[]})
+        );
+    }
+    assert_eq!(
+        variant("factory", "Message", "CloseSale"),
+        json!({"tag":15,"name":"CloseSale","fields":[{"name":"creator","type":"AccountId"}]})
+    );
+}
+
+#[test]
+fn early_close_policy_and_control_keep_separate_wire_tags() {
+    use curve_core::{EarlyCloseControl, EarlyClosePolicy};
+
+    assert_wire(EarlyClosePolicy::default(), "00");
+    assert_wire(EarlyClosePolicy::CreatorControlled, "01");
+    assert_wire(EarlyCloseControl::Disabled, "00");
+    assert_wire(EarlyCloseControl::Available, "01");
+    assert_wire(EarlyCloseControl::Exercised, "02");
+    for (name, variants) in [
+        (
+            "EarlyClosePolicy",
+            ["Disabled", "CreatorControlled"].as_slice(),
+        ),
+        (
+            "EarlyCloseControl",
+            ["Disabled", "Available", "Exercised"].as_slice(),
+        ),
+    ] {
+        for (tag, item) in variants.iter().enumerate() {
+            assert_eq!(
+                variant("controls", name, item),
+                json!({"tag":tag,"name":item,"fields":[]})
+            );
+        }
+    }
+    for (module, name, previous) in [
+        ("factory", "FactoryState", "pause_policy"),
+        ("lbp_setup", "FixedPriceInputs", "pause_policy"),
+        ("lbp_setup", "WeightedInputs", "pause_policy"),
+        ("lbp_setup", "LbpLaunchState", "pause_policy"),
+        ("lbp", "FixedPricePoolInputs", "pause_policy"),
+        ("lbp", "WeightedPoolInputs", "pause_policy"),
+        ("curve", "PoolAccount", "trade_control"),
+        ("lbp", "PoolAccount", "trade_control"),
+    ] {
+        let schema = schema();
+        let fields = schema["modules"][module][name]["fields"]
+            .as_array()
+            .unwrap();
+        let index = fields
+            .iter()
+            .position(|field| field["name"] == previous)
+            .unwrap();
+        let expected = if name == "PoolAccount" {
+            json!({"name":"early_close","type":"EarlyCloseControl"})
+        } else {
+            json!({"name":"early_close_policy","type":"EarlyClosePolicy"})
+        };
+        assert_eq!(fields[index + 1], expected, "{module}::{name}");
+    }
+}
+
+#[test]
 fn ending_policies_have_independent_wire_tags() {
     let schema = schema();
     let imports = schema["imports"]["sale_policy"].as_array().unwrap();
@@ -161,16 +236,16 @@ fn ending_policies_have_independent_wire_tags() {
 }
 
 #[test]
-fn immutable_policy_fields_follow_controls_except_inside_the_curve_pool() {
+fn ending_policy_follows_early_close_except_inside_the_curve_pool() {
     let schema = schema();
     for (module, name, previous) in [
-        ("factory", "FactoryState", "pause_policy"),
-        ("lbp_setup", "FixedPriceInputs", "pause_policy"),
-        ("lbp_setup", "WeightedInputs", "pause_policy"),
-        ("lbp_setup", "LbpLaunchState", "pause_policy"),
-        ("lbp", "FixedPricePoolInputs", "pause_policy"),
-        ("lbp", "WeightedPoolInputs", "pause_policy"),
-        ("lbp", "PoolAccount", "trade_control"),
+        ("factory", "FactoryState", "early_close_policy"),
+        ("lbp_setup", "FixedPriceInputs", "early_close_policy"),
+        ("lbp_setup", "WeightedInputs", "early_close_policy"),
+        ("lbp_setup", "LbpLaunchState", "early_close_policy"),
+        ("lbp", "FixedPricePoolInputs", "early_close_policy"),
+        ("lbp", "WeightedPoolInputs", "early_close_policy"),
+        ("lbp", "PoolAccount", "early_close"),
         ("pool", "Pool", "fees_collected"),
     ] {
         let fields = schema["modules"][module][name]["fields"]

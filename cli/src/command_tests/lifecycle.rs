@@ -138,6 +138,90 @@ async fn assert_sale_pause(
 }
 
 #[tokio::test]
+async fn close_sale_signs_one_factory_call_for_each_engine() {
+    use lee::SignedTransaction as _;
+    use wallet::WalletSequencerClient;
+
+    let sale = curve_sale();
+    let (curve, [address, _]) = fee_collection_fixture();
+    let (fixed, fixed_factory, _) = funded_lbp_sale(false);
+    let (weighted, weighted_factory, _) = funded_lbp_sale(true);
+    for (mut node, factory) in [
+        (curve, Actor::new(address, sale.factory_program_id)),
+        (fixed, fixed_factory),
+        (weighted, weighted_factory),
+    ] {
+        let hash = HashType([34; 32]);
+        node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+        let (_home, path, wallet, creator) = test_wallet(&node);
+        let (code, result) = run_sale_command(
+            wallet,
+            factory,
+            sale.namespace,
+            "close-sale",
+            &path,
+            &["--creator", &creator.to_string()],
+            &mut Vec::new(),
+        )
+        .await;
+        assert_eq!(code, 0, "{result}");
+        assert_eq!(result["status"], "executed");
+        assert_eq!(result["transaction_hash"], hex::encode(hash));
+        assert_eq!(node.sent_count(), 1);
+        let Some((LeeTransaction::Public(tx), _)) = node.get_transaction(hash).await.unwrap()
+        else {
+            panic!("expected a public close transaction");
+        };
+        assert_eq!(tx.check_stateless().unwrap(), [creator]);
+        let root = &tx.message().execution.root;
+        assert_eq!(root.to, factory);
+        assert_eq!(
+            borsh::from_slice::<factory_core::Message>(&root.message).unwrap(),
+            factory_core::Message::CloseSale { creator },
+        );
+        assert_eq!(
+            tx.message().public_context.actors.get(&Actor::new(
+                creator,
+                curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
+            )),
+            Some(&Authority::Signer),
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn close_sale_recovers_the_pending_hash_without_resubmitting() {
+    let (mut node, factory, launch) = funded_lbp_sale(true);
+    let (send_hash, received_hash) = std::sync::mpsc::channel();
+    node.accept_and_lose_reply(None, move |hash| send_hash.send(hash).unwrap());
+    let (_home, path, wallet, creator) = test_wallet(&node);
+    let mut errors = Vec::new();
+    let (code, result) = run_sale_command(
+        wallet,
+        factory,
+        launch.namespace,
+        "close-sale",
+        &path,
+        &["--creator", &creator.to_string()],
+        &mut errors,
+    )
+    .await;
+    let hash = hex::encode(received_hash.try_recv().unwrap());
+    assert_eq!(code, 3, "{result}");
+    assert_eq!(result["status"], "pending");
+    assert_eq!(result["transaction_hash"], hash);
+    assert!(
+        String::from_utf8(errors)
+            .unwrap()
+            .contains(&format!("launchpad tx-status {hash}"))
+    );
+    let (code, status) = super::tx_status::check_status(&node, &hash).await;
+    assert_eq!(code, 3, "{status}");
+    assert_eq!(status["status"], "included");
+    assert_eq!(node.sent_count(), 1);
+}
+
+#[tokio::test]
 async fn freeze_namespace_uses_the_saved_emergency_authority() {
     use wallet::WalletSequencerClient;
 

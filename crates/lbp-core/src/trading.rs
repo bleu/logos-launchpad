@@ -206,6 +206,9 @@ impl Pending {
                 expiry,
             );
         }
+        if self.state.early_close.is_exercised() {
+            return Err(Error::Closed);
+        }
         if config.emergency.is_frozen {
             return Err(Error::Frozen);
         }
@@ -518,20 +521,6 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
     if !state.funded {
         return Err(Error::PendingFunding);
     }
-    if matches!(
-        message,
-        Message::BuyExactInput { .. }
-            | Message::BuyExactOutput { .. }
-            | Message::BuyWeightedExactInput { .. }
-            | Message::BuyWeightedExactOutput { .. }
-            | Message::SellExactInput { .. }
-            | Message::SellWeightedExactInput { .. }
-            | Message::SellExactOutput { .. }
-            | Message::SellWeightedExactOutput { .. }
-    ) && state.trade_control.is_paused()
-    {
-        return Err(Error::Paused);
-    }
     let trade = !matches!(
         message,
         Message::CollectFees
@@ -540,6 +529,12 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
             | Message::Settle { .. }
     );
     if trade {
+        if state.early_close.is_exercised() {
+            return Err(Error::Closed);
+        }
+        if state.trade_control.is_paused() {
+            return Err(Error::Paused);
+        }
         validate_trade_window(&state, &message)?;
     }
     let buyer = if let Message::Settle {

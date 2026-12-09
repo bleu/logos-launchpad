@@ -33,6 +33,7 @@ pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, Acco
         (
             curve_core::BuyPolicy::Open,
             lbp_core::TradeControl::Unrestricted,
+            lbp_core::EarlyCloseControl::Disabled,
             if end.is_some() {
                 lbp_core::EndingPolicy::Either
             } else {

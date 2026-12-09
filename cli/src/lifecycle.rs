@@ -127,6 +127,20 @@ pub(super) async fn set_sale_paused<C: WalletSequencerClient>(
     Ok(WriteSuccess::single(hash, Some(salt)))
 }
 
+pub(super) async fn close_sale<C: WalletSequencerClient>(
+    namespace: lee::AccountId,
+    args: SaleCreatorArgs,
+    open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
+) -> Result<WriteSuccess> {
+    let sale = args.sale;
+    let factory = load_deployment(&sale.factory_program_path, sale.factory_program_account)?;
+    let wallet = open_wallet()?;
+    let salt = sale.launch.launch_salt;
+    let hash =
+        launchpad_client::close_sale(&wallet, &factory, namespace, salt, args.creator).await?;
+    Ok(WriteSuccess::single(hash, Some(salt)))
+}
+
 pub(super) async fn creator_handover<C: WalletSequencerClient>(
     namespace: lee::AccountId,
     args: CreatorHandoverArgs,
