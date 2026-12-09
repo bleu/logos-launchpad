@@ -150,6 +150,55 @@ async fn exact_output_buy_defaults_to_one_percent_of_the_full_debit() {
 }
 
 #[tokio::test]
+async fn curve_quotes_disclose_opt_in_and_reject_an_exercised_early_close() {
+    use curve_core::{EarlyCloseControl, EarlyClosePolicy};
+
+    let mut transport = trade_fixture();
+    let (mut state, mut pool) = trade_state();
+    let buy = Trade::BuyExactOutput { tokens: 100 };
+    state.early_close_policy = EarlyClosePolicy::CreatorControlled;
+    save_trade_state(&mut transport, &state, &pool);
+    assert!(matches!(
+        trade_client(&transport).quote(pool_address(), buy).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+
+    pool.early_close = EarlyCloseControl::new(state.early_close_policy);
+    save_trade_state(&mut transport, &state, &pool);
+    let quote = trade_client(&transport)
+        .quote(pool_address(), buy)
+        .await
+        .unwrap();
+    assert_eq!(
+        quote.early_close_policy,
+        EarlyClosePolicy::CreatorControlled
+    );
+
+    pool.early_close.exercise().unwrap();
+    pool.closure_observed = true;
+    pool.pool.lifecycle = pool::PoolLifecycle::Closed;
+    save_trade_state(&mut transport, &state, &pool);
+    for trade in [
+        buy,
+        Trade::BuyExactInput { collateral: 100 },
+        Trade::SellExactInput { tokens: 100 },
+        Trade::SellExactOutput { collateral: 100 },
+    ] {
+        let client = trade_client(&transport);
+        assert!(matches!(
+            client.quote(pool_address(), trade).await,
+            Err(ClientError::SaleClosedEarly)
+        ));
+        assert!(matches!(
+            client
+                .prepare(pool_address(), trade, AccountId::new([9; 32]))
+                .await,
+            Err(ClientError::SaleClosedEarly)
+        ));
+    }
+}
+
+#[tokio::test]
 async fn preparation_requires_a_saved_image_pin_even_with_a_loader_header() {
     let mut transport = trade_fixture();
     transport.deploy(CURVE_PROGRAM_ID, ENGINE_IMAGE_ID);

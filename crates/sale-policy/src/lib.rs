@@ -5,7 +5,9 @@
 mod controls;
 pub mod events;
 mod settlement;
-pub use controls::{PauseError, PausePolicy, TradeControl};
+pub use controls::{
+    EarlyCloseControl, EarlyCloseError, EarlyClosePolicy, PauseError, PausePolicy, TradeControl,
+};
 pub use settlement::{
     GraduationPolicy, SettlementAmounts, SettlementError, SettlementPayouts, SettlementProgress,
     SettlementRoute,

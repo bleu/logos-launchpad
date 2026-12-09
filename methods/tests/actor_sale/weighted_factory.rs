@@ -138,6 +138,7 @@ pub(super) fn weighted_factory_env_with_reserve(
         graduation_policy,
         graduation_reserve,
         [24; 32],
+        curve_core::EarlyClosePolicy::Disabled,
     )
 }
 
@@ -149,6 +150,7 @@ pub(super) fn weighted_factory_env_with_salt(
     graduation_policy: factory_core::GraduationPolicy,
     graduation_reserve: u128,
     salt: [u8; 32],
+    early_close_policy: curve_core::EarlyClosePolicy,
 ) -> (
     V03State,
     AccountId,
@@ -236,6 +238,7 @@ pub(super) fn weighted_factory_env_with_salt(
                 per_block_token_limit: None,
                 buy_policy: curve_core::BuyPolicy::Open,
                 pause_policy: curve_core::PausePolicy::AuthorityControlled,
+                early_close_policy,
                 ending_policy: lbp_core::EndingPolicy::Scheduled,
                 trade_mode,
                 sell_fee_bps,
@@ -264,6 +267,10 @@ pub(super) fn weighted_factory_env_with_salt(
     )
     .unwrap();
     assert!(fixed_pool(&state, pool).funded);
+    assert_eq!(
+        fixed_pool(&state, pool).early_close,
+        lbp_core::EarlyCloseControl::new(early_close_policy)
+    );
     assert_eq!(fixed_pool(&state, pool).sell_fee_bps, sell_fee_bps);
     assert_eq!(
         factory_core::LbpLaunchState::decode(

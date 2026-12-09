@@ -120,7 +120,7 @@ async fn accepted_transaction(receipt: Option<TransactionReceipt>) -> (FixtureTr
     (node, hash)
 }
 
-async fn check_status(node: &FixtureTransport, hash: &str) -> (u8, Value) {
+pub(super) async fn check_status(node: &FixtureTransport, hash: &str) -> (u8, Value) {
     let cli = Cli::try_parse_from(["launchpad", "tx-status", hash, "--json"]).unwrap();
     let sends_before = node.sent_count();
     let mut output = Vec::new();

@@ -82,6 +82,8 @@ pub(super) enum Command {
     PauseSale(SaleCreatorArgs),
     /// Resume trades on one factory sale, subject to its ending rules.
     ResumeSale(SaleCreatorArgs),
+    /// Permanently close one sale that allows creator early close.
+    CloseSale(SaleCreatorArgs),
     /// Nominate a new creator for a funded curve sale or cancel the current nomination.
     NominateCreator(NominateCreatorArgs),
     /// Accept a funded curve sale's creator nomination with the nominee's signing key.
@@ -360,6 +362,9 @@ pub(super) struct CreateSaleArgs {
     /// Let the current creator pause and resume swaps.
     #[arg(long)]
     pausable: bool,
+    /// Let the current creator close the sale early. The sale cannot reopen.
+    #[arg(long)]
+    allow_early_close: bool,
     /// Saved adapter deployment address.
     #[arg(long, value_parser = parse_public_account_id, requires_all = ["graduation_launch_bps", "graduation_collateral_bps"])]
     pub(super) graduation_hook_program_id: Option<lee::AccountId>,
@@ -533,6 +538,7 @@ impl CreateSaleArgs {
         Ok(FixedPriceInputs {
             buy_policy,
             pause_policy: self.pause_policy(),
+            early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
             sell_fee_bps: self.sell_fee_bps,
@@ -572,6 +578,7 @@ impl CreateSaleArgs {
         Ok(WeightedInputs {
             buy_policy,
             pause_policy: self.pause_policy(),
+            early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
             sell_fee_bps: self.sell_fee_bps,
@@ -602,6 +609,14 @@ impl CreateSaleArgs {
         self.allocation_release
             .unwrap_or(AllocationReleaseArg::AfterEnd)
             .into()
+    }
+
+    fn early_close_policy(&self) -> launchpad_client::EarlyClosePolicy {
+        if self.allow_early_close {
+            launchpad_client::EarlyClosePolicy::CreatorControlled
+        } else {
+            launchpad_client::EarlyClosePolicy::Disabled
+        }
     }
 
     fn pause_policy(&self) -> launchpad_client::PausePolicy {
@@ -644,6 +659,7 @@ impl CreateSaleArgs {
         CreateSaleRequest {
             buy_policy: launchpad_client::BuyPolicy::Open,
             pause_policy: self.pause_policy(),
+            early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
             sell_fee_bps: self.sell_fee_bps,

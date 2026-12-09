@@ -262,6 +262,7 @@ pub(super) fn lbp_graduation_env_with_reserve(
             0,
             graduation_policy,
             graduation_reserve,
+            curve_core::EarlyClosePolicy::Disabled,
         );
         if buy {
             env.buy(100, 156);

@@ -176,6 +176,7 @@ async fn price_previews_the_default_buy_limit_without_opening_a_wallet() {
     assert!(errors.is_empty());
     assert_eq!(quote["pool"], curve_pool().to_string());
     assert_eq!(quote["operation"], "buy_exact_output");
+    assert_eq!(quote["early_close_policy"], "Disabled");
     assert_eq!(quote["slippage_bps"], 100);
     assert_eq!(quote["max_amount_in"], 258);
     assert_eq!(quote["namespace_fee"], 6);

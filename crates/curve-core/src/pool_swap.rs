@@ -14,6 +14,9 @@ use sale_policy::events::{SaleEventKindV1, TradeFormV1};
 pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> {
     let state = PoolAccount::decode(&input.pre_state)?;
     state.validate_address(input.receiver)?;
+    if state.early_close.is_exercised() {
+        return Err(Error::Closed);
+    }
     if state.trade_control.is_paused() {
         return Err(Error::Paused);
     }
@@ -97,6 +100,9 @@ pub(crate) fn payout(
 pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Response, Error> {
     let receiver = input.receiver;
     pending.state.validate_address(receiver)?;
+    if pending.state.early_close.is_exercised() {
+        return Err(Error::Closed);
+    }
     if pending.state.trade_control.is_paused() {
         return Err(Error::Paused);
     }

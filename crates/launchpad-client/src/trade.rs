@@ -7,8 +7,9 @@ use lee_core::program::ProgramId;
 use wallet::WalletSequencerClient;
 
 use crate::{
-    BuyPolicy, ClientError, ExactInputTradeTerms, ExactOutputTradeTerms, LbpQuoteRequest, LbpSale,
-    MembershipPath, PublicInvocation, PublicWriteWallet, Result, SaleSelection,
+    BuyPolicy, ClientError, EarlyClosePolicy, ExactInputTradeTerms, ExactOutputTradeTerms,
+    LbpQuoteRequest, LbpSale, MembershipPath, PublicInvocation, PublicWriteWallet, Result,
+    SaleSelection,
     allowlist::TradeMembership,
     build_fixed_price_buy_invocation, build_fixed_price_buy_with_collateral_invocation,
     build_fixed_price_sell_exact_output_invocation, build_fixed_price_sell_invocation,
@@ -77,6 +78,7 @@ pub struct TradeQuote {
     pub amounts: TradeAmounts,
     pub limit: TradeLimit,
     pub bound: TradeBound,
+    pub early_close_policy: EarlyClosePolicy,
     /// Saved chain second for a weighted quote.
     pub pricing_time: Option<u64>,
 }
@@ -91,7 +93,11 @@ pub struct TradeAmounts {
 }
 
 impl TradeQuote {
-    fn from_curve(sale: SaleSelection, quote: CurveTradeQuote) -> Self {
+    fn from_curve(
+        sale: SaleSelection,
+        quote: CurveTradeQuote,
+        early_close_policy: EarlyClosePolicy,
+    ) -> Self {
         Self {
             sale,
             trade: quote.trade,
@@ -104,6 +110,7 @@ impl TradeQuote {
             },
             limit: quote.limit,
             bound: quote.bound,
+            early_close_policy,
             pricing_time: None,
         }
     }
@@ -241,10 +248,17 @@ impl<'a, C: WalletSequencerClient> TradeClient<'a, C> {
                 if factory.creation_stage != crate::CreationStage::Active || !pool.funded {
                     return Err(ClientError::PoolFundingPending);
                 }
+                if pool.early_close.is_exercised() {
+                    return Err(ClientError::SaleClosedEarly);
+                }
                 let now = now.ok_or(ClientError::InvalidTradeTime)?;
                 let quote =
                     observe_curve_trade(self.transport, selection, pool, trade, limit, now).await?;
-                Ok(TradeQuote::from_curve(sale.selection, quote))
+                Ok(TradeQuote::from_curve(
+                    sale.selection,
+                    quote,
+                    pool.early_close.policy(),
+                ))
             }
             (
                 SaleSelection::FixedPrice(selection) | SaleSelection::Weighted(selection),
@@ -254,6 +268,9 @@ impl<'a, C: WalletSequencerClient> TradeClient<'a, C> {
                     || !pool.funded
                 {
                     return Err(ClientError::PoolFundingPending);
+                }
+                if pool.early_close.is_exercised() {
+                    return Err(ClientError::SaleClosedEarly);
                 }
                 observe_lbp_trade(
                     self.transport,
@@ -386,6 +403,7 @@ async fn observe_lbp_trade(
         amounts,
         limit,
         bound,
+        early_close_policy: pool.early_close.policy(),
         pricing_time,
     })
 }

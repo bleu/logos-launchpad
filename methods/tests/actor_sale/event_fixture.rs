@@ -255,6 +255,7 @@ pub(super) fn curve_event_env_with_terms(
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: curve_core::PausePolicy::AuthorityControlled,
+        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy,
         trade_mode: 1,
         sell_fee_bps,

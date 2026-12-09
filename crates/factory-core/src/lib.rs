@@ -16,8 +16,8 @@ mod hook;
 mod lbp_setup;
 mod mint;
 pub use curve_core::{
-    AUTHORITY_PROGRAM_ACCOUNT_ID, EndingPolicy, PausePolicy, SettlementAmounts, SettlementError,
-    SettlementProgress, SettlementRoute, TOKEN_PROGRAM_ACCOUNT_ID,
+    AUTHORITY_PROGRAM_ACCOUNT_ID, EarlyClosePolicy, EndingPolicy, PausePolicy, SettlementAmounts,
+    SettlementError, SettlementProgress, SettlementRoute, TOKEN_PROGRAM_ACCOUNT_ID,
 };
 pub use hook::{
     AdapterMessage, AdapterState, GraduationIntent, GraduationIntentKind, GraduationRequest,
@@ -77,6 +77,7 @@ pub struct GraduationHook {
 pub struct FactoryState {
     pub buy_policy: BuyPolicy,
     pub pause_policy: PausePolicy,
+    pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
@@ -225,6 +226,7 @@ pub enum Message {
     CreateFactoryPool {
         buy_policy: BuyPolicy,
         pause_policy: PausePolicy,
+        early_close_policy: EarlyClosePolicy,
         ending_policy: EndingPolicy,
         trade_mode: u8,
         sell_fee_bps: u16,
@@ -296,6 +298,9 @@ pub enum Message {
         namespace: AccountId,
         namespace_program: AccountId,
         sales: Vec<AccountId>,
+    },
+    CloseSale {
+        creator: AccountId,
     },
 }
 pub type Instruction = Message;
@@ -628,11 +633,11 @@ fn handle_inner(input: &ReceiveInput) -> Result<Response, Error> {
             namespace_program,
             sales,
         } => fee_collection::begin(input, namespace, namespace_program, sales),
-        command @ Message::SetPaused { .. } => {
+        command @ (Message::SetPaused { .. } | Message::CloseSale { .. }) => {
             if LbpLaunchState::decode(&input.pre_state).is_ok() {
                 lbp_setup::begin_payout(input, command)
             } else {
-                curve::begin_pause(input, command)
+                curve::begin_control(input, command)
             }
         }
         message @ Message::ExecuteGraduationHook { .. }

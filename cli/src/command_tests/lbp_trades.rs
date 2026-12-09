@@ -191,6 +191,39 @@ fn save_clock(node: &mut FixtureTransport, block_id: u64, timestamp: u64) {
 }
 
 #[tokio::test]
+async fn price_discloses_opt_in_and_rejects_early_closed_lbp_sales() {
+    for weighted in [false, true] {
+        for exercised in [false, true] {
+            let mut node = custom_trade_fixture(
+                weighted,
+                |launch| {
+                    launch.early_close_policy =
+                        launchpad_client::EarlyClosePolicy::CreatorControlled
+                },
+                |pool| {
+                    if exercised {
+                        pool.early_close.exercise().unwrap();
+                        pool.closure_observed = true;
+                    }
+                },
+            );
+            if !exercised && weighted {
+                save_clock(&mut node, 11, 60_000);
+            }
+            let (code, result) = price(&node, &["--collateral", "100"]).await;
+            if exercised {
+                assert_eq!(code, 1, "{result}");
+                assert_eq!(result["error"]["category"], "sale_closed_early");
+            } else {
+                assert_eq!(code, 0, "{result}");
+                assert_eq!(result["early_close_policy"], "CreatorControlled");
+            }
+            assert_eq!(node.sent_count(), 0);
+        }
+    }
+}
+
+#[tokio::test]
 async fn weighted_price_cannot_quote_without_the_canonical_clock() {
     let node = trade_fixture(true);
     let (code, result) = price(&node, &["--collateral", "100"]).await;

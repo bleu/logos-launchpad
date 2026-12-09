@@ -1,25 +1,41 @@
 use super::*;
+use factory_core::EarlyClosePolicy;
 
 #[test]
-fn weighted_pause_policy_survives_setup_and_rejects_substitution() {
-    for policy in [
-        curve_core::PausePolicy::Disabled,
-        curve_core::PausePolicy::AuthorityControlled,
+fn weighted_controls_bind_initial_policies_through_setup() {
+    for (policy, early_close_policy) in [
+        (
+            curve_core::PausePolicy::Disabled,
+            EarlyClosePolicy::default(),
+        ),
+        (
+            curve_core::PausePolicy::AuthorityControlled,
+            EarlyClosePolicy::CreatorControlled,
+        ),
     ] {
         let mut terms = inputs();
         terms.pause_policy = policy;
+        terms.early_close_policy = early_close_policy;
         let (_, prepared, bytes, setup) = prepared_with_terms(terms);
         let state = LbpLaunchState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
         assert_eq!(state.pause_policy, policy);
+        assert_eq!(state.early_close_policy, early_close_policy);
         let pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
+        let initial_close = lbp_core::EarlyCloseControl::new(early_close_policy);
         assert_eq!(pool.trade_control.policy(), policy);
-        for control in [
-            curve_core::TradeControl::Unrestricted,
-            curve_core::TradeControl::Running,
-            curve_core::TradeControl::Paused,
+        assert_eq!(pool.early_close, initial_close);
+        for (control, early_close) in [
+            (curve_core::TradeControl::Unrestricted, initial_close),
+            (curve_core::TradeControl::Running, initial_close),
+            (curve_core::TradeControl::Paused, initial_close),
+            (
+                curve_core::TradeControl::new(policy),
+                lbp_core::EarlyCloseControl::Exercised,
+            ),
         ] {
             let mut pool = pool.clone();
             pool.trade_control = control;
+            pool.early_close = early_close;
             let result = advance(
                 &setup,
                 &prepared,
@@ -30,12 +46,13 @@ fn weighted_pause_policy_survives_setup_and_rejects_substitution() {
                     holding(state.collateral_definition_id, 100),
                 ],
             );
-            if control.policy() != policy {
+            if control.policy() != policy || early_close != initial_close {
                 assert_eq!(result.err(), Some(Error::InvalidState));
             } else {
                 let complete =
                     LbpLaunchState::decode(result.unwrap().post_state.as_ref().unwrap()).unwrap();
                 assert_eq!(complete.pause_policy, policy);
+                assert_eq!(complete.early_close_policy, early_close_policy);
                 assert_eq!(complete.creation_stage, LbpCreationStage::Complete);
             }
         }
@@ -43,16 +60,17 @@ fn weighted_pause_policy_survives_setup_and_rejects_substitution() {
 }
 
 #[test]
-fn shared_pause_requires_the_sale_creator_on_every_call_before_pool_forwarding() {
+fn shared_controls_require_the_sale_creator_on_every_call_before_pool_forwarding() {
     let (input, response, _) = minted(CreatorAllocationRelease::AfterEnd);
     let mut state = LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = LbpCreationStage::Complete;
     state.pause_policy = curve_core::PausePolicy::AuthorityControlled;
+    state.early_close_policy = EarlyClosePolicy::CreatorControlled;
     assert!(matches!(
         state.mode,
         factory_core::LbpSetupMode::Weighted { .. }
     ));
-    lbp_pause_forwarding::assert_creator_authority_and_pool_forwarding(input, state);
+    lbp_control_forwarding::assert_creator_authority_and_pool_forwarding(input, state);
 }
 
 #[test]

@@ -10,7 +10,13 @@ const PRIVATE: &str = "Private/11111111111111111111111111111111";
 #[test]
 fn private_creator_lifecycle_is_rejected_before_wallet_access() {
     let salt = "11".repeat(32);
-    for command in ["pause-sale", "resume-sale", "withdraw", "claim"] {
+    for command in [
+        "pause-sale",
+        "resume-sale",
+        "close-sale",
+        "withdraw",
+        "claim",
+    ] {
         let error = Cli::try_parse_from([
             "launchpad",
             command,
@@ -125,6 +131,7 @@ fn launchpad_exposes_creator_and_participant_commands() {
     let cli = Cli::command();
     for command in [
         "create-sale",
+        "close-sale",
         "nominate-creator",
         "accept-creator",
         "withdraw",
@@ -473,6 +480,10 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
         args.sale_request().pause_policy,
         launchpad_client::PausePolicy::Disabled
     );
+    assert_eq!(
+        args.sale_request().early_close_policy,
+        launchpad_client::EarlyClosePolicy::Disabled
+    );
     for (options, expected) in [
         (vec![], launchpad_client::EndingPolicy::Depletion),
         (
@@ -514,14 +525,18 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
             .validate_route()
             .is_err()
     );
-    let mut pausable = arguments.clone();
-    pausable.push("--pausable");
-    let Command::CreateSale(args) = Cli::try_parse_from(pausable).unwrap().command else {
+    let mut creator_controls = arguments.clone();
+    creator_controls.extend(["--pausable", "--allow-early-close"]);
+    let Command::CreateSale(args) = Cli::try_parse_from(creator_controls).unwrap().command else {
         panic!("create sale")
     };
     assert_eq!(
         args.sale_request().pause_policy,
         launchpad_client::PausePolicy::AuthorityControlled
+    );
+    assert_eq!(
+        args.sale_request().early_close_policy,
+        launchpad_client::EarlyClosePolicy::CreatorControlled
     );
     for flag in ["--graduation-launch-bps", "--graduation-collateral-bps"] {
         for value in ["0", "10000"] {

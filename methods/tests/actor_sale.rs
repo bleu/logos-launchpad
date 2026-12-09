@@ -41,6 +41,8 @@ mod creation;
 mod curve_fixture;
 #[path = "actor_sale/distribution.rs"]
 mod distribution;
+#[path = "actor_sale/early_close.rs"]
+mod early_close;
 #[path = "actor_sale/event_fixture.rs"]
 mod event_fixture;
 #[path = "actor_sale/events.rs"]

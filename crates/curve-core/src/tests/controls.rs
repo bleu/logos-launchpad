@@ -1,8 +1,9 @@
 use super::fixture::{
-    HOLDER, PROGRAM, TOKEN0, TOKEN1, answer_reads, event_kinds, handle, namespace, pool_id,
-    pool_state, start,
+    FACTORY, HOLDER, PROGRAM, TOKEN0, TOKEN1, answer_reads, call, event_kinds, handle, namespace,
+    owner, pool_id, pool_state, start,
 };
-use crate::{Config, Message, PoolAccount};
+use crate::events::{ClosureReasonV1, EventTimeBoundsV1, SaleEventKindV1};
+use crate::{Config, EarlyCloseControl, EndingPolicy, Error, Message, PoolAccount, TradeControl};
 use lee_core::account::{Actor, ActorState};
 use lee_core::program::ReceiveInput;
 
@@ -277,4 +278,134 @@ fn resume_does_not_clear_namespace_freeze_or_change_schedule() {
         ),
         Err(crate::Error::Frozen)
     ));
+}
+
+#[test]
+fn early_close_stops_trades_and_allows_withdrawal_before_expiry() {
+    let mut state = pool_state();
+    state.early_close = EarlyCloseControl::Available;
+    state.trade_control = TradeControl::Paused;
+    state.pool.ending_policy = EndingPolicy::Either;
+    state.pool.close_on_depletion = Some(pool::TokenSide::Token0);
+    let response = start(&state, Message::CloseEarly).unwrap();
+    let window = response.validity.timestamps;
+    assert_eq!(window.start(), None);
+    assert_eq!(window.end(), Some(42_000));
+    assert!(window.is_valid_for(41_999));
+    assert!(!window.is_valid_for(42_000));
+    assert!(response.sync_messages.is_empty());
+    assert_eq!(
+        event_kinds(&response),
+        vec![SaleEventKindV1::Closed {
+            reason: ClosureReasonV1::Manual,
+            inclusion_bounds: EventTimeBoundsV1 {
+                at_least: None,
+                before: Some(42),
+            },
+        }],
+    );
+    let closed = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+    state.early_close = EarlyCloseControl::Exercised;
+    state.closure_observed = true;
+    state.pool.lifecycle = pool::PoolLifecycle::Closed;
+    assert_eq!(closed, state);
+    for message in [
+        Message::CloseEarly,
+        Message::SetPaused { paused: false },
+        Message::SwapExactInput {
+            amount_in: 28,
+            min_amount_out: 1,
+            token_in: TOKEN1,
+            membership: None,
+            now: 1,
+        },
+    ] {
+        assert_eq!(start(&closed, message).err(), Some(Error::Closed));
+    }
+
+    let mut config = Config::decode(&namespace()).unwrap();
+    config.emergency.is_frozen = true;
+    let withdrawal = Message::WithdrawReserves { now: 1 };
+    let response = answer_reads(
+        start(&closed, withdrawal.clone()).unwrap(),
+        &closed,
+        borsh::to_vec(&config).unwrap().into(),
+        [800, 100],
+    )
+    .unwrap();
+    assert_eq!(response.validity.timestamps.start(), None);
+    assert_eq!(response.validity.timestamps.end(), None);
+    assert!(
+        event_kinds(&response)
+            .iter()
+            .all(|event| !matches!(event, SaleEventKindV1::Closed { .. }))
+    );
+    let withdrawn = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
+    assert!(withdrawn.early_close.is_exercised());
+    assert_eq!(withdrawn.pool.lifecycle, pool::PoolLifecycle::Withdrawn);
+    assert_eq!(
+        answer_reads(
+            start(&withdrawn, withdrawal).unwrap(),
+            &withdrawn,
+            namespace(),
+            [0, 0]
+        )
+        .err(),
+        Some(Error::Closed),
+    );
+}
+
+#[test]
+fn early_close_requires_the_funded_canonical_factory_and_loses_to_depletion() {
+    let mut state = pool_state();
+    assert_eq!(
+        start(&state, Message::CloseEarly).err(),
+        Some(Error::EarlyCloseDisabled)
+    );
+    state.early_close = EarlyCloseControl::Available;
+    state.funded = false;
+    assert_eq!(
+        start(&state, Message::CloseEarly).err(),
+        Some(Error::PendingFunding)
+    );
+    state.funded = true;
+    for from in [
+        None,
+        Some(Actor::new(owner(), PROGRAM)),
+        Some(Actor::new(HOLDER, FACTORY)),
+    ] {
+        let mut input = call(
+            pool_id(),
+            borsh::to_vec(&state).unwrap().into(),
+            from,
+            Message::CloseEarly,
+        );
+        input.grants.insert(input.receiver);
+        assert_eq!(handle(&input).err(), Some(Error::Unauthorized));
+    }
+    let input = call(
+        pool_id(),
+        borsh::to_vec(&state).unwrap().into(),
+        Some(Actor::new(owner(), FACTORY)),
+        Message::CloseEarly,
+    );
+    assert_eq!(
+        crate::handle(&input, PROGRAM).err(),
+        Some(Error::Unauthorized)
+    );
+
+    for (policy, end) in [
+        (EndingPolicy::Either, Some(42)),
+        (EndingPolicy::Depletion, None),
+    ] {
+        state.pool.close_on_depletion = Some(pool::TokenSide::Token0);
+        state.pool.ending_policy = policy;
+        state.pool.close_timestamp = end;
+        state.pool.real_reserve0 = 0;
+        assert_eq!(
+            start(&state, Message::CloseEarly).err(),
+            Some(Error::Closed)
+        );
+    }
+    assert_eq!(borsh::to_vec(&Message::CloseEarly).unwrap(), [17]);
 }

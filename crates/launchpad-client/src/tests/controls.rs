@@ -6,7 +6,8 @@ use wallet::WalletSequencerClient;
 
 use crate::curve::factory_pool_addresses;
 use crate::{
-    ClientError, CreatorHandoverAction, WriteTransport, build_set_factory_paused_invocation,
+    ClientError, CreatorHandoverAction, WriteTransport, build_close_factory_sale_invocation,
+    build_close_lbp_sale_invocation, build_set_factory_paused_invocation,
     build_set_lbp_paused_invocation, submit_creator_handover,
 };
 
@@ -16,13 +17,14 @@ use super::{
 };
 
 #[test]
-fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
+fn sale_control_builders_keep_creator_signers_and_factory_relay_admission() {
     let creator = AccountId::new([9; 32]);
     let curve = build_set_factory_paused_invocation(sale(), creator, true);
     let lbp = build_set_lbp_paused_invocation(lbp_sale(), creator, true);
-    for (call, namespace, salt, factory_program, engine, role) in [
+    for (call, close, namespace, salt, factory_program, engine, role) in [
         (
             &curve,
+            build_close_factory_sale_invocation(sale(), creator),
             sale().namespace,
             sale().launch_salt,
             sale().factory_program_id,
@@ -35,6 +37,7 @@ fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
         ),
         (
             &lbp,
+            build_close_lbp_sale_invocation(lbp_sale(), creator),
             lbp_sale().namespace,
             lbp_sale().launch_salt,
             lbp_sale().factory_program_id,
@@ -62,6 +65,12 @@ fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
                 paused: true
             }
         );
+        assert_eq!(
+            close.instruction,
+            factory_core::Message::CloseSale { creator }
+        );
+        assert_eq!(close.destination, call.destination);
+        assert_eq!(close.signer_grants(), call.signer_grants());
         assert!(call.actors.contains(&Actor::new(
             creator,
             curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
@@ -70,13 +79,19 @@ fn pause_builders_keep_current_role_signers_and_factory_relay_admission() {
             Actor::new(factory, engine),
             Actor::new(role, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         ] {
-            assert!(
-                call.account_mentions()
-                    .iter()
-                    .any(|mention| mention.actor() == actor
-                        && !mention.authorizes
-                        && matches!(mention.identity, wallet::AccountIdentity::PublicPda { .. }))
-            );
+            for invocation in [call, &close] {
+                assert!(
+                    invocation
+                        .account_mentions()
+                        .iter()
+                        .any(|mention| mention.actor() == actor
+                            && !mention.authorizes
+                            && matches!(
+                                mention.identity,
+                                wallet::AccountIdentity::PublicPda { .. }
+                            ))
+                );
+            }
         }
     }
 }

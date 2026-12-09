@@ -424,6 +424,33 @@ fn creation_preserves_pause_policy_and_checks_it_on_the_active_sale() {
 }
 
 #[test]
+fn creation_binds_the_early_close_policy_to_the_saved_sale() {
+    use curve_core::EarlyClosePolicy::{CreatorControlled, Disabled};
+
+    let sale = sale();
+    let creator = AccountId::new([9; 32]);
+    let mut request = creation();
+    for policy in [Disabled, CreatorControlled] {
+        request.early_close_policy = policy;
+        let call = build_create_sale_invocation(sale, creator, request.clone()).unwrap();
+        assert!(
+            matches!(call.instruction, factory_core::Message::CreateFactoryPool { early_close_policy, .. } if early_close_policy == policy)
+        );
+    }
+    let mut state = valid_factory_state(sale);
+    assert!(matches!(
+        next_creation_invocation(sale, creator, request.clone(), Some(&state)),
+        Err(ClientError::LaunchParametersMismatch)
+    ));
+    state.early_close_policy = CreatorControlled;
+    assert!(
+        next_creation_invocation(sale, creator, request, Some(&state))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
 fn creation_accepts_only_factory_ending_windows() {
     use curve_core::EndingPolicy::{Depletion, Either, Manual, Scheduled};
     for ending in [Manual, Scheduled, Depletion, Either] {

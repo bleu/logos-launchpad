@@ -532,7 +532,8 @@ impl FactoryFixture {
             | factory_core::Message::ContinueCreation { .. }
             | factory_core::Message::ClaimCreatorAllocation { .. }
             | factory_core::Message::WithdrawFactoryProceeds { .. }
-            | factory_core::Message::SetPaused { .. } => {
+            | factory_core::Message::SetPaused { .. }
+            | factory_core::Message::CloseSale { .. } => {
                 vec![Actor::new(id(signer), AUTHORITY)]
             }
             _ => vec![],

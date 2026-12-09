@@ -416,6 +416,7 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: curve_core::PausePolicy::AuthorityControlled,
+        early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: factory_core::TradeMode::BuyOnly,
         sell_fee_bps: 0x0102,
@@ -442,7 +443,7 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
     let message = factory_core::Message::CreateWeightedLbp {
         inputs: inputs.clone(),
     };
-    let mut expected = vec![8, 0, 0, 1, 1, 0, 2, 1, 0, 0, 0, 0, 0];
+    let mut expected = vec![8, 0, 0, 1, 1, 1, 0, 2, 1, 0, 0, 0, 0, 0];
     expected.extend_from_slice(creator.value());
     expected.extend_from_slice(&[6; 32]);
     expected.extend_from_slice(&[1, 0, 0, 0, b'W', 1, 0, 0, 0, b'u']);
@@ -476,6 +477,7 @@ fn fixed_pool_state_tuple_places_policies_after_trade_control() {
         (Some(17u128), Some(8u64), 5u128),
         curve_core::BuyPolicy::Open,
         curve_core::TradeControl::Unrestricted,
+        curve_core::EarlyCloseControl::Disabled,
         lbp_core::EndingPolicy::Either,
         factory_core::TradeMode::BuyOnly,
         0u16,
@@ -512,7 +514,7 @@ fn fixed_pool_state_tuple_places_policies_after_trade_control() {
         pool.settlement_progress,
         lbp_core::SettlementProgress::Unselected
     );
-    assert_eq!(&bytes[42..45], &[0, 0, 3]);
+    assert_eq!(&bytes[42..46], &[0, 0, 0, 3]);
     assert_eq!(borsh::to_vec(&pool).unwrap(), bytes);
 }
 
@@ -527,6 +529,7 @@ fn fixed_pool_terminal_states_use_progress_tags_instead_of_boolean_completion() 
             (None::<u128>, None::<u64>, 0u128),
             curve_core::BuyPolicy::Open,
             curve_core::TradeControl::Unrestricted,
+            curve_core::EarlyCloseControl::Disabled,
             lbp_core::EndingPolicy::Either,
             factory_core::TradeMode::BuyOnly,
             0u16,
@@ -568,6 +571,7 @@ fn weighted_pool_binds_the_split_and_keeps_seed_in_recorded_collateral() {
         (None::<u128>, None::<u64>, 0u128),
         curve_core::BuyPolicy::Open,
         curve_core::TradeControl::Unrestricted,
+        curve_core::EarlyCloseControl::Disabled,
         lbp_core::EndingPolicy::Scheduled,
         factory_core::TradeMode::BuyOnly,
         0u16,
@@ -604,7 +608,7 @@ fn weighted_pool_binds_the_split_and_keeps_seed_in_recorded_collateral() {
     bytes.push(0);
     let pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
     assert!(!pool.closure_observed);
-    assert_eq!(&bytes[18..25], &[0, 0, 1, 0, 0, 0, 1]);
+    assert_eq!(&bytes[18..26], &[0, 0, 0, 1, 0, 0, 0, 1]);
     assert_eq!(pool.graduation_adapter, Some(adapter));
     assert_eq!(pool.recorded_collateral, 140);
     assert_eq!(pool.graduation_policy.collateral_bps, 7500);

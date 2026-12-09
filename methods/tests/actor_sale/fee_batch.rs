@@ -44,6 +44,7 @@ fn fee_batch_collects_from_all_three_pricing_engines() {
         0,
         [26; 32],
         100,
+        curve_core::EarlyClosePolicy::Disabled,
     );
     state = state.with_public_accounts(
         [
@@ -218,6 +219,7 @@ fn fixed_and_weighted() -> (V03State, [(AccountId, Actor); 2]) {
         factory_core::GraduationPolicy::default(),
         0,
         [25; 32],
+        curve_core::EarlyClosePolicy::Disabled,
     );
     let payer = public_account_id(&fee_payer_key());
     let state = fixed.state.with_public_accounts(

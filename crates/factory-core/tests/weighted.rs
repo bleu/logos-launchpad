@@ -1,7 +1,7 @@
 #[path = "support/creation.rs"]
 mod creation_fixture;
-#[path = "support/lbp_pause_forwarding.rs"]
-mod lbp_pause_forwarding;
+#[path = "support/lbp_control_forwarding.rs"]
+mod lbp_control_forwarding;
 
 use creation_fixture::Creation;
 use factory_core::events::*;

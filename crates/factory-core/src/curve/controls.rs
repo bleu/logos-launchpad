@@ -1,14 +1,15 @@
-//! Creator-authorized forwarding of curve pause controls.
+//! Creator-authorized forwarding of curve controls.
 use super::*;
 
-pub(crate) fn begin_pause(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
+pub(crate) fn begin_control(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
     let mut state = FactoryState::decode(&input.pre_state)?;
     state.validate(input.receiver)?;
     if state.creation_stage != CreationStage::Active {
         return Err(Error::CreationPending);
     }
-    let Message::SetPaused { creator, .. } = command else {
-        return Err(Error::InvalidMessage);
+    let creator = match command {
+        Message::SetPaused { creator, .. } | Message::CloseSale { creator } => creator,
+        _ => return Err(Error::InvalidMessage),
     };
     state.pending = Some(Pending {
         command,
@@ -28,12 +29,9 @@ pub(crate) fn begin_pause(input: &ReceiveInput, command: Message) -> Result<Resp
     ))
 }
 
-pub(super) fn finish_pause(state: &FactoryState, paused: bool) -> Response {
+pub(super) fn forward(state: &FactoryState, message: &curve_core::Message) -> Response {
     state.response().send(
-        SyncMessage::new(
-            Actor::new(state.pool_id, state.curve_program_id),
-            &curve_core::Message::SetPaused { paused },
-        )
-        .with_pda_seeds([compute_factory_seed(state.namespace, state.launch_salt)]),
+        SyncMessage::new(Actor::new(state.pool_id, state.curve_program_id), message)
+            .with_pda_seeds([compute_factory_seed(state.namespace, state.launch_salt)]),
     )
 }

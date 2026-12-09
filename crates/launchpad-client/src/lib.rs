@@ -27,10 +27,10 @@ pub mod distribution;
 
 pub use curve::{
     CreateSaleRequest, build_buy_invocation, build_buy_with_collateral_invocation,
-    build_claim_creator_allocation_invocation, build_collect_fees_invocation,
-    build_create_sale_invocation, build_sell_invocation, build_set_factory_paused_invocation,
-    build_withdraw_factory_proceeds_invocation, curve_buy_policy, load_curve_config,
-    load_factory_pool, load_factory_state,
+    build_claim_creator_allocation_invocation, build_close_factory_sale_invocation,
+    build_collect_fees_invocation, build_create_sale_invocation, build_sell_invocation,
+    build_set_factory_paused_invocation, build_withdraw_factory_proceeds_invocation,
+    curve_buy_policy, load_curve_config, load_factory_pool, load_factory_state,
 };
 pub use curve_core::token_custody::{ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID};
 pub use curve_core::{
@@ -38,9 +38,9 @@ pub use curve_core::{
 };
 pub use error::{ClientError, Result};
 pub use factory_core::{
-    CreationStage, CreatorAllocationRelease, FixedPrice, FixedPriceInputs, GraduationHook,
-    GraduationPolicy, LbpCreationStage, MAX_FEE_COLLECTION_SALES, SaleStart, SettlementPayouts,
-    SettlementStage, TradeMode, WeightedInputs,
+    CreationStage, CreatorAllocationRelease, EarlyClosePolicy, FixedPrice, FixedPriceInputs,
+    GraduationHook, GraduationPolicy, LbpCreationStage, MAX_FEE_COLLECTION_SALES, SaleStart,
+    SettlementPayouts, SettlementStage, TradeMode, WeightedInputs,
 };
 pub use fee_collection::{FeeCollectionReceipt, collect_fees};
 pub use lbp_core::{
@@ -56,8 +56,9 @@ pub use invocation::{
     PublicInvocation, build_accept_role_invocation, build_nominate_role_invocation,
 };
 pub use lbp::{
-    build_create_fixed_price_invocation, build_create_weighted_invocation,
-    build_fixed_price_buy_invocation, build_fixed_price_buy_with_collateral_invocation,
+    build_close_lbp_sale_invocation, build_create_fixed_price_invocation,
+    build_create_weighted_invocation, build_fixed_price_buy_invocation,
+    build_fixed_price_buy_with_collateral_invocation,
     build_fixed_price_sell_exact_output_invocation, build_fixed_price_sell_invocation,
     build_set_lbp_paused_invocation, build_weighted_buy_invocation,
     build_weighted_buy_with_collateral_invocation, build_weighted_sell_exact_output_invocation,
@@ -65,8 +66,8 @@ pub use lbp::{
 };
 pub use lifecycle::{
     CreatorHandoverAction, FactorySession, LbpCreateRequest, LifecycleReceipt,
-    claim_creator_allocation, create_lbp_sale, next_creation_invocation, set_sale_paused,
-    submit_creator_handover, withdraw_factory_proceeds,
+    claim_creator_allocation, close_sale, create_lbp_sale, next_creation_invocation,
+    set_sale_paused, submit_creator_handover, withdraw_factory_proceeds,
 };
 pub use namespace::{
     AdminHandover, NamespaceAction, NamespaceHandoverAction, NamespaceReceipt,

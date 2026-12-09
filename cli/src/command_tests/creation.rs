@@ -549,6 +549,10 @@ async fn create_sale_verifies_a_fixed_price_start_now_and_its_allowlist() {
         launchpad_client::SaleStart::Now { timestamp: 0 }
     );
     assert_eq!(inputs.buy_policy, state.buy_policy);
+    assert_eq!(
+        inputs.early_close_policy,
+        launchpad_client::EarlyClosePolicy::Disabled
+    );
 
     let (code, result) = run_lbp_creation(transport.clone(), "fixed-price", &args, |_, _| {}).await;
     assert_eq!(code, 0, "{result}");
@@ -579,12 +583,18 @@ async fn create_sale_uses_the_explicit_weighted_schedule_and_seed() {
     let (actor, mut state) = lbp_state(true);
     state.creation_stage = factory_core::LbpCreationStage::Complete;
     state.pause_policy = PausePolicy::AuthorityControlled;
+    state.early_close_policy = launchpad_client::EarlyClosePolicy::CreatorControlled;
     state.allocation_release = factory_core::CreatorAllocationRelease::AfterSetup;
     state.creator_allocation_released = true;
     let mut transport = FixtureTransport::default();
     transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let mut args = WEIGHTED_ARGS.to_vec();
-    args.extend(["--pausable", "--allocation-release", "after-setup"]);
+    args.extend([
+        "--pausable",
+        "--allow-early-close",
+        "--allocation-release",
+        "after-setup",
+    ]);
     let (code, result) = run_lbp_creation_command(
         transport.clone(),
         "weighted",
@@ -612,6 +622,7 @@ async fn create_sale_uses_the_explicit_weighted_schedule_and_seed() {
     assert_eq!(inputs.collateral_seed, 100);
     assert_eq!(inputs.buy_policy, BuyPolicy::Open);
     assert_eq!(inputs.pause_policy, PausePolicy::AuthorityControlled);
+    assert_eq!(inputs.early_close_policy, state.early_close_policy);
     assert_eq!(
         inputs.allocation_release,
         factory_core::CreatorAllocationRelease::AfterSetup

@@ -78,6 +78,7 @@ pub(super) fn create_message() -> Message {
     Message::CreatePool {
         buy_policy: crate::BuyPolicy::Open,
         pause_policy: crate::PausePolicy::Disabled,
+        early_close_policy: crate::EarlyClosePolicy::default(),
         ending_policy: crate::EndingPolicy::Scheduled,
         sell_fee_bps: 0,
         per_block_token_limit: None,
@@ -122,6 +123,7 @@ pub(super) fn pool_state() -> PoolAccount {
     PoolAccount {
         buy_policy: crate::BuyPolicy::Open,
         trade_control: crate::TradeControl::new(crate::PausePolicy::Disabled),
+        early_close: crate::EarlyCloseControl::Disabled,
         allowed_input_token: None,
         funded: true,
         closure_observed: false,
@@ -148,7 +150,10 @@ pub(super) fn pool_state() -> PoolAccount {
 pub(super) fn start(state: &PoolAccount, message: Message) -> Result<Response, crate::Error> {
     let sender = if matches!(
         message,
-        Message::ActivatePool { .. } | Message::SetPaused { .. } | Message::WithdrawReserves { .. }
+        Message::ActivatePool { .. }
+            | Message::SetPaused { .. }
+            | Message::WithdrawReserves { .. }
+            | Message::CloseEarly
     ) {
         Actor::new(owner(), FACTORY)
     } else {

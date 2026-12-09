@@ -52,6 +52,9 @@ pub fn quote_trade(
     if !state.funded || state.pending.is_some() {
         return Err(Error::PendingFunding);
     }
+    if state.early_close.is_exercised() {
+        return Err(Error::Closed);
+    }
     if state.trade_control.is_paused() {
         return Err(Error::Paused);
     }

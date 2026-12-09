@@ -268,13 +268,39 @@ fn weighted_hook_binds_both_assets_and_includes_seed_in_the_split() {
 
 #[test]
 fn weighted_no_buyer_manual_completion_pays_inventory_and_seed_once() {
-    use factory_core::{SettlementProgress, SettlementReceipt, SettlementReply, SettlementRoute};
-    let (mut input, prepared, bytes, _) = prepared(CreatorAllocationRelease::AfterEnd);
+    weighted_manual_completion(false);
+}
+
+#[test]
+fn weighted_early_close_allows_separate_payout_before_start_and_safe_retry() {
+    weighted_manual_completion(true);
+}
+
+fn weighted_manual_completion(early_close: bool) {
+    use factory_core::{
+        EarlyClosePolicy, SettlementProgress, SettlementReceipt, SettlementReply, SettlementRoute,
+    };
+    let mut terms = inputs();
+    if early_close {
+        terms.early_close_policy = EarlyClosePolicy::CreatorControlled;
+    }
+    let (mut input, prepared, bytes, _) = prepared_with_terms(terms);
     let mut state = LbpLaunchState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = LbpCreationStage::Complete;
     let mut pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
     pool.funded = true;
     pool.recorded_collateral = 100;
+    if early_close {
+        let closed = lbp_control_forwarding::close_early(input.receiver, &state, &pool).unwrap();
+        assert!(closed.validity.timestamps.is_valid_for(100_000));
+        assert!(!closed.validity.timestamps.is_valid_for(300_000));
+        assert!(closed.sync_messages.is_empty());
+        let saved = lbp_core::PoolAccount::decode(closed.post_state.as_ref().unwrap()).unwrap();
+        assert_eq!(saved.remaining_inventory, 800);
+        assert_eq!(saved.recorded_collateral, 100);
+        pool = saved;
+    }
+    let expected_start = if early_close { None } else { Some(300_000) };
     input.pre_state = borsh::to_vec(&state).unwrap().into();
     input.from = None;
     input.message = borsh::to_vec(&Message::WithdrawWeightedProceeds { creator: id(42) }).unwrap();
@@ -283,7 +309,11 @@ fn weighted_no_buyer_manual_completion_pays_inventory_and_seed_once() {
     let response = handle(&input).unwrap();
     input = reply(&input, &response, borsh::to_vec(&pool).unwrap());
     let pending = handle(&input).unwrap();
-    assert_eq!(pending.validity.timestamps.start(), Some(300_000));
+    assert_eq!(pending.validity.timestamps.start(), expected_start);
+    assert_eq!(
+        pending.validity.timestamps.is_valid_for(100_000),
+        early_close
+    );
     let receipt = SettlementReceipt {
         factory: input.receiver,
         pool: Actor::new(state.pool_id, state.lbp_program_id),
@@ -349,7 +379,7 @@ fn weighted_no_buyer_manual_completion_pays_inventory_and_seed_once() {
     let noop = handle(&input).unwrap();
     assert!(noop.events.is_empty());
     assert!(noop.sync_messages.is_empty());
-    assert_eq!(noop.validity.timestamps.start(), Some(300_000));
+    assert_eq!(noop.validity.timestamps.start(), expected_start);
 }
 
 #[test]

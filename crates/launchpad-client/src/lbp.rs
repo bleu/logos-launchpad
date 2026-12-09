@@ -147,6 +147,18 @@ pub(super) fn lbp_setup_invocation(
     call
 }
 
+pub fn build_close_lbp_sale_invocation(
+    sale: LbpSale,
+    creator: AccountId,
+) -> PublicInvocation<FactoryInstruction> {
+    lbp_setup_invocation(
+        sale,
+        creator,
+        vec![authority_actor(creator)],
+        FactoryInstruction::CloseSale { creator },
+    )
+}
+
 pub fn build_set_lbp_paused_invocation(
     sale: LbpSale,
     creator: AccountId,

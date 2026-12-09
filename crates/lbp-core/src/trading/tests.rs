@@ -39,6 +39,7 @@ fn fixture() -> (PoolAccount, Config) {
         block_allocation: crate::BlockAllocation::default(),
         buy_policy: crate::BuyPolicy::Open,
         trade_control: TradeControl::Paused,
+        early_close: crate::EarlyCloseControl::Disabled,
         ending_policy: crate::EndingPolicy::Either,
         trade_mode: crate::TradeMode::BuyOnly,
         sell_fee_bps: 0,

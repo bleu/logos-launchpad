@@ -136,8 +136,10 @@ async fn a_funded_lbp_sale_accepts_only_an_authorized_matching_repeat() {
     let signer = public_account_id(&PublicAccountSecret::new([1; 32]));
     let mut inputs = fixed_creation();
     inputs.creator = signer;
+    inputs.early_close_policy = crate::EarlyClosePolicy::CreatorControlled;
     let mut state = valid_lbp_factory_state(false);
     state.buy_policy = inputs.buy_policy.clone();
+    state.early_close_policy = inputs.early_close_policy;
     state.graduation_hook = None;
     state.allocation_release = inputs.allocation_release;
     state.creator_allocation_released = true;
@@ -147,10 +149,11 @@ async fn a_funded_lbp_sale_accepts_only_an_authorized_matching_repeat() {
         curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
     );
     transport.save(actor, borsh::to_vec(&state).unwrap());
-    transport.save(
-        Actor::new(state.pool_id, sale.lbp_program_id),
-        borsh::to_vec(&lbp_fixture::funded_pool(actor, &state)).unwrap(),
-    );
+    let mut pool = lbp_fixture::funded_pool(actor, &state);
+    pool.early_close.exercise().unwrap();
+    pool.closure_observed = true;
+    let pool_actor = Actor::new(state.pool_id, sale.lbp_program_id);
+    transport.save(pool_actor, borsh::to_vec(&pool).unwrap());
     transport.save(role, creator_role_state(role, actor, signer));
     let home = tempfile::tempdir().unwrap();
     let (wallet, _) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
@@ -165,7 +168,7 @@ async fn a_funded_lbp_sale_accepts_only_an_authorized_matching_repeat() {
     assert!(receipt.transaction_hashes.is_empty());
 
     let mut conflict = inputs.clone();
-    conflict.buy_policy = curve_core::BuyPolicy::Open;
+    conflict.early_close_policy = crate::EarlyClosePolicy::Disabled;
     assert!(matches!(
         create_lbp_sale(&wallet, &factory, LbpCreateRequest::FixedPrice(conflict)).await,
         Err(ClientError::LaunchParametersMismatch)
@@ -188,6 +191,12 @@ async fn a_funded_lbp_sale_accepts_only_an_authorized_matching_repeat() {
     assert!(matches!(
         create_lbp_sale(&wallet, &factory, LbpCreateRequest::FixedPrice(inputs)).await,
         Err(ClientError::PublicSigningKeyUnavailable(id)) if id == holder
+    ));
+    pool.early_close = lbp_core::EarlyCloseControl::Disabled;
+    transport.save_live(pool_actor, borsh::to_vec(&pool).unwrap());
+    assert!(matches!(
+        load_sale_info(&transport, SaleSelection::FixedPrice(sale)).await,
+        Err(ClientError::FactorySaleMismatch)
     ));
     assert_eq!(transport.sent_count(), 0);
 }

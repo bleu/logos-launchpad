@@ -7,7 +7,7 @@ use lee_core::{
     account::{AccountId, Actor},
     program::ProgramEvent,
 };
-use sale_policy::EndingDecision;
+use sale_policy::{EndingDecision, TimeBounds};
 
 impl PoolAccount {
     pub(super) fn event(&self, receiver: Actor, kind: SaleEventKindV1) -> ProgramEvent {
@@ -39,11 +39,7 @@ impl PoolAccount {
         if self.closure_observed {
             return Ok(None);
         }
-        self.validate_policies()?;
-        let decision = self
-            .ending_policy
-            .settlement(self.end_timestamp, self.remaining_inventory)
-            .map_err(crate::ending_error)?;
+        let decision = self.ending_decision()?;
         let bounds = decision.inclusion_bounds();
         let reason = match decision {
             EndingDecision::Manual => ClosureReasonV1::Manual,
@@ -54,8 +50,20 @@ impl PoolAccount {
                 ClosureReasonV1::ScheduledEnd { timestamp }
             }
         };
+        Ok(self.record_closure(receiver, reason, bounds))
+    }
+
+    pub(super) fn record_closure(
+        &mut self,
+        receiver: Actor,
+        reason: ClosureReasonV1,
+        bounds: TimeBounds,
+    ) -> Option<ProgramEvent> {
+        if self.closure_observed {
+            return None;
+        }
         self.closure_observed = true;
-        Ok(Some(self.event(
+        Some(self.event(
             receiver,
             SaleEventKindV1::Closed {
                 reason,
@@ -64,7 +72,7 @@ impl PoolAccount {
                     before: bounds.before,
                 },
             },
-        )))
+        ))
     }
 
     pub(super) fn fee_event(

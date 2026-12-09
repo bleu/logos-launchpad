@@ -74,6 +74,8 @@ launchpad --json create-sale --engine bonding-curve --trade-mode buy-and-sell \
 
 Set `POOL` to the `pool` address in the successful result. If creation reports `verification_failed`, check the acknowledged transaction hash before you retry. See [allowlist setup](allowlist-proof.md) for restricted buys.
 
+Pass `--allow-early-close` to `create-sale` to give the current creator the option to end trading early. Use `close-sale` with the same Factory, namespace and sale salt, and sign as the current creator. Settlement is a separate command. See [ADR 0025](../adr/0025-sale-closing.md#creator-early-close).
+
 ### Deployment profile
 
 Save `launchpad_profile.json` next to `wallet_config.json`, or pass `--profile PATH` to a pool command. Use the sequencer URL from the wallet config and public deployment details from a trusted source. Replace the example addresses and image ID with your own values:
@@ -125,7 +127,7 @@ Add `--execution` to `check-builds.sh` to run the contract and signed SDK guest 
 
 The [sale tests](../../methods/tests/actor_sale.rs) and [signed SDK tests](../../crates/launchpad-client/tests/role_authority_guest.rs) load the vendored Token and ATA guests at the local program accounts. The SDK tests issue fresh collateral in disposable state. They check [single-transaction creation](../adr/0031-shared-launch-factory.md#shared-setup) for all three sale types, a first buy into an absent ATA, and weighted funding with surplus. A failed buyer credit leaves balances and sale state unchanged. A retry succeeds after the fault is removed.
 
-The contract tests cover trades, fee collection, settlement, graduation, distribution and [allowlisted buys](../../methods/tests/actor_sale/allowlist.rs). They check payouts to first-use treasury and distribution ATAs. The old Token guest and its state format are not used. Replacing a guest to inject a test fault does not establish live adapter replacement.
+The contract tests cover trades, fee collection, settlement, graduation, distribution and [allowlisted buys](../../methods/tests/actor_sale/allowlist.rs). The [creator early-close tests](../../methods/tests/actor_sale/early_close.rs) check the exclusive deadline and weighted settlement before the scheduled end. The tests also check payouts to first-use treasury and distribution ATAs. The old Token guest and its state format are not used. Replacing a guest to inject a test fault does not establish live adapter replacement.
 
 The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) check that the current administrator signs the nomination and the nominee signs acceptance. They also check that the SDK stops before submission if the nominee's key is missing or the Role Authority image does not match. These tests use a scripted transport.
 

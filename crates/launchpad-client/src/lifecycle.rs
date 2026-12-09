@@ -149,6 +149,7 @@ fn verify_lbp_creation(info: SaleInfo, request: &LbpCreateRequest) -> Result<Acc
                 && terms.creator_allocation == $inputs.creator_allocation
                 && terms.buy_policy == $inputs.buy_policy
                 && terms.pause_policy == $inputs.pause_policy
+                && terms.early_close_policy == $inputs.early_close_policy
                 && terms.ending_policy == $inputs.ending_policy
                 && terms.trade_mode == $inputs.trade_mode
                 && terms.sell_fee_bps == $inputs.sell_fee_bps
@@ -279,6 +280,25 @@ pub async fn set_sale_paused(
         SavedFactorySale::Lbp(sale, _) => {
             crate::build_set_lbp_paused_invocation(sale, creator, paused)
         }
+    };
+    submit_public_invocation(wallet, factory, call).await
+}
+
+/// Close a funded sale early. The factory checks eligibility at inclusion.
+pub async fn close_sale(
+    wallet: &PublicWriteWallet<impl WalletSequencerClient>,
+    factory: &ProgramHandle,
+    namespace: AccountId,
+    launch_salt: [u8; 32],
+    creator: AccountId,
+) -> Result<HashType> {
+    let call = match load_funded_sale(wallet.client(), namespace, factory.account_id, launch_salt)
+        .await?
+    {
+        SavedFactorySale::Curve(sale, _) => {
+            crate::build_close_factory_sale_invocation(sale, creator)
+        }
+        SavedFactorySale::Lbp(sale, _) => crate::build_close_lbp_sale_invocation(sale, creator),
     };
     submit_public_invocation(wallet, factory, call).await
 }
@@ -571,6 +591,7 @@ fn validate_completed_creation(
     }
     if !(state.buy_policy == request.buy_policy
         && state.pause_policy == request.pause_policy
+        && state.early_close_policy == request.early_close_policy
         && state.ending_policy == request.ending_policy
         && state.trade_mode == request.trade_mode
         && state.sell_fee_bps == request.sell_fee_bps

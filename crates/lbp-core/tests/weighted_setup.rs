@@ -27,6 +27,7 @@ fn weighted_inputs() -> WeightedPoolInputs {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
         pause_policy: lbp_core::PausePolicy::AuthorityControlled,
+        early_close_policy: lbp_core::EarlyClosePolicy::default(),
         ending_policy: lbp_core::EndingPolicy::Scheduled,
         trade_mode: lbp_core::TradeMode::BuyOnly,
         sell_fee_bps: 0,
@@ -507,19 +508,30 @@ fn weighted_policy_survives_every_prepare_and_activation_callback() {
 }
 
 #[test]
-fn weighted_preparation_preserves_each_explicit_pause_policy() {
-    for policy in [
-        lbp_core::PausePolicy::Disabled,
-        lbp_core::PausePolicy::AuthorityControlled,
+fn weighted_preparation_preserves_the_control_policies() {
+    for (pause, early_close) in [
+        (
+            lbp_core::PausePolicy::Disabled,
+            lbp_core::EarlyClosePolicy::default(),
+        ),
+        (
+            lbp_core::PausePolicy::AuthorityControlled,
+            lbp_core::EarlyClosePolicy::CreatorControlled,
+        ),
     ] {
         let mut input = prepare();
         let mut inputs = weighted_inputs();
-        inputs.pause_policy = policy;
+        inputs.pause_policy = pause;
+        inputs.early_close_policy = early_close;
         input.message = borsh::to_vec(&Message::PrepareWeighted { inputs }).unwrap();
         let response = handle(&input).unwrap();
         let state = lbp_core::PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
-        assert_eq!(state.trade_control.policy(), policy);
+        assert_eq!(state.trade_control.policy(), pause);
         assert!(!state.trade_control.is_paused());
+        assert_eq!(
+            state.early_close,
+            lbp_core::EarlyCloseControl::new(early_close)
+        );
     }
 }
 

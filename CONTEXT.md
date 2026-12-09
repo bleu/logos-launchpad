@@ -33,7 +33,8 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Creator | Sale authority holder responsible for creation and permitted lifecycle actions. Each sale has a separate creator role. |
 | Participant | Person or client that uses the configured-sales app to trade. |
 | Settlement | Post-close collection of remaining fees and permitted transfers of allocations or proceeds. |
-| Ending policy | Immutable `Scheduled`, `Depletion` or `Either` rule. Supported choices depend on the sale type. |
+| Ending policy | Immutable automatic `Scheduled`, `Depletion` or `Either` rule. Supported choices depend on the sale type. |
+| Early-close policy | Immutable creation option, off by default. When on, the current creator can end trading and make the saved settlement route available. See [ADR 0025](docs/adr/0025-sale-closing.md). |
 | Pause policy | Immutable choice to disable pause or allow the current creator to stop and resume trades. |
 | Trade mode | Immutable factory sale rule. `BuyOnly` permits both buy forms. `BuyAndSell` also permits both sell forms. See [trade modes](docs/adr/0021-modes-and-open-limits.md#sale-modes). |
 | Exact-output sell | Trade that pays a specified net collateral amount and caps the launch-token debit. |

@@ -1,10 +1,13 @@
-use super::{admin_call, emergency_key, fresh_sale, namespace_config, sale_with_pause, saved_pool};
+use super::{
+    admin_call, create_controls_sale, emergency_key, fresh_sale, namespace_config, sale_with_pause,
+    saved_pool,
+};
 use crate::fixture::{
     AUTHORITY, CURVE, FACTORY, FactoryFixture, TREASURY, balance, curve_call, curve_call_at,
-    declare, execute, execute_at, execute_invocation, holding, holding_account, id, key,
-    rejected_without_changes,
+    declare, execute, execute_at, execute_invocation, factory_fixture, holding, holding_account,
+    id, key, rejected_without_changes, signed_role_call,
 };
-use launchpad_client::build_collect_fees_invocation;
+use launchpad_client::{build_close_factory_sale_invocation, build_collect_fees_invocation};
 use lee::{Actor, V03State, test_utils::TestSigner};
 
 fn trade(
@@ -805,4 +808,98 @@ fn disabled_curve_pause_and_depleted_sale_controls_reject_without_changes() {
         );
         assert!(depleted.state == before);
     }
+}
+
+#[test]
+#[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
+fn curve_early_close_requires_the_current_creator_and_factory_relay() {
+    use curve_core::{EarlyClosePolicy, Message, PausePolicy};
+    use lez_compat_core::authority::Message as RoleMessage;
+
+    let mut fixture = factory_fixture();
+    create_controls_sale(
+        &mut fixture,
+        1,
+        Some(301),
+        PausePolicy::AuthorityControlled,
+        EarlyClosePolicy::CreatorControlled,
+    );
+    assert_eq!(
+        saved_pool(&fixture).early_close.policy(),
+        EarlyClosePolicy::CreatorControlled
+    );
+    assert!(!saved_pool(&fixture).early_close.is_exercised());
+    let creator = key(48);
+    let successor = key(49);
+    let sale = fixture.sale();
+    let now = fixture.inclusion_timestamp_ms;
+    let role =
+        factory_core::compute_curve_creator_role_pda(sale.namespace, FACTORY, sale.launch_salt);
+    signed_role_call(
+        &mut fixture.state,
+        &fixture.actors,
+        &creator,
+        RoleMessage::Nominate {
+            role,
+            next: id(&successor),
+        },
+    )
+    .unwrap();
+    let close = build_close_factory_sale_invocation(sale, id(&successor));
+    rejected_without_changes(
+        &mut fixture.state,
+        |state| execute_invocation(state, &close, &[&successor], now),
+        "Unauthorized",
+    );
+    signed_role_call(
+        &mut fixture.state,
+        &fixture.actors,
+        &successor,
+        RoleMessage::Accept {
+            role,
+            pda_seed: None,
+        },
+    )
+    .unwrap();
+    set_sale_paused(&mut fixture, &successor, true).unwrap();
+
+    let stale = build_close_factory_sale_invocation(sale, id(&creator));
+    rejected_without_changes(
+        &mut fixture.state,
+        |state| execute_invocation(state, &stale, &[&creator], now),
+        "Unauthorized",
+    );
+    let seat = Actor::new(id(&successor), CURVE);
+    for (target, message) in [
+        (Actor::new(fixture.pool, CURVE), Message::CloseEarly),
+        (
+            seat,
+            Message::Execute {
+                pool: fixture.pool,
+                instruction: Box::new(Message::CloseEarly),
+            },
+        ),
+    ] {
+        rejected_without_changes(
+            &mut fixture.state,
+            |state| {
+                execute_at(
+                    state,
+                    target,
+                    declare(&fixture.actors, &[seat]),
+                    message,
+                    &[&successor],
+                    now,
+                )
+            },
+            "Unauthorized",
+        );
+    }
+    execute_invocation(&mut fixture.state, &close, &[&successor], now).unwrap();
+    assert!(saved_pool(&fixture).early_close.is_exercised());
+    rejected_without_changes(
+        &mut fixture.state,
+        |state| execute_invocation(state, &close, &[&successor], now),
+        "Closed",
+    );
 }
