@@ -100,7 +100,7 @@ Warning acknowledgement frequency is deferred. Disclosure must still be present 
 
 ## Acceptance scenarios
 
-These scenarios define the full private route. The local bonding-curve check uses a public fee payer and does not exercise the full route.
+The local check verifies Token returns, rollback, and recovery for one bonding-curve buy. A public fee payer keeps network fees separate from trade accounting. Development mode lets the test check execution without verifying production proofs. The scenarios below define the full private route. Wallet Provider approval, production proofs, private gas funding and return, and private testnet execution remain unverified.
 
 | Scenario | Required result |
 | --- | --- |
