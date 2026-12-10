@@ -19,6 +19,11 @@ workspace = true
 
 [features]
 standalone-test = ["curve-core/standalone-test"]
+private-buy-check = []
+
+[[bin]]
+name = "private_curve_buy_check"
+required-features = ["private-buy-check"]
 
 [dependencies]
 distribution-adapter = { path = "../../crates/distribution-adapter" }

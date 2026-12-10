@@ -34,6 +34,7 @@ sequencer_service_rpc.workspace = true
 hex.workspace = true
 rand = "0.8"
 serde.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["time"] }
 
 [lints]
@@ -41,7 +42,6 @@ workspace = true
 
 [dev-dependencies]
 programs.workspace = true
-tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 serde_json.workspace = true
 weighted-math-core = { path = "../../packages/weighted-math/crates/weighted-math-core" }

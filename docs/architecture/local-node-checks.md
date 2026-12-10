@@ -14,6 +14,24 @@ The command uses a fresh standalone node and test wallet. It reuses builds in `t
 
 The [standalone job in Rust CI](../../.github/workflows/ci.yml) runs the same command. For individual wallet and namespace checks, use the manual steps below.
 
+## Private bonding-curve buy check
+
+Install the [pinned tools](workspace-guide.md#build-contexts), `curl`, `jq`, and Python 3. From the Launchpad root, clone LEZ at the pinned revision into a sibling directory, or use an existing clean checkout at that revision. The runner builds the [vendored Token and ATA guests](../../third-party/lez-programs/README.md) and starts a disposable node and wallet. No wallet setup or funds are required.
+
+```sh
+git clone https://github.com/logos-blockchain/logos-execution-zone.git ../logos-execution-zone
+git -C ../logos-execution-zone checkout --detach 347821138182b9daf09b5a8472ef003d959f51b2
+LEZ_SRC=../logos-execution-zone bash verify/demo-standalone.sh --private-curve-buy
+```
+
+The buy check verifies that one exact-output buy on a bonding-curve sale without an allowlist returns the purchased launch tokens and unused collateral to private Token holdings in the same transaction. Neither return needs a claim or a second send. Both public trader holdings are empty after the buy.
+
+The rollback check uses a separate sale and a fresh public trader. The final Token transfer asks for one unit more than the public collateral holding contains. The check matches that call to a failed receipt in the inclusion block and verifies that the sale, pool, vaults, and public and private Token holdings stay unchanged. The runner keeps raw node traces and private wallet data out of its logs.
+
+The lost-reply check drops the submission reply after the node accepts the buy. A fresh process opens the disposable wallet and the SDK's local attempt record. It finds the original receipt and syncs both private Token returns without a second buy.
+
+The check uses `RISC0_DEV_MODE=1` and a public fee payer. It checks local execution, inclusion, and recovery. It does not check real proof verification, base-chain finality, private gas refunds, or Wallet Provider approval. The [production private route](private-participation.md) remains disabled.
+
 ## Start the node
 
 Set up the [pinned tools and emergency-authority fixture](workspace-guide.md#build-contexts). Set `LEZ_SRC` to a separate LEZ checkout at `ACTOR_LEZ_REV` in [`verify/actor-tools.env`](../../verify/actor-tools.env). If port 3040 is in use, choose a free port and use it in the commands and wallet config below.
