@@ -61,7 +61,7 @@ Each pricing engine keeps its own state, custody and lifecycle implementation. S
 
 Public sale timestamps use Unix seconds. Lifecycle deadlines use LEZ inclusion-block validity windows, with inclusive starts and exclusive ends. Saved clock time is not the current block timestamp. See [ending rules](docs/adr/0025-sale-closing.md) and [weighted pricing time](docs/adr/0026-lbp-clock-and-poke.md).
 
-The SDK owns quotes and transaction construction. CLI and QML clients must not copy protocol logic. QML reads indexed data through a backend module API. The Wallet Provider SDK will own account selection, approval, signing and submission. The shared core does not hold user keys. See the [system view](docs/architecture/system.md) and [private-route contract](docs/architecture/private-participation.md).
+The Launchpad SDK owns quotes, transaction construction and trade recovery. CLI and QML clients must not copy protocol logic. QML reads indexed data through a backend module API. Building a wallet is out of scope for Launchpad. The private route depends on a compatible Wallet Provider SDK for account selection, approval, signing, submission and private state sync. The shared core does not hold user keys. See the [system view](docs/architecture/system.md) and [private-route contract](docs/architecture/private-participation.md).
 
 An accepted internal design is not proof of implementation or external approval. Keep RFP departures and open decisions visible in the [ADR index](docs/adr/README.md). Keep execution coverage, unsupported private routes, clock restrictions and other readiness limits in the [workspace guide](docs/architecture/workspace-guide.md#execution-and-evidence-limits).
 
