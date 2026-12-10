@@ -2,7 +2,7 @@
 
 Status: Product and recovery requirements accepted; platform, wallet and proof verification pending.
 
-This specification covers exact-input and exact-output buys and permitted exact-input sells in bonding-curve, fixed-price and weighted sales. Private execution is unsupported. Launchpad uses public Token holdings. Existing private purchase and authority helpers return explicit unsupported errors. See [ADR 0018](../adr/0018-private-participation.md), [migration limits](../adr/0034-lez-v04-migration.md) and [allowlist policy](../adr/0021-modes-and-open-limits.md).
+This specification covers exact-input and exact-output buys and permitted exact-input sells in bonding-curve, fixed-price and weighted sales. The production private route remains unsupported. The [local bonding-curve check](local-node-checks.md#private-bonding-curve-buy-check) verifies private Token returns, rollback, and recovery for one exact-output buy without an allowlist. See [ADR 0018](../adr/0018-private-participation.md), [migration limits](../adr/0034-lez-v04-migration.md) and [allowlist policy](../adr/0021-modes-and-open-limits.md).
 
 ## Transaction contract
 
@@ -100,7 +100,7 @@ Warning acknowledgement frequency is deferred. Disclosure must still be present 
 
 ## Acceptance scenarios
 
-These are required tests for later implementation. They have not been executed for this specification. Each scenario needs evidence for the selected platform, provider and mechanism, not only a host-side helper test.
+These scenarios define the full private route. The local bonding-curve check uses a public fee payer and does not exercise the full route.
 
 | Scenario | Required result |
 | --- | --- |
@@ -144,19 +144,5 @@ These are required tests for later implementation. They have not been executed f
 | Caller bypasses SDK policies | On-chain sale and allowlist rules still hold. Do not claim client privacy policies were enforced for that caller. |
 
 For transaction failures, inspect the selected platform's pool state, public balances and private commitments/nullifiers. Verify rollback of application changes and separately report fees and replay-state effects. Include deliberate late-return failures; a proof-generation error before the trade is reached does not establish rollback of the full route.
-
-## Evidence still required
-
-- A complete successful route on the selected platform, within its total-call budget and with correct native/token source ownership.
-- Return accounting for actual input, output, protocol fees and unused gas, including any platform account-balance constraints.
-- Wallet support for the whole transaction, understandable approval, participant-controlled targets, recovery references, confirmation and private-state synchronization.
-- Private-funded execution of the selected membership method and native account authorization bound to the actual approved public trader, sale and purchase for all pricing engines. Public-funded execution has separate signed evidence linked above. Private funding/return IDs must stay protected without a separate private eligibility-checking account.
-- Precomputed public-account batches, fixed-list enrollment and protected membership delivery, address selection and recovery, repeat and concurrent authorized buys, transaction replay rejection and no per-buy creator dependency.
-- Reconciliation and restart tests covering lost responses, missing hashes, authoritative terminal outcomes and no duplicate trades.
-- Agreement on private-route test seams before implementation, including success for every engine, late output/input/gas-return failures, incompatible targets, call/cycle limits, native replay/spend checks and lost-result recovery.
-- Full-route local proof time and cost after successful execution. Do not publish inner receipts, journals or witnesses.
-- Agreement with accepted custody, fee, clock, event and SDK interface decisions, followed by final user review of evidence and limits. The private feature remains incomplete until that review.
-
-The [platform research](../research/private-route-transaction-patterns.md) records the old curve-buy graph, call limit and missing returns before the actor migration. Those observations do not define the selected revision's runtime limits or establish a supported private route. Private execution remains unsupported until compatible holdings and the complete transaction contract are implemented and verified. See [verification boundaries](../adr/0022-verification-boundaries.md).
 
 This specification does not authorize deployment, live funds, platform-limit changes or tool installation.

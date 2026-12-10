@@ -90,7 +90,3 @@ Account approval does not prove that each account belongs to a different person.
 ## Public execution evidence
 
 Public pools store immutable policy and check admission for all three engines. [Workspace evidence](workspace-guide.md#execution-and-evidence-limits) covers actual-trader authority, replay rejection and complete public buys. Weighted public buys use the pinned upstream clock, which normal builds use. This evidence does not establish native private proving or deployment readiness.
-
-## Remaining private work
-
-Wallet Provider integration, protected membership delivery and recovery, native private holdings, complete private returns and full-route proof time/cost remain unverified. Their requirements and final-review gate are in [private participation](private-participation.md#evidence-still-required). Public-funded buys do not need the old private eligibility guest. No reduction in native privacy proof time is claimed.

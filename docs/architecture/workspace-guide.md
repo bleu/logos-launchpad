@@ -55,7 +55,7 @@ Application, SDK and CLI timestamps use Unix seconds. Programs convert stored bo
 
 Run the [standalone LEZ checks](local-node-checks.md) for sale creation, trades, settlement, and recovery through the CLI and Rust SDK. These integration tests need a disposable node and wallet. Ordinary Cargo test runs ignore them.
 
-Run upstream private-route probes by hand in a separate checkout when you evaluate a candidate dependency. Leave the Launchpad pin unchanged and keep these probes out of CI. See the [private execution limits](private-participation.md#evidence-still-required).
+Run upstream private-route probes by hand in a separate checkout when you evaluate a candidate dependency. Leave the Launchpad pin unchanged and keep these probes out of CI. See the [local private check and its limits](local-node-checks.md#private-bonding-curve-buy-check).
 
 ## CLI sale creation, reads and public write results
 
@@ -131,7 +131,7 @@ The contract tests cover trades, fee collection, settlement, graduation, distrib
 
 The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) check that the current administrator signs the nomination and the nominee signs acceptance. They also check that the SDK stops before submission if the nominee's key is missing or the Role Authority image does not match. These tests use a scripted transport.
 
-Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. The sale tests check nested calls during pending graduation. They do not cover an adapter that never sends its graduation reply. Adapter size and cost remain unverified. Private routes remain unsupported. See the [private evidence requirements](private-participation.md#evidence-still-required) and [package requirements](../../packages/launchpad/README.md).
+Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. The sale tests check nested calls during pending graduation. They do not cover an adapter that never sends its graduation reply. Adapter size and cost remain unverified. Private routes remain unsupported. See the [private route requirements](private-participation.md#transaction-contract) and [package requirements](../../packages/launchpad/README.md).
 
 The standalone suite checks public creation, trades, and post-close settlement against a disposable sequencer. Its receipts do not prove base-chain finality. The separate delayed-settlement scope item remains unresolved.
 
