@@ -170,7 +170,7 @@ async fn wait_for_execution(
 ) -> Result<()> {
     use std::time::Duration;
 
-    let receipt = tokio::time::timeout(Duration::from_secs(60), async {
+    let receipt = tokio::time::timeout(Duration::from_secs(300), async {
         loop {
             if let Some(receipt) = wallet.client().get_transaction_receipt(hash).await? {
                 break Ok::<_, Box<dyn std::error::Error + Send + Sync>>(receipt);
