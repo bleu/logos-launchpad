@@ -10,6 +10,8 @@ mod fees;
 mod lost_reply;
 #[path = "namespace_journey.rs"]
 mod namespace;
+#[path = "private_curve_buy.rs"]
+mod private_curve_buy;
 
 use allowlist::LocalAllowlist;
 

@@ -12,6 +12,7 @@ mod lbp;
 mod lifecycle;
 mod namespace;
 mod namespace_builders;
+mod private_attempt;
 mod quotes;
 mod sale_info;
 mod trade;
@@ -77,6 +78,10 @@ pub use namespace_builders::{
     build_accept_admin_invocation, build_initialize_namespace_invocation,
     build_nominate_admin_invocation, build_renounce_admin_invocation, build_update_fee_invocation,
     build_update_treasury_invocation,
+};
+pub use private_attempt::{
+    PrivateAttempt, PrivateAttemptError, PrivateAttemptJournal, PrivateAttemptStatus,
+    PrivateSubmission,
 };
 pub use quotes::{quote_buy, quote_buy_with_collateral, quote_lbp_trade, quote_sell};
 pub use sale_info::{

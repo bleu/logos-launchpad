@@ -42,6 +42,7 @@ methods = ["guest"]
 
 [features]
 standalone-test = ["curve-core/standalone-test"]
+private-buy-check = ["standalone-test"]
 overflow-tests = []
 actor-execution-tests = ["lee/test-utils"]
 

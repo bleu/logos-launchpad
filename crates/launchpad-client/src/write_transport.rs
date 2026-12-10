@@ -22,6 +22,8 @@ type BeforeSend = dyn Fn(HashType) -> io::Result<()> + Send + Sync;
 pub struct WriteTransport<C> {
     inner: C,
     before_send: Option<Arc<BeforeSend>>,
+    #[cfg(feature = "standalone-test")]
+    private_lost_reply: Option<Arc<BeforeSend>>,
 }
 
 impl<C> WriteTransport<C> {
@@ -29,6 +31,8 @@ impl<C> WriteTransport<C> {
         Self {
             inner,
             before_send: None,
+            #[cfg(feature = "standalone-test")]
+            private_lost_reply: None,
         }
     }
 
@@ -41,6 +45,31 @@ impl<C> WriteTransport<C> {
         self.before_send = Some(Arc::new(callback));
         self
     }
+
+    /// Save the signed private transaction hash before sending, then drop a successful reply.
+    /// The callback must reject duplicate attempts. A callback error blocks the send.
+    #[cfg(feature = "standalone-test")]
+    pub fn with_private_lost_reply(
+        mut self,
+        callback: impl Fn(HashType) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.private_lost_reply = Some(Arc::new(callback));
+        self
+    }
+
+    #[cfg(feature = "standalone-test")]
+    pub fn is_private_lost_reply(error: &ExecutionFailureKind) -> bool
+    where
+        C: WalletSequencerClient,
+    {
+        let ExecutionFailureKind::SequencerError(source) = error else {
+            return false;
+        };
+        matches!(
+            source.downcast_ref::<TransportError<C::Error>>(),
+            Some(TransportError::PrivateLostReply)
+        )
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -49,6 +78,9 @@ pub enum TransportError<E> {
     Read(E),
     #[error("showing the signed transaction hash before send")]
     BeforeSend(#[source] io::Error),
+    #[cfg(feature = "standalone-test")]
+    #[error("standalone test lost the private transaction reply")]
+    PrivateLostReply,
     #[error("sending transaction to sequencer")]
     Send {
         hash: HashType,
@@ -73,6 +105,8 @@ where
         match error {
             TransportError::Read(source) => source.into(),
             TransportError::BeforeSend(_) => Self::SequencerError(error.into()),
+            #[cfg(feature = "standalone-test")]
+            TransportError::PrivateLostReply => Self::SequencerError(error.into()),
             TransportError::Send { hash, source } => Self::SequencerError(
                 SendAttemptFailed {
                     hash,
@@ -100,6 +134,17 @@ impl<C: WalletSequencerClient> WalletSequencerClient for WriteTransport<C> {
             && let Some(before_send) = &self.before_send
         {
             before_send(hash).map_err(TransportError::BeforeSend)?;
+        }
+        #[cfg(feature = "standalone-test")]
+        if let (LeeTransaction::PrivacyPreserving(_), Some(callback)) =
+            (&tx, &self.private_lost_reply)
+        {
+            callback(hash).map_err(TransportError::BeforeSend)?;
+            self.inner
+                .send_transaction(tx)
+                .await
+                .map_err(|source| TransportError::Send { hash, source })?;
+            return Err(TransportError::PrivateLostReply);
         }
         self.inner
             .send_transaction(tx)
@@ -232,5 +277,79 @@ impl<C: WalletSequencerClient> WalletSequencerClient for WriteTransport<C> {
             .get_recovery_binding(id)
             .await
             .map_err(TransportError::Read)
+    }
+}
+
+#[cfg(all(test, feature = "standalone-test"))]
+mod tests {
+    use std::sync::Mutex;
+
+    use lee::{
+        PrivacyPreservingTransaction,
+        privacy_preserving_transaction::{Message, WitnessSet, circuit::Proof},
+    };
+    use lee_core::{ProvenExecution, program::ValidityWindows};
+
+    use super::*;
+
+    #[allow(dead_code)]
+    mod fixture {
+        include!("../../../verify/fixtures/launchpad_transport.rs");
+    }
+
+    #[tokio::test]
+    async fn private_lost_reply_journals_before_forwarding_and_blocks_duplicate() {
+        let tx = LeeTransaction::from(PrivacyPreservingTransaction::new(
+            Message {
+                public_context: Default::default(),
+                execution: ProvenExecution {
+                    boundary: vec![],
+                    async_messages: vec![],
+                    recovery_bindings: vec![],
+                    public_root: None,
+                    private_actions: vec![],
+                    validity: ValidityWindows::new_unbounded(),
+                    program_image_claims: vec![],
+                    proven_fee: None,
+                },
+                nonces: BTreeMap::new(),
+                fee: None,
+                admission_evidence: vec![],
+            },
+            WitnessSet::from_raw_parts(vec![], Proof::from_inner(vec![1])),
+        ));
+        let hash = tx.hash();
+        let mut node = fixture::FixtureTransport::default();
+        node.acknowledge(hash, None);
+        let journal = Arc::new(Mutex::new(None));
+        let transport = WriteTransport::new(node.clone()).with_private_lost_reply({
+            let journal = journal.clone();
+            let node = node.clone();
+            move |signed_hash| {
+                let mut entry = journal.lock().unwrap();
+                if entry.is_some() {
+                    return Err(io::Error::other("attempt already saved"));
+                }
+                assert_eq!(node.sent_count(), 0);
+                *entry = Some(signed_hash);
+                Ok(())
+            }
+        });
+
+        let failure =
+            ExecutionFailureKind::from(transport.send_transaction(tx.clone()).await.unwrap_err());
+        assert!(WriteTransport::<fixture::FixtureTransport>::is_private_lost_reply(&failure));
+        assert!(attempted_hash(&failure).is_none());
+        assert_eq!(*journal.lock().unwrap(), Some(hash));
+        assert_eq!(
+            node.get_transaction(hash).await.unwrap(),
+            Some((tx.clone(), 1))
+        );
+
+        assert!(matches!(
+            transport.clone().send_transaction(tx).await,
+            Err(TransportError::BeforeSend(_))
+        ));
+        assert_eq!(node.sent_count(), 1);
     }
 }
