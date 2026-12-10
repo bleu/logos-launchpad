@@ -58,9 +58,15 @@ The namespace fee changed from 75 to 125 basis points. Pool `DptDrqavBvgJjKmSNMB
 
 All rows have LEZ execution receipts. This run did not check base-chain finality or run the fixed-price and weighted lifecycles below.
 
-## Repeat with three fresh sales
+## Public review scope
 
-This procedure uses the same deployment and builds the CLI and SDK at `320b192`. Later changes, including creator early close, are outside its scope. The results above do not cover this full procedure.
+One full public bonding-curve lifecycle is enough to check the shared SDK and CLI path on this deployment. The run checks namespace setup, signing, submission, receipt recovery, and the final payout against the public node. Repeating those checks for each sale mode adds little evidence about that shared path.
+
+Fixed-price and weighted sales use the same LBP program, but their pricing and payout rules differ. The [standalone CI journey](https://github.com/bleu/logos-launchpad/actions/runs/48372908177/job/148551766171) checks both modes through trades, creator controls, fee collection, and settlement. The earlier public weighted buy also checks that the deployed LBP program can execute a trade. Use those results for sale-specific coverage. This scope does not establish a full public lifecycle for either LBP mode, public allowlist proof coverage, or coverage of a later review revision.
+
+## Optional: repeat with three fresh sales
+
+Use this procedure if the review needs separate public evidence for each sale mode. It uses the same deployment and builds the CLI and SDK at `320b192`. Later changes, including creator early close, are outside its scope.
 
 ### Build and check the target
 
