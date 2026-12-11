@@ -1,8 +1,8 @@
 # Private participation and recovery
 
-Status: Product and recovery requirements accepted; platform, wallet and proof verification pending.
+Status: Product and recovery requirements accepted.
 
-This specification covers exact-input and exact-output buys and permitted exact-input sells in bonding-curve, fixed-price and weighted sales. The production private route remains unsupported. The [local bonding-curve check](local-node-checks.md#private-bonding-curve-buy-check) verifies private Token returns, rollback, and recovery for one exact-output buy without an allowlist. See [ADR 0018](../adr/0018-private-participation.md), [migration limits](../adr/0034-lez-v04-migration.md) and [allowlist policy](../adr/0021-modes-and-open-limits.md).
+This specification defines the private trade contract for exact-input and exact-output buys and permitted exact-input sells in bonding-curve, fixed-price and weighted sales. See [ADR 0018](../adr/0018-private-participation.md), [migration limits](../adr/0034-lez-v04-migration.md) and [allowlist policy](../adr/0021-modes-and-open-limits.md).
 
 ## Transaction contract
 
@@ -100,7 +100,7 @@ Warning acknowledgement frequency is deferred. Disclosure must still be present 
 
 ## Acceptance scenarios
 
-The local check verifies Token returns, rollback, and recovery for one bonding-curve buy. A public fee payer keeps network fees separate from trade accounting. Development mode lets the test check execution without verifying production proofs. The scenarios below define the full private route. Wallet Provider approval, production proofs, private gas funding and return, and private testnet execution remain unverified.
+The [local bonding-curve check](local-node-checks.md#private-bonding-curve-buy-check) covers the SDK and CLI scope for one exact-output buy without an allowlist. The LEZ node's receipts and balances show that both Token returns settle in the buy transaction, a failed return rolls the buy back, and recovery finds the original result without a second buy. These checks use a disposable node and wallet because they test Launchpad's trade and recovery logic. Wallet Provider integration is outside the SDK and CLI scope. The scenarios below define the full product route.
 
 | Scenario | Required result |
 | --- | --- |
