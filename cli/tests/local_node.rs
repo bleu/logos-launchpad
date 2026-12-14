@@ -55,22 +55,6 @@ async fn check_receipt<C: WalletSequencerClient>(
     hash: HashType,
     success: bool,
 ) -> Result<(LeeTransaction, u64)> {
-    let receipt = check_receipt_at(wallet, hash, success).await?;
-    Ok((receipt.transaction, receipt.included_at))
-}
-
-struct CheckedReceipt {
-    transaction: LeeTransaction,
-    included_at: u64,
-    block_id: u64,
-    tx_index: usize,
-}
-
-async fn check_receipt_at<C: WalletSequencerClient>(
-    wallet: &WalletCore<C>,
-    hash: HashType,
-    success: bool,
-) -> Result<CheckedReceipt> {
     let (transaction, block_id) =
         tokio::time::timeout(Duration::from_secs(60), wallet.poller().poll_tx(hash))
             .await
@@ -105,12 +89,7 @@ async fn check_receipt_at<C: WalletSequencerClient>(
         "hash={hash} included_in={block_id} included_at={included_at} execution_success={} standalone_status={:?}",
         receipt.success, block.bedrock_status
     );
-    Ok(CheckedReceipt {
-        transaction,
-        included_at,
-        block_id,
-        tx_index: position,
-    })
+    Ok((transaction, included_at))
 }
 
 #[tokio::test]

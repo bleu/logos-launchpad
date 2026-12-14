@@ -31,7 +31,7 @@ use wallet::{
 
 use super::super::{read, signed};
 use super::{Engine, Journey, Sale, actor_state, check_receipt, required};
-use crate::{check_receipt_at, configure_namespace};
+use crate::configure_namespace;
 
 #[cfg(feature = "standalone-test")]
 #[path = "private_curve_buy/lost_reply.rs"]
@@ -78,12 +78,9 @@ async fn demonstrate_private_curve_buy_on_standalone_lez() -> Result<()> {
     .await
     .map_err(redacted_send_error)?;
     stage("verify-returns")?;
-    let receipt = check_receipt_at(&journey.wallet, hash, true).await?;
-    ensure!(matches!(
-        receipt.transaction,
-        LeeTransaction::PrivacyPreserving(_)
-    ));
-    ensure!(sale.trade_window().contains(&receipt.included_at));
+    let (transaction, included_at) = check_receipt(&journey.wallet, hash, true).await?;
+    ensure!(matches!(transaction, LeeTransaction::PrivacyPreserving(_)));
+    ensure!(sale.trade_window().contains(&included_at));
     let debit = before.check(&journey, &sale, trader, cap).await?;
     sync_to_inclusion(&mut journey.wallet, hash).await?;
     check_private_returns(
@@ -94,20 +91,6 @@ async fn demonstrate_private_curve_buy_on_standalone_lez() -> Result<()> {
         cap - debit,
     )
     .await?;
-    if std::env::var_os("LAUNCHPAD_LOCAL_INDEXED_BUY").is_some() {
-        stage("indexed-buy-evidence")?;
-        let expectation = serde_json::json!({
-            "tx_hash": hash.to_string(),
-            "block_id": receipt.block_id,
-            "tx_index": receipt.tx_index,
-            "curve_program": programs.curve.to_string(),
-            "namespace": journey.fixture.payer.to_string(),
-            "pool": sale.pool.to_string(),
-            "amount_in": debit.to_string(),
-            "amount_out": OUTPUT.to_string(),
-        });
-        report("indexed-buy.json", &expectation.to_string())?;
-    }
     check_rollback(&mut journey, &profile, &programs, change).await?;
     #[cfg(feature = "standalone-test")]
     lost_reply::check(journey, &profile, &programs, change).await?;

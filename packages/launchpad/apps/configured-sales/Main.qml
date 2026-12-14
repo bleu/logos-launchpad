@@ -8,47 +8,39 @@ Item {
     height: 320
 
     property bool pending: false
-    property string statusMessage: "Enter a transaction hash to read an indexed trade."
+    property string statusMessage: "Ready to test the Rust backend."
 
-    function callBackend(method, args, showReply) {
+    function testBackend() {
         if (pending)
             return
 
         pending = true
         statusMessage = "Waiting for the backend..."
         try {
-            logos.callModuleAsync("launchpad_core", method, args, function(payload) {
+            logos.callModuleAsync("launchpad_core", "get_status", [], function(payload) {
                 root.pending = false
                 try {
                     var reply = JSON.parse(payload)
                     if (reply !== null && typeof reply === "object" && typeof reply.error === "string") {
-                        root.statusMessage = "Read error: " + reply.error
+                        root.statusMessage = "Call error: " + reply.error
                         if (typeof reply.message === "string")
                             root.statusMessage += " (" + reply.message + ")"
+                        console.error(root.statusMessage)
                         return
                     }
-                    root.statusMessage = showReply(reply)
+                    if (typeof reply !== "string" || reply !== "Backend OK")
+                        throw new Error("Expected Backend OK; received " + payload)
+                    root.statusMessage = reply
                 } catch (error) {
                     root.statusMessage = "Reply error: " + error.message
+                    console.error(root.statusMessage)
                 }
             }, 5000)
         } catch (error) {
             pending = false
             statusMessage = "Call error: " + error.message
+            console.error(statusMessage)
         }
-    }
-
-    function readTrade() {
-        callBackend("get_indexed_trade", [transactionHash.text.trim()], function(reply) {
-            if (!reply || reply.success !== true || !reply.value)
-                throw new Error("Expected an indexed trade")
-
-            var trade = reply.value
-            return "Bonding-curve trade in block " + trade.block_id + "\n"
-                    + trade.amount_in + " collateral in / " + trade.amount_out + " launch tokens out\n"
-                    + "Namespace: " + trade.namespace + "\n"
-                    + "Pool: " + trade.pool
-        })
     }
 
     ColumnLayout {
@@ -63,31 +55,10 @@ Item {
             wrapMode: Text.Wrap
         }
 
-        TextField {
-            id: transactionHash
+        Label {
             Layout.fillWidth: true
-            placeholderText: "Transaction hash"
-            Accessible.name: placeholderText
-            enabled: !root.pending
-            onAccepted: if (text.trim().length > 0) root.readTrade()
-        }
-
-        RowLayout {
-            Button {
-                text: "Read indexed trade"
-                enabled: !root.pending && transactionHash.text.trim().length > 0
-                onClicked: root.readTrade()
-            }
-
-            Button {
-                text: "Test backend"
-                enabled: !root.pending
-                onClicked: root.callBackend("get_status", [], function(reply) {
-                    if (reply !== "Backend OK")
-                        throw new Error("Expected Backend OK")
-                    return reply
-                })
-            }
+            text: "Sales workflows are not available yet. Only the backend check works."
+            wrapMode: Text.Wrap
         }
 
         Label {
@@ -96,6 +67,12 @@ Item {
             wrapMode: Text.Wrap
             Accessible.role: Accessible.StaticText
             Accessible.name: text
+        }
+
+        Button {
+            text: "Test backend"
+            enabled: !root.pending
+            onClicked: root.testBackend()
         }
 
         BusyIndicator {
