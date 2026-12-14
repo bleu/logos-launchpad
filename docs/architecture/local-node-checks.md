@@ -32,6 +32,16 @@ The lost-reply check drops the submission reply after the node accepts the buy. 
 
 The check uses `RISC0_DEV_MODE=1` and a public fee payer. It checks local execution, inclusion, and recovery. It does not check real proof verification, base-chain finality, private gas refunds, or Wallet Provider approval. The [production private route](private-participation.md) remains disabled.
 
+## Check the public sale event
+
+Start Docker and install `just` in addition to the tools above. Run the private buy check with a separate stock LEZ indexer:
+
+```sh
+LEZ_SRC=../logos-execution-zone bash verify/demo-standalone.sh --private-curve-buy --with-indexer
+```
+
+This mode starts a local base chain instead of using the standalone simulation. It checks that the indexer returns the public sale event for the same buy whose private returns the wallet verified. All services use loopback ports. The check uses development proofs.
+
 ## Start the node
 
 Set up the [pinned tools and emergency-authority fixture](workspace-guide.md#build-contexts). Set `LEZ_SRC` to a separate LEZ checkout at `ACTOR_LEZ_REV` in [`verify/actor-tools.env`](../../verify/actor-tools.env). If port 3040 is in use, choose a free port and use it in the commands and wallet config below.
