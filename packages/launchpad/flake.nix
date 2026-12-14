@@ -6,6 +6,7 @@
   outputs = inputs@{ logos-module-builder, ... }:
     let
       inherit (logos-module-builder.inputs.nixpkgs) lib;
+      inherit (builtins.fromTOML (builtins.readFile ../../Cargo.toml)) workspace;
       coreSource = builtins.path {
         path = ./core;
         name = "launchpad-core-source";
@@ -19,16 +20,30 @@
           pkgs = logos-module-builder.inputs.nixpkgs.legacyPackages.${system};
           # Avoid the pinned Bash locale crash in macOS build hooks.
           builder = import ./build-locale.nix { inherit logos-module-builder system; };
-          # The builder copies only rust-lib. Stage its local dependency inside it.
+          sharedWorkspace = (pkgs.formats.toml {}).generate "launchpad-shared-workspace.toml" {
+            workspace = {
+              inherit (workspace) package lints;
+              dependencies = {
+                inherit (workspace.dependencies) borsh serde;
+                integer-math.path = "crates/integer-math";
+              };
+            };
+          };
+          # The builder copies only rust-lib. Stage local dependencies inside it.
           stagedCore = pkgs.runCommand "launchpad-core" {} ''
-            mkdir -p $out
+            mkdir -p $out/rust-lib/crates
             cp -r ${coreSource}/. $out/
             chmod -R u+w $out
             cp -r ${coreSource}/logic $out/rust-lib/logic
+            cp -r ${../../crates/sale-policy} $out/rust-lib/crates/sale-policy
+            cp -r ${../../crates/integer-math} $out/rust-lib/crates/integer-math
             substituteInPlace $out/rust-lib/logic/Cargo.toml \
-              --replace-fail '[workspace]' ""
+              --replace-fail '[workspace]' "" \
+              --replace-fail '../../../../crates/sale-policy' '../crates/sale-policy'
             substituteInPlace $out/rust-lib/Cargo.toml \
               --replace-fail 'path = "../logic"' 'path = "logic"'
+            printf '\n' >> $out/rust-lib/Cargo.toml
+            cat ${sharedWorkspace} >> $out/rust-lib/Cargo.toml
           '';
           core = builder.lib.mkLogosModule {
             src = stagedCore;
