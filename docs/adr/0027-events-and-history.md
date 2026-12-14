@@ -18,10 +18,6 @@ A local stock LEZ v0.4.1 indexer returned one public bonding-curve trade event f
 
 A separate stock LEZ v0.4.1 indexer matched the public sale event and successful receipt for a local private-funded bonding-curve buy. The event matched the namespace, pool and amounts: 107 collateral units in and 100 launch-token units out. The test wallet verified the private returns separately. See the [local check](../architecture/local-node-checks.md#check-the-public-sale-event).
 
-A private-funded Testnet buy, ingestion by a hosted indexer and complete history remain unverified.
-
-Local development execution is not a production proof. Do not claim full LP-0012 compliance. See [execution evidence](../architecture/workspace-guide.md#execution-and-evidence-limits).
-
 ## Sources
 
 - [Curve proposal](https://github.com/logos-co/rfp/issues/118)
