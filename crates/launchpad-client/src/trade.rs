@@ -76,6 +76,8 @@ pub struct TradeQuote {
     pub sale: SaleSelection,
     pub trade: Trade,
     pub amounts: TradeAmounts,
+    /// All remaining Curve tokens at the same total debit. Request this output separately to opt in.
+    pub same_total_tokens: Option<u128>,
     pub limit: TradeLimit,
     pub bound: TradeBound,
     pub early_close_policy: EarlyClosePolicy,
@@ -108,6 +110,7 @@ impl TradeQuote {
                 protocol_fee: quote.amounts.protocol_fee,
                 retained_fee: quote.amounts.retained_fee,
             },
+            same_total_tokens: quote.same_total_tokens,
             limit: quote.limit,
             bound: quote.bound,
             early_close_policy,
@@ -403,6 +406,7 @@ async fn observe_lbp_trade(
         amounts,
         limit,
         bound,
+        same_total_tokens: None,
         early_close_policy: pool.early_close.policy(),
         pricing_time,
     })

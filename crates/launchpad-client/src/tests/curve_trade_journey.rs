@@ -129,6 +129,68 @@ fn save_namespace_config(transport: &mut FixtureTransport, config: &curve_core::
 }
 
 #[tokio::test]
+async fn exact_output_buy_offers_all_tokens_for_the_same_total_within_the_block_limit() {
+    let mut transport = trade_fixture();
+    let mut state = valid_factory_state(sale());
+    state.virtual_token_reserve = 1_000;
+    state.virtual_collateral_reserve = 10;
+    state.per_block_token_limit = Some(800);
+    let mut pool = matching_factory_pool(&state);
+    pool.block_allocation.limit = Some(800);
+    pool.block_allocation.observed_block = Some(12);
+    pool.block_allocation.tokens_sold = 1;
+    save_trade_state(&mut transport, &state, &pool);
+
+    for (block, tokens, total, offer) in [
+        (12, 799, 41, None),
+        (13, 795, 40, None),
+        (13, 799, 41, Some(800)),
+        (13, 800, 41, None),
+    ] {
+        save_clock(&mut transport, block);
+        let trade = Trade::BuyExactOutput { tokens };
+        let quote = trade_client(&transport)
+            .quote(pool_address(), trade)
+            .await
+            .unwrap();
+        assert_eq!(quote.trade, trade);
+        assert_eq!(quote.amounts.amount_out, tokens);
+        assert_eq!(quote.amounts.amount_in, total);
+        assert_eq!(quote.same_total_tokens, offer);
+    }
+}
+
+#[tokio::test]
+async fn the_last_curve_token_costs_one_unit_before_the_namespace_fee() {
+    let mut transport = trade_fixture();
+    let mut state = valid_factory_state(sale());
+    state.virtual_token_reserve = 1_000;
+    state.virtual_collateral_reserve = 10;
+    let mut pool = matching_factory_pool(&state);
+    // A buyer took 799 tokens for 40 net collateral.
+    pool.pool.virtual_reserve0 = 201;
+    pool.pool.virtual_reserve1 = 50;
+    pool.pool.real_reserve0 = 1;
+    pool.pool.real_reserve1 = 40;
+    pool.pool.fees_accrued = 1;
+    save_trade_state(&mut transport, &state, &pool);
+
+    let prepared = trade_client(&transport)
+        .prepare(
+            pool_address(),
+            Trade::BuyExactOutput { tokens: 1 },
+            AccountId::new([60; 32]),
+        )
+        .await
+        .unwrap();
+    let quote = prepared.quote();
+    assert_eq!(quote.amounts.amount_in, 2);
+    assert_eq!(quote.amounts.protocol_fee, 1);
+    assert_eq!(quote.bound, TradeBound::MaxInput(2));
+    assert_eq!(quote.same_total_tokens, None);
+}
+
+#[tokio::test]
 async fn exact_output_buy_defaults_to_one_percent_of_the_full_debit() {
     let transport = trade_fixture();
     let deployments = [TrustedDeployment {
