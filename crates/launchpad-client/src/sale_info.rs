@@ -55,7 +55,8 @@ pub struct SavedSaleTerms {
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub per_block_token_limit: Option<u128>,
     pub graduation_hook: Option<GraduationHook>,
     pub graduation_policy: GraduationPolicy,
@@ -95,6 +96,8 @@ pub struct LbpSaleInfo {
 
 #[derive(Debug)]
 pub struct LbpPoolObservation {
+    pub accrued_fees: u128,
+    pub accrued_creator_fees: u128,
     pub funded: bool,
     pub early_close_exercised: bool,
     pub paused: bool,
@@ -300,7 +303,8 @@ fn curve_info(
             early_close_policy: state.early_close_policy,
             ending_policy: state.ending_policy,
             trade_mode: state.trade_mode,
-            sell_fee_bps: state.sell_fee_bps,
+            creator_fee_bps: state.creator_fee_bps,
+            creator_fee_recipient: state.creator_fee_recipient,
             per_block_token_limit: state.per_block_token_limit,
             graduation_hook: state.graduation_hook,
             graduation_policy: state.graduation_policy,
@@ -437,7 +441,8 @@ fn validate_lbp_snapshot(
         || state.early_close.policy() != launch.early_close_policy
         || state.ending_policy != launch.ending_policy
         || state.trade_mode != launch.trade_mode
-        || state.sell_fee_bps != launch.sell_fee_bps
+        || state.creator_fee_bps != launch.creator_fee_bps
+        || state.creator_fee_recipient != launch.creator_fee_recipient
         || state.block_allocation.limit != launch.per_block_token_limit
         || state.graduation_adapter != adapter
         || state.graduation_policy != launch.graduation_policy
@@ -453,6 +458,8 @@ fn lbp_info(
     pool: Option<&lbp_core::PoolAccount>,
 ) -> SaleInfo {
     let pool = pool.map(|state| LbpPoolObservation {
+        accrued_fees: state.accrued_fees,
+        accrued_creator_fees: state.accrued_creator_fees,
         funded: state.funded,
         early_close_exercised: state.early_close.is_exercised(),
         paused: state.trade_control.is_paused(),
@@ -502,7 +509,8 @@ fn lbp_sale_info(
             early_close_policy: state.early_close_policy,
             ending_policy: state.ending_policy,
             trade_mode: state.trade_mode,
-            sell_fee_bps: state.sell_fee_bps,
+            creator_fee_bps: state.creator_fee_bps,
+            creator_fee_recipient: state.creator_fee_recipient,
             per_block_token_limit: state.per_block_token_limit,
             graduation_hook: state.graduation_hook,
             graduation_policy: state.graduation_policy,

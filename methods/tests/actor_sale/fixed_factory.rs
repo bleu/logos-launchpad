@@ -138,7 +138,7 @@ pub(super) fn fixed_factory_env_with_trade_mode(
     graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_sell_fee(
+    fixed_factory_env_with_creator_fee(
         end,
         release,
         pause_policy,
@@ -149,37 +149,37 @@ pub(super) fn fixed_factory_env_with_trade_mode(
     )
 }
 
-pub(super) fn fixed_factory_env_with_sell_fee(
+pub(super) fn fixed_factory_env_with_creator_fee(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
 ) -> FixedFactoryEnv {
     let policy = test_graduation_policy(graduation_hook.is_some());
-    fixed_factory_env_with_sell_fee_and_policy(
+    fixed_factory_env_with_creator_fee_and_policy(
         end,
         release,
         pause_policy,
         ending_policy,
         graduation_hook,
         trade_mode,
-        sell_fee_bps,
+        creator_fee_bps,
         policy,
     )
 }
 
 #[allow(clippy::too_many_arguments)]
-fn fixed_factory_env_with_sell_fee_and_policy(
+fn fixed_factory_env_with_creator_fee_and_policy(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
     graduation_policy: factory_core::GraduationPolicy,
 ) -> FixedFactoryEnv {
     fixed_factory_env_with_reserve(
@@ -189,7 +189,7 @@ fn fixed_factory_env_with_sell_fee_and_policy(
         ending_policy,
         graduation_hook,
         trade_mode,
-        sell_fee_bps,
+        creator_fee_bps,
         graduation_policy,
         0,
         curve_core::EarlyClosePolicy::Disabled,
@@ -204,7 +204,7 @@ pub(super) fn fixed_factory_env_with_reserve(
     ending_policy: lbp_core::EndingPolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
     graduation_policy: factory_core::GraduationPolicy,
     graduation_reserve: u128,
     early_close_policy: curve_core::EarlyClosePolicy,
@@ -294,7 +294,8 @@ pub(super) fn fixed_factory_env_with_reserve(
                 early_close_policy,
                 ending_policy,
                 trade_mode,
-                sell_fee_bps,
+                creator_fee_bps,
+                creator_fee_recipient: CREATOR_FEE_RECIPIENT,
                 graduation_policy,
                 graduation_hook,
                 namespace: NAMESPACE,
@@ -340,9 +341,11 @@ pub(super) fn fixed_factory_env_with_reserve(
     assert_eq!(stored.buy_policy, policy);
     assert_eq!(stored.ending_policy, ending_policy);
     assert_eq!(stored.early_close_policy, early_close_policy);
-    assert_eq!(stored.sell_fee_bps, sell_fee_bps);
+    assert_eq!(stored.creator_fee_bps, creator_fee_bps);
+    assert_eq!(stored.creator_fee_recipient, CREATOR_FEE_RECIPIENT);
     let sale = fixed_pool(&state, pool);
     assert!(sale.funded);
+    assert_eq!(sale.creator_fee_recipient, CREATOR_FEE_RECIPIENT);
     assert_eq!(
         sale.early_close,
         lbp_core::EarlyCloseControl::new(early_close_policy)
@@ -381,6 +384,9 @@ pub(super) fn fixed_factory_env_with_reserve(
         charge.cycles,
         borsh::object_length(&transaction).unwrap()
     );
+    if creator_fee_bps != 0 {
+        actors.push(holding(CREATOR_FEE_RECIPIENT, COLLATERAL));
+    }
     for treasury in [TREASURY, NEXT_TREASURY] {
         actors.push(holding(treasury, COLLATERAL));
         state = state.with_public_accounts([token_holding(treasury, COLLATERAL, 0)]);

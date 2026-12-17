@@ -104,8 +104,8 @@ fn signed_curve_trade_events_match_both_buy_forms_and_sells_with_actual_token_ef
                 fee_definition: *COLLATERAL.value(),
                 fee_amount: outcome.protocol_fee,
                 fee_bps: 1_000,
-                retained_fee: 0,
-                sell_fee_bps: 0,
+                creator_fee: 0,
+                creator_fee_bps: 0,
                 pricing_time: None,
             }
         );
@@ -196,8 +196,8 @@ fn signed_lbp_trade_events_match_both_forms_engine_and_accounting_deltas() {
                     fee_definition: *COLLATERAL.value(),
                     fee_amount: fee,
                     fee_bps: 333,
-                    retained_fee: 0,
-                    sell_fee_bps: 0,
+                    creator_fee: 0,
+                    creator_fee_bps: 0,
                     pricing_time: if weighted { Some(100) } else { None },
                 }
             );

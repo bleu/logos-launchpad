@@ -146,11 +146,12 @@ pub(super) fn fixed_transaction(
     key: &PublicAccountSecret,
     instruction: lbp_core::Message,
 ) -> PublicTransaction {
-    let launch = fixed_pool(state, pool).token_definition_id;
+    let sale = fixed_pool(state, pool);
+    let launch = sale.token_definition_id;
     let buyer = public_account_id(key);
     let collect = matches!(instruction, lbp_core::Message::CollectFees);
     let receiver = Actor::new(if collect { pool } else { buyer }, LBP);
-    let actors = vec![
+    let mut actors = vec![
         Actor::new(buyer, LBP),
         Actor::new(pool, LBP),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
@@ -167,6 +168,9 @@ pub(super) fn fixed_transaction(
         holding(NEXT_TREASURY, COLLATERAL),
         clock_core::clock_actor(),
     ];
+    if collect && sale.accrued_creator_fees != 0 {
+        actors.push(holding(sale.creator_fee_recipient, COLLATERAL));
+    }
     let nonces = if collect {
         BTreeMap::new()
     } else {
@@ -188,6 +192,11 @@ pub(super) fn fixed_transaction(
         instruction,
     )
     .unwrap();
+    if collect && sale.accrued_creator_fees != 0 {
+        message
+            .admission_evidence
+            .push(holding_evidence(sale.creator_fee_recipient, COLLATERAL));
+    }
     for owner in [buyer, pool, TREASURY, NEXT_TREASURY] {
         for definition in [launch, COLLATERAL] {
             message
@@ -384,6 +393,7 @@ pub(super) fn factory_transaction(
         creator,
         TREASURY,
         NEXT_TREASURY,
+        CREATOR_FEE_RECIPIENT,
         adapter,
     ] {
         for definition in [launch, COLLATERAL] {

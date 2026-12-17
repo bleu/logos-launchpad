@@ -888,3 +888,36 @@ fn fixed_payout_and_allocation_bind_each_saved_graduation_percentage() {
         assert_eq!(handle(&request).err(), Some(Error::InvalidCustody));
     }
 }
+
+#[test]
+fn anyone_can_collect_fees_only_for_the_saved_creator_fee_recipient() {
+    let (mut input, mut state) = completed();
+    state.creator_fee_bps = 125;
+    state.creator_fee_recipient = id(73);
+    let mut pool = active_pool(&state, input.receiver);
+    pool.accrued_creator_fees = 2;
+    input.pre_state = borsh::to_vec(&state).unwrap().into();
+    input.from = None;
+    input.grants = Default::default();
+    input.message = borsh::to_vec(&Message::CollectFees {
+        namespace: state.namespace,
+        namespace_program: state.namespace_program_id,
+        sales: vec![input.receiver.account_id],
+    })
+    .unwrap();
+    let read = handle(&input).unwrap();
+    let collect = handle(&reply(&input, &read, borsh::to_vec(&pool).unwrap())).unwrap();
+    let [call] = collect.sync_messages.as_slice() else {
+        panic!("expected one pool collection")
+    };
+    assert_eq!(call.to, Actor::new(state.pool_id, state.lbp_program_id));
+    assert_eq!(
+        borsh::from_slice::<lbp_core::Message>(&call.message).unwrap(),
+        lbp_core::Message::CollectFees
+    );
+    pool.creator_fee_recipient = id(74);
+    assert_eq!(
+        handle(&reply(&input, &read, borsh::to_vec(&pool).unwrap())).err(),
+        Some(Error::InvalidCustody)
+    );
+}

@@ -83,7 +83,8 @@ fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
         state.early_close_policy,
         state.ending_policy,
         state.trade_mode,
-        state.sell_fee_bps,
+        state.creator_fee_bps,
+        state.creator_fee_recipient,
         state.graduation_hook,
         state.graduation_policy,
     ))
@@ -92,9 +93,9 @@ fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
         + 8;
     assert_eq!(
         &bytes[version_offset..version_offset + 2],
-        &9_u16.to_le_bytes()
+        &10_u16.to_le_bytes()
     );
-    for old_version in [2_u16, 5, 6, 8] {
+    for old_version in [2_u16, 5, 6, 8, 9] {
         bytes[version_offset..version_offset + 2].copy_from_slice(&old_version.to_le_bytes());
         assert_eq!(
             factory_core::LbpLaunchState::decode(&bytes).err(),
@@ -331,11 +332,12 @@ fn fixed_price_trade_mode_survives_every_setup_stage_and_rejects_substitution() 
 }
 
 #[test]
-fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
+fn fixed_price_creator_fee_survives_every_setup_stage_and_rejects_substitution() {
     for rate in [0, 125, 9999] {
         let mut input = creation();
         let mut terms = inputs();
-        terms.sell_fee_bps = rate;
+        terms.creator_fee_bps = rate;
+        terms.creator_fee_recipient = id(73);
         input.message = borsh::to_vec(&Message::CreateFixedPriceLbp { inputs: terms }).unwrap();
         let initial = handle(&input).unwrap();
         let setup = Creation::new(&input, &initial);
@@ -347,7 +349,7 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
             assert_eq!(
                 factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap())
                     .unwrap()
-                    .sell_fee_bps,
+                    .creator_fee_bps,
                 rate
             );
         }
@@ -362,7 +364,7 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
         assert_eq!(
             factory_core::LbpLaunchState::decode(allocated.post_state.as_ref().unwrap())
                 .unwrap()
-                .sell_fee_bps,
+                .creator_fee_bps,
             rate
         );
         let (_, prepared) = continue_sale(
@@ -375,7 +377,7 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
         );
         let state =
             factory_core::LbpLaunchState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
-        assert_eq!(state.sell_fee_bps, rate);
+        assert_eq!(state.creator_fee_bps, rate);
         let call = prepared
             .sync_messages
             .iter()
@@ -386,7 +388,8 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
         else {
             panic!("prepare")
         };
-        assert_eq!(inputs.sell_fee_bps, rate);
+        assert_eq!(inputs.creator_fee_bps, rate);
+        assert_eq!(inputs.creator_fee_recipient, id(73));
         for pool_rate in [0, 125, 9999] {
             let (mut input, mut response) = continue_sale(
                 &setup,
@@ -398,7 +401,7 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
             );
             let mut pool =
                 lbp_core::PoolAccount::decode(&prepared_pool(&state, input.receiver)).unwrap();
-            pool.sell_fee_bps = pool_rate;
+            pool.creator_fee_bps = pool_rate;
             let values = [
                 borsh::to_vec(&pool).unwrap(),
                 holding(state.token_definition_id, 0),
@@ -420,7 +423,7 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
                         complete.creation_stage,
                         factory_core::LbpCreationStage::Complete
                     );
-                    assert_eq!(complete.sell_fee_bps, rate);
+                    assert_eq!(complete.creator_fee_bps, rate);
                 }
             }
         }

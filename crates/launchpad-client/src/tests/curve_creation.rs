@@ -568,20 +568,41 @@ fn matching_active_sale_requires_the_same_graduation_hook() {
 }
 
 #[test]
-fn creation_forwards_sell_fee_and_checks_it_on_the_active_sale() {
+fn curve_creation_rejects_missing_or_pool_fee_recipient() {
     let mut request = creation();
-    request.sell_fee_bps = 250;
+    for (rate, recipient) in [
+        (250, AccountId::default()),
+        (0, factory_pool_addresses(sale()).pool),
+    ] {
+        request.creator_fee_bps = rate;
+        request.creator_fee_recipient = recipient;
+        assert!(matches!(
+            build_create_sale_invocation(sale(), AccountId::new([9; 32]), request.clone()),
+            Err(ClientError::FactoryPolicy(
+                factory_core::Error::InvalidTerms
+            ))
+        ));
+    }
+}
+
+#[test]
+fn creation_forwards_creator_fee_and_checks_it_on_the_active_sale() {
+    let mut request = creation();
+    request.creator_fee_bps = 250;
+    request.creator_fee_recipient = AccountId::new([17; 32]);
     let call =
         build_create_sale_invocation(sale(), AccountId::new([9; 32]), request.clone()).unwrap();
     assert!(matches!(
         call.instruction,
         factory_core::Message::CreateFactoryPool {
-            sell_fee_bps: 250,
+            creator_fee_bps: 250,
+            creator_fee_recipient,
             ..
-        }
+        } if creator_fee_recipient == request.creator_fee_recipient
     ));
     let mut state = valid_factory_state(sale());
-    state.sell_fee_bps = 250;
+    state.creator_fee_bps = 250;
+    state.creator_fee_recipient = lee::AccountId::new([17; 32]);
     assert!(
         next_creation_invocation(
             sale(),
@@ -591,16 +612,22 @@ fn creation_forwards_sell_fee_and_checks_it_on_the_active_sale() {
         )
         .is_ok()
     );
+    let mut redirected = request.clone();
+    redirected.creator_fee_recipient = AccountId::new([18; 32]);
+    assert!(matches!(
+        next_creation_invocation(sale(), AccountId::new([9; 32]), redirected, Some(&state)),
+        Err(ClientError::LaunchParametersMismatch)
+    ));
     for replacement in [0, 251] {
         let mut changed = request.clone();
-        changed.sell_fee_bps = replacement;
+        changed.creator_fee_bps = replacement;
         assert!(matches!(
             next_creation_invocation(sale(), AccountId::new([9; 32]), changed, Some(&state)),
             Err(ClientError::LaunchParametersMismatch)
         ));
     }
     for rate in [10_000, u16::MAX] {
-        request.sell_fee_bps = rate;
+        request.creator_fee_bps = rate;
         assert!(matches!(
             build_create_sale_invocation(sale(), AccountId::new([9; 32]), request.clone()),
             Err(ClientError::FactoryPolicy(
@@ -608,7 +635,7 @@ fn creation_forwards_sell_fee_and_checks_it_on_the_active_sale() {
             ))
         ));
         let mut state = valid_factory_state(sale());
-        state.sell_fee_bps = rate;
+        state.creator_fee_bps = rate;
         assert!(matches!(
             validate_factory_state(sale(), &state),
             Err(ClientError::FactorySaleMismatch)

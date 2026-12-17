@@ -13,7 +13,7 @@ fn protocol_fee_is_collateral_input_on_buy_and_collateral_output_on_sell() {
         virtual_reserve0: 1_000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })
@@ -39,7 +39,7 @@ fn protocol_fee_is_collateral_input_on_buy_and_collateral_output_on_sell() {
         virtual_reserve0: 1_000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })
@@ -76,7 +76,7 @@ fn exact_input_fee_errors_preserve_direction_and_leave_state_unchanged() {
             TokenSide::Token1,
             25,
             10_000,
-            SwapError::InputConsumedByFees,
+            SwapError::FeeAboveDenominator,
         ),
         (TokenSide::Token0, 250, 9_999, SwapError::OutputTooSmall),
         (
@@ -92,7 +92,7 @@ fn exact_input_fee_errors_preserve_direction_and_leave_state_unchanged() {
             virtual_reserve0: 1_000,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None,
         })
@@ -119,7 +119,7 @@ fn exact_output_fee_errors_follow_quote_checks_and_leave_state_unchanged() {
         (0, 10_001, SwapError::ZeroAmount),
         (801, 10_001, SwapError::InsufficientRealOutputReserve),
         (100, 10_001, SwapError::FeeAboveDenominator),
-        (100, 10_000, SwapError::InputConsumedByFees),
+        (100, 10_000, SwapError::FeeAboveDenominator),
         (100, 1_000, SwapError::SlippageExceeded),
     ] {
         let mut pool = Pool::create(PoolCreateParams {
@@ -128,7 +128,7 @@ fn exact_output_fee_errors_follow_quote_checks_and_leave_state_unchanged() {
             virtual_reserve0: 1_000,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None,
         })
@@ -158,7 +158,7 @@ fn exact_output_uses_the_smallest_fee_inclusive_gross_input() {
             virtual_reserve0: 1000,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None,
         })
@@ -249,140 +249,81 @@ fn policy_buy_quotes_match_fee_math_and_curve_rounding() {
 }
 
 #[test]
-fn retained_sell_fee_preserves_rounding_slack_and_changes_later_quotes() {
+fn creator_fees_do_not_change_the_price_after_a_round_trip() {
     let mut pool = Pool::create(PoolCreateParams {
-        virtual_reserve0: 1000,
-        virtual_reserve1: 1000,
-        token0_amount: 1000,
-        token1_amount: 1000,
-        sell_fee_bps: 100,
+        virtual_reserve0: 200,
+        token0_amount: 150,
+        token1_amount: 0,
+        creator_fee_bps: 500,
         ..policy_params()
     })
     .unwrap();
-    let before = pool.clone();
+    let buy = ExactOutputSwap {
+        token_in: TokenSide::Token1,
+        amount_out: 100,
+        max_amount_in: 106,
+        pool_fee_bps: 0,
+        protocol_fee_bps: 0,
+        now: 0,
+    };
+    let alice = pool.swap_exact_output(buy).unwrap();
+    assert_eq!((alice.amount_in, alice.creator_fee), (106, 6));
     let sell = pool
         .swap_exact_input(ExactInputSwap {
             token_in: TokenSide::Token0,
             amount_in: 100,
-            min_amount_out: 88,
-            pool_fee_bps: 0,
-            protocol_fee_bps: 100,
-            now: 0,
-        })
-        .unwrap();
-    assert_eq!(
-        (
-            sell.raw_amount_out,
-            sell.amount_out,
-            sell.protocol_fee,
-            sell.retained_fee
-        ),
-        (90, 88, 1, 1)
-    );
-    assert_eq!(
-        (pool.real_reserve0, pool.real_reserve1, pool.fees_accrued),
-        (1100, 911, 1)
-    );
-    assert_eq!((pool.initial_k, pool.k), (1_000_000, 1_001_100));
-    assert_eq!(pool.virtual_reserve0 * pool.virtual_reserve1 - pool.k, 1000);
-    assert_eq!(
-        before.real_reserve1,
-        pool.real_reserve1 + pool.fees_accrued + sell.amount_out
-    );
-    let expected = curve_math::exact_input_amount_out_floor(1100, 911, pool.k, 100).unwrap();
-    let next = pool
-        .swap_exact_input(ExactInputSwap {
-            token_in: TokenSide::Token0,
-            amount_in: 100,
-            min_amount_out: 0,
+            min_amount_out: 95,
             pool_fee_bps: 0,
             protocol_fee_bps: 0,
             now: 0,
         })
         .unwrap();
-    assert_eq!(next.raw_amount_out, expected);
-    assert_eq!(pool.k, 1_001_100 + 1200 * next.retained_fee);
-    assert_eq!(pool.initial_k, 1_000_000);
-    assert_eq!(pool.validate_policy(), Ok(()));
-    assert_eq!(pool.collect_fees(), Ok(1));
-    let proceeds = pool.real_reserve1;
-    pool.close_pool(0).unwrap();
-    assert_eq!(pool.withdraw_reserves(0).unwrap().1, proceeds);
+    assert_eq!((sell.amount_out, sell.creator_fee), (95, 5));
+    assert_eq!((pool.real_reserve1, pool.k), (0, 20_000));
+    assert_eq!(pool.swap_exact_output(buy).unwrap(), alice);
 }
 
 #[test]
-fn combined_rate_and_dust_checks_apply_only_to_sells() {
-    let pool = Pool::create(PoolCreateParams {
-        virtual_reserve0: 1000,
-        virtual_reserve1: 1000,
-        token0_amount: 1000,
-        token1_amount: 1000,
-        sell_fee_bps: 5000,
+fn exact_input_buy_prices_only_net_collateral() {
+    let mut pool = Pool::create(PoolCreateParams {
+        creator_fee_bps: 500,
         ..policy_params()
     })
     .unwrap();
-    for (amount_in, namespace, expected) in [
-        (100, 5000, SwapError::FeeAboveDenominator),
-        (3, 1, SwapError::OutputTooSmall),
-    ] {
-        let mut rejected = pool.clone();
-        assert_eq!(
-            rejected.swap_exact_input(ExactInputSwap {
-                token_in: TokenSide::Token0,
-                amount_in,
-                min_amount_out: 0,
-                pool_fee_bps: 0,
-                protocol_fee_bps: namespace,
-                now: 0,
-            }),
-            Err(expected)
-        );
-        assert_eq!(rejected, pool);
-    }
-    let mut buy = pool.clone();
-    assert_eq!(
-        buy.swap_exact_input(ExactInputSwap {
+    let buy = pool
+        .swap_exact_input(ExactInputSwap {
             token_in: TokenSide::Token1,
             amount_in: 100,
-            min_amount_out: 0,
+            min_amount_out: 47,
             pool_fee_bps: 0,
-            protocol_fee_bps: 5000,
+            protocol_fee_bps: 500,
             now: 0,
         })
-        .unwrap()
-        .retained_fee,
-        0
-    );
-    assert_eq!(buy.k, buy.initial_k);
-    let mut buy = pool;
+        .unwrap();
+    assert_eq!((buy.amount_out, buy.effective_amount_in), (47, 90));
     assert_eq!(
-        buy.swap_exact_output(ExactOutputSwap {
-            token_in: TokenSide::Token1,
-            amount_out: 10,
-            max_amount_in: 100,
-            pool_fee_bps: 0,
-            protocol_fee_bps: 5000,
-            now: 0,
-        })
-        .unwrap()
-        .retained_fee,
-        0
+        (
+            pool.real_reserve1,
+            pool.fees_accrued,
+            pool.creator_fees_accrued
+        ),
+        (190, 5, 5)
     );
-    assert_eq!(buy.k, buy.initial_k);
 }
 
 #[test]
-fn retained_fee_invariant_overflow_is_atomic() {
+fn creator_fee_overflow_is_atomic() {
     let reserve = VIRTUAL_RESERVE_BOUND - 1;
     let mut pool = Pool::create(PoolCreateParams {
         virtual_reserve0: reserve,
         virtual_reserve1: reserve,
         token0_amount: 1000,
         token1_amount: reserve,
-        sell_fee_bps: 1000,
+        creator_fee_bps: 1000,
         ..policy_params()
     })
     .unwrap();
+    pool.creator_fees_accrued = u128::MAX;
     let before = pool.clone();
     assert_eq!(
         pool.swap_exact_input(ExactInputSwap {
@@ -396,4 +337,32 @@ fn retained_fee_invariant_overflow_is_atomic() {
         Err(SwapError::Arithmetic)
     );
     assert_eq!(pool, before);
+}
+
+#[test]
+fn collection_clears_both_fees_without_touching_reserves() {
+    let mut pool = Pool::create(PoolCreateParams {
+        creator_fee_bps: 500,
+        ..policy_params()
+    })
+    .unwrap();
+    pool.swap_exact_input(ExactInputSwap {
+        token_in: TokenSide::Token1,
+        amount_in: 100,
+        min_amount_out: 0,
+        pool_fee_bps: 0,
+        protocol_fee_bps: 200,
+        now: 0,
+    })
+    .unwrap();
+    assert_eq!(pool.collect_fees(), Ok((2, 5)));
+    assert_eq!(pool.collect_fees(), Ok((0, 0)));
+    assert_eq!(
+        (
+            pool.real_reserve1,
+            pool.fees_accrued,
+            pool.creator_fees_accrued
+        ),
+        (193, 0, 0)
+    );
 }

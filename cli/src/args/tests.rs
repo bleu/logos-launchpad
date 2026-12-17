@@ -454,21 +454,43 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
         panic!("create sale")
     };
     assert!(args.sale_request().graduation_hook.is_none());
-    assert_eq!(args.sale_request().sell_fee_bps, 0);
+    assert_eq!(args.sale_request().creator_fee_bps, 0);
+    let mut missing = arguments.clone();
+    missing.extend(["--creator-fee-bps", "125"]);
+    assert!(
+        Cli::try_parse_from(missing)
+            .unwrap()
+            .validate_route()
+            .is_err()
+    );
     for rate in ["0", "125", "9999"] {
         let mut selected = arguments.clone();
-        selected.extend(["--sell-fee-bps", rate]);
+        selected.extend([
+            "--creator-fee-bps",
+            rate,
+            "--creator-fee-recipient",
+            &program,
+        ]);
         let Command::CreateSale(args) = Cli::try_parse_from(selected).unwrap().command else {
             panic!("create sale")
         };
         assert_eq!(
-            args.sale_request().sell_fee_bps,
+            args.sale_request().creator_fee_recipient.to_string(),
+            program
+        );
+        assert_eq!(
+            args.sale_request().creator_fee_bps,
             rate.parse::<u16>().unwrap()
         );
     }
     for rate in ["10000", "65535", "65536", "-1"] {
         let mut selected = arguments.clone();
-        selected.extend(["--sell-fee-bps", rate]);
+        selected.extend([
+            "--creator-fee-bps",
+            rate,
+            "--creator-fee-recipient",
+            &program,
+        ]);
         assert!(Cli::try_parse_from(selected).is_err());
     }
 

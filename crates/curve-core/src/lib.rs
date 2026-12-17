@@ -9,8 +9,8 @@ use lee_core::{
 pub use sale_policy::block_allocation::BlockAllocation;
 pub use sale_policy::events;
 pub use sale_policy::{
-    EarlyCloseControl, EarlyClosePolicy, EndingDecision, EndingError, EndingPolicy, EndingReason,
-    PausePolicy, SellFeeRate, SettlementAmounts, SettlementError, SettlementProgress,
+    CreatorFeeRate, EarlyCloseControl, EarlyClosePolicy, EndingDecision, EndingError, EndingPolicy,
+    EndingReason, PausePolicy, SettlementAmounts, SettlementError, SettlementProgress,
     SettlementRoute, TimeBounds, TradeControl, TradeMode,
 };
 
@@ -80,7 +80,8 @@ pub enum Message {
         pause_policy: PausePolicy,
         early_close_policy: EarlyClosePolicy,
         ending_policy: EndingPolicy,
-        sell_fee_bps: u16,
+        creator_fee_bps: u16,
+        creator_fee_recipient: AccountId,
         per_block_token_limit: Option<u128>,
         namespace: AccountId,
         token0_definition_id: AccountId,
@@ -409,6 +410,7 @@ pub struct PoolAccount {
     pub token1_definition_id: AccountId,
     pub owner: AccountId,
     pub owner_program: (AccountId, [u8; 32]),
+    pub creator_fee_recipient: AccountId,
     pub pool: pool::Pool,
     pub block_allocation: BlockAllocation,
 }
@@ -438,7 +440,11 @@ impl PoolAccount {
         self.block_allocation
             .validate()
             .map_err(|_| Error::InvalidPool)?;
-        if self.pool.ending_policy == EndingPolicy::Manual {
+        if self.pool.ending_policy == EndingPolicy::Manual
+            || self.creator_fee_recipient == actor.account_id
+            || (self.pool.creator_fee_bps != 0
+                && self.creator_fee_recipient == AccountId::default())
+        {
             return Err(Error::InvalidPool);
         }
         self.pool

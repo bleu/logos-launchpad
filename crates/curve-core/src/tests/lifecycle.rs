@@ -86,6 +86,9 @@ fn pools_without_expiry_keep_time_independent_trading_and_cannot_withdraw_while_
 fn accrued_fees_cannot_back_swaps_collection_or_withdrawal() {
     let mut state = pool_state();
     state.pool.fees_accrued = 7;
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 100;
+    state.pool.creator_fees_accrued = 2;
     for message in [
         Message::SwapExactInput {
             amount_in: 250,
@@ -102,7 +105,7 @@ fn accrued_fees_cannot_back_swaps_collection_or_withdrawal() {
                 start(&state, message).unwrap(),
                 &state,
                 namespace(),
-                [800, 100]
+                [800, 107]
             ),
             Err(crate::Error::Underfunded)
         ));
@@ -112,7 +115,7 @@ fn accrued_fees_cannot_back_swaps_collection_or_withdrawal() {
             start(&state, Message::WithdrawReserves { now: 42 }).unwrap(),
             &state,
             namespace(),
-            [799, 107]
+            [799, 109]
         ),
         Err(crate::Error::Underfunded)
     ));
@@ -206,6 +209,9 @@ fn withdrawal_requires_inclusion_at_expiry_not_a_client_time() {
 fn permissionless_collection_uses_current_treasury_and_leaves_donations_as_surplus() {
     let mut state = pool_state();
     state.pool.fees_accrued = 7;
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 100;
+    state.pool.creator_fees_accrued = 2;
     let mut config = Config::decode(&namespace()).unwrap();
     config.treasury = AccountId::new([64; 32]);
     config.emergency.is_frozen = true;
@@ -231,7 +237,25 @@ fn permissionless_collection_uses_current_treasury_and_leaves_donations_as_surpl
         ),
         (0, 7, 100)
     );
-    let [create, transfer] = response.sync_messages.as_slice() else {
+    assert_eq!(collected.pool.creator_fees_accrued, 0);
+    assert_eq!(
+        super::fixture::event_kinds(&response)[1],
+        crate::events::SaleEventKindV1::CreatorFeesCollected {
+            definition: *TOKEN1.value(),
+            recipient: *HOLDER.value(),
+            amount: 2,
+        }
+    );
+    assert_eq!(
+        ata_transfers(&response)[1],
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            definition: TOKEN1,
+            to: holding_address(HOLDER, TOKEN1),
+            amount: 2,
+        }
+    );
+    let [create, transfer, _, _] = response.sync_messages.as_slice() else {
         panic!("expected treasury ATA creation before payment");
     };
     assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
@@ -264,16 +288,20 @@ fn permissionless_collection_uses_current_treasury_and_leaves_donations_as_surpl
         .unwrap(),
         &collected,
         borsh::to_vec(&config).unwrap().into(),
-        [800, 111],
+        [800, 109],
     )
     .unwrap();
     assert!(replay.sync_messages.is_empty());
+    assert!(replay.events.is_empty());
 }
 
 #[test]
 fn expired_withdrawal_pays_current_fees_and_principal_once_leaving_surplus() {
     let mut state = pool_state();
     state.pool.fees_accrued = 7;
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 100;
+    state.pool.creator_fees_accrued = 2;
     let mut config = Config::decode(&namespace()).unwrap();
     config.emergency.is_frozen = true;
     let response = answer_reads(
@@ -289,9 +317,10 @@ fn expired_withdrawal_pays_current_fees_and_principal_once_leaving_surplus() {
             withdrawn.pool.real_reserve0,
             withdrawn.pool.real_reserve1,
             withdrawn.pool.fees_accrued,
+            withdrawn.pool.creator_fees_accrued,
             withdrawn.pool.fees_collected
         ),
-        (0, 0, 0, 7)
+        (0, 0, 0, 0, 7)
     );
     let transfers = ata_transfers(&response);
     assert_eq!(
@@ -302,6 +331,12 @@ fn expired_withdrawal_pays_current_fees_and_principal_once_leaving_surplus() {
                 definition: TOKEN1,
                 to: holding_address(config.treasury, TOKEN1),
                 amount: 7
+            },
+            ata::Message::Transfer {
+                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                definition: TOKEN1,
+                to: holding_address(HOLDER, TOKEN1),
+                amount: 2
             },
             ata::Message::Transfer {
                 token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
@@ -322,7 +357,7 @@ fn expired_withdrawal_pays_current_fees_and_principal_once_leaving_surplus() {
             start(&withdrawn, Message::WithdrawReserves { now: 43 }).unwrap(),
             &withdrawn,
             namespace(),
-            [11, 11]
+            [11, 9]
         )
         .is_err()
     );

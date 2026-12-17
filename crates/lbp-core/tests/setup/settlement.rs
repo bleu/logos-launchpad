@@ -13,14 +13,18 @@ fn sellout_settlement_collects_fees_and_pays_all_recorded_creator_proceeds() {
     state.remaining_inventory = 0;
     state.recorded_collateral = 1_200;
     state.accrued_fees = 13;
+    state.creator_fee_bps = 100;
+    state.accrued_creator_fees = 12;
     let response = settle(&input, &state, 100, config(100, id(43), false), [1_230, 17]).unwrap();
     let next = state_of(&response);
     assert!(next.settlement_progress.is_complete());
     assert_eq!((next.recorded_collateral, next.accrued_fees), (0, 0));
-    assert_eq!(response.sync_messages.len(), 4);
+    assert_eq!(next.accrued_creator_fees, 0);
+    assert_eq!(response.sync_messages.len(), 6);
     for (call, recipient, amount) in [
         (&response.sync_messages[1], id(43), 13),
-        (&response.sync_messages[3], id(60), 1_200),
+        (&response.sync_messages[3], id(61), 12),
+        (&response.sync_messages[5], id(60), 1_200),
     ] {
         assert_eq!(call.to, ata_actor(input.receiver.account_id));
         assert_eq!(
@@ -593,4 +597,22 @@ fn receipt_settlement_requires_saved_namespace_and_canonical_vault_replies() {
     assert_eq!(receipt.eligible.collateral, 49);
     assert_eq!(receipt.pool, input.receiver);
     assert_eq!(receipt.adapter, state.graduation_adapter);
+}
+
+#[test]
+fn collection_rejects_creator_fees_without_a_recipient() {
+    let (input, mut state) = funded();
+    state.creator_fee_recipient = AccountId::default();
+    state.accrued_creator_fees = 1;
+    assert_eq!(
+        operation(
+            &input,
+            &state,
+            Message::CollectFees,
+            config(0, id(43), false),
+            [1, 800, 0]
+        )
+        .err(),
+        Some(lbp_core::Error::InvalidState)
+    );
 }

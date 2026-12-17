@@ -254,7 +254,8 @@ impl LbpLaunchState {
             || pool.ending_policy != self.ending_policy
             || pool.trade_mode != self.trade_mode
             || pool.block_allocation.limit != self.per_block_token_limit
-            || pool.sell_fee_bps != self.sell_fee_bps
+            || pool.creator_fee_recipient != self.creator_fee_recipient
+            || pool.creator_fee_bps != self.creator_fee_bps
         {
             return Err(Error::InvalidCustody);
         }

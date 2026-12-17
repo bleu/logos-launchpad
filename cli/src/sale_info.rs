@@ -172,6 +172,7 @@ pub(super) fn show(
                 "virtual_token_reserve": pool.state.virtual_reserve0,
                 "virtual_collateral_reserve": pool.state.virtual_reserve1,
                 "fees_accrued": pool.state.fees_accrued,
+                "creator_fees_accrued": pool.state.creator_fees_accrued,
                 "fees_collected": pool.state.fees_collected,
             })),
         }),
@@ -216,7 +217,8 @@ fn terms(terms: &SavedSaleTerms) -> Value {
         "early_close_policy": terms.early_close_policy,
         "ending_policy": terms.ending_policy,
         "trade_mode": TradeModeArg::from(terms.trade_mode),
-        "sell_fee_bps": terms.sell_fee_bps,
+        "creator_fee_bps": terms.creator_fee_bps,
+        "creator_fee_recipient": (terms.creator_fee_recipient != AccountId::default()).then(|| terms.creator_fee_recipient.to_string()),
         "per_block_token_limit": terms.per_block_token_limit,
         "graduation_hook": terms.graduation_hook.as_ref().map(|hook| json!({
             "program_id": hook.program_id.to_string(),
@@ -250,6 +252,8 @@ fn lbp_view(engine: &str, sale: &LbpSaleInfo) -> Value {
         "settlement_progress": settlement_progress(sale.settlement_progress),
         "pool_observation": sale.pool.as_ref().map(|pool| json!({
             "funded": pool.funded,
+            "fees_accrued": pool.accrued_fees,
+            "creator_fees_accrued": pool.accrued_creator_fees,
             "paused": pool.paused,
             "early_close_exercised": pool.early_close_exercised,
             "closure_observed": pool.closure_observed,

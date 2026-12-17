@@ -16,6 +16,7 @@ use crate::{
 pub(super) struct CurveTradeQuote {
     pub trade: Trade,
     pub amounts: pool::SwapOutcome,
+    pub creator_fee_bps: u16,
     pub limit: TradeLimit,
     pub bound: TradeBound,
 }
@@ -46,7 +47,11 @@ pub(super) async fn observe_curve_trade(
         }
     };
     let bound = resolve_bound(trade, amounts.amount_in, amounts.amount_out, limit)?;
+    let creator_fee_bps = curve_core::CreatorFeeRate::new(pool.pool.creator_fee_bps)
+        .map_err(|_| crate::ClientError::FactorySaleMismatch)?
+        .effective_bps(config.protocol_fee_bps);
     Ok(CurveTradeQuote {
+        creator_fee_bps,
         trade,
         amounts,
         limit,

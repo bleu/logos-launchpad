@@ -36,6 +36,7 @@ fn frozen_namespace_rejects_current_state_purchase_quotes() {
     )
     .unwrap();
     let pool = curve_core::PoolAccount {
+        creator_fee_recipient: AccountId::default(),
         buy_policy: curve_core::BuyPolicy::Open,
         trade_control: curve_core::TradeControl::Unrestricted,
         early_close: curve_core::EarlyCloseControl::Disabled,
@@ -65,7 +66,7 @@ fn frozen_namespace_rejects_current_state_purchase_quotes() {
             virtual_reserve0: 1_000,
             virtual_reserve1: 100,
             ending_policy: curve_core::EndingPolicy::Depletion,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: Some(pool::TokenSide::Token0),
         })
@@ -156,6 +157,7 @@ fn fee_collection_admits_the_current_treasury_holding_without_application_signer
         AccountId::new([4; 32]),
         AccountId::new([5; 32]),
         collateral,
+        treasury,
         treasury,
     );
     let holding = token_actor(holding_address(treasury, collateral));
@@ -309,7 +311,8 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
             early_close_policy: curve_core::EarlyClosePolicy::Disabled,
             ending_policy: curve_core::EndingPolicy::Either,
             trade_mode: launchpad_client::TradeMode::BuyAndSell,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
+            creator_fee_recipient: AccountId::default(),
             per_block_token_limit: None,
             graduation_hook: None,
             name: "Sale".into(),
@@ -377,10 +380,10 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
         }
     ));
     let bytes = call.message_bytes().unwrap();
-    assert_eq!(bytes.len(), 298);
+    assert_eq!(bytes.len(), 330);
     assert_eq!(&bytes[..9], &[0, 0, 0, 0, 3, 1, 0, 0, 0]);
-    assert_eq!(&bytes[185..194], &[1, 0x10, 0xff, 0x53, 0x65, 0, 0, 0, 0]);
-    assert_eq!(&bytes[290..], &[0x00, 0xf1, 0x53, 0x65, 0, 0, 0, 0]);
+    assert_eq!(&bytes[217..226], &[1, 0x10, 0xff, 0x53, 0x65, 0, 0, 0, 0]);
+    assert_eq!(&bytes[322..], &[0x00, 0xf1, 0x53, 0x65, 0, 0, 0, 0]);
 }
 
 #[test]

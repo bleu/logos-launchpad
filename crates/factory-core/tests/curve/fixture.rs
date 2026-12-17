@@ -16,7 +16,8 @@ pub(super) fn creation() -> ReceiveInput {
             early_close_policy: factory_core::EarlyClosePolicy::default(),
             ending_policy: factory_core::EndingPolicy::Either,
             trade_mode: 0,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
+            creator_fee_recipient: AccountId::default(),
             per_block_token_limit: None,
             graduation_hook_program_id: None,
             graduation_hook_configuration: vec![],
@@ -239,6 +240,7 @@ pub(super) fn pool_state(
 ) -> curve_core::PoolAccount {
     curve_core::PoolAccount {
         buy_policy: state.buy_policy.clone(),
+        creator_fee_recipient: state.creator_fee_recipient,
         trade_control: curve_core::TradeControl::new(state.pause_policy),
         early_close: curve_core::EarlyCloseControl::new(state.early_close_policy),
         allowed_input_token: match state.trade_mode {
@@ -262,7 +264,7 @@ pub(super) fn pool_state(
             virtual_reserve0: 1000,
             virtual_reserve1: 100,
             ending_policy: state.ending_policy,
-            sell_fee_bps: state.sell_fee_bps,
+            creator_fee_bps: state.creator_fee_bps,
             close_timestamp: state.end_timestamp,
             close_on_depletion: match state.ending_policy {
                 EndingPolicy::Scheduled => None,

@@ -231,9 +231,13 @@ fn settlement_progress_has_explicit_wire_tags_and_a_shared_schema() {
         .unwrap();
     assert_eq!(
         fields[index + 1],
+        json!({"name":"accrued_creator_fees","type":"u128"})
+    );
+    assert_eq!(
+        fields[index + 2],
         json!({"name":"settlement_progress","type":"SettlementProgress"})
     );
-    assert_eq!(fields[index + 2]["name"], "pending");
+    assert_eq!(fields[index + 3]["name"], "pending");
 }
 
 #[test]
@@ -439,11 +443,16 @@ fn immutable_graduation_terms_follow_the_ending_policy_on_wire() {
         );
         assert_eq!(
             fields[index + 2],
-            json!({"name":"sell_fee_bps","type":"u16"}),
+            json!({"name":"creator_fee_bps","type":"u16"}),
             "{module}::{name}"
         );
         assert_eq!(
             fields[index + 3],
+            json!({"name":"creator_fee_recipient","type":"AccountId"}),
+            "{module}::{name}"
+        );
+        assert_eq!(
+            fields[index + 4],
             json!({"name":next,"type":ty}),
             "{module}::{name}"
         );

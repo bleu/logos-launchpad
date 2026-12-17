@@ -419,7 +419,8 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
         early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: factory_core::TradeMode::BuyOnly,
-        sell_fee_bps: 0x0102,
+        creator_fee_bps: 0x0102,
+        creator_fee_recipient: AccountId::new([17; 32]),
         graduation_hook: None,
         graduation_policy: launchpad_client::GraduationPolicy::default(),
         namespace: creator,
@@ -443,7 +444,9 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
     let message = factory_core::Message::CreateWeightedLbp {
         inputs: inputs.clone(),
     };
-    let mut expected = vec![8, 0, 0, 1, 1, 1, 0, 2, 1, 0, 0, 0, 0, 0];
+    let mut expected = vec![8, 0, 0, 1, 1, 1, 0, 2, 1];
+    expected.extend_from_slice(&[17; 32]);
+    expected.extend_from_slice(&[0; 5]);
     expected.extend_from_slice(creator.value());
     expected.extend_from_slice(&[6; 32]);
     expected.extend_from_slice(&[1, 0, 0, 0, b'W', 1, 0, 0, 0, b'u']);
@@ -480,7 +483,7 @@ fn fixed_pool_state_tuple_places_policies_after_trade_control() {
         curve_core::EarlyCloseControl::Disabled,
         lbp_core::EndingPolicy::Either,
         factory_core::TradeMode::BuyOnly,
-        0u16,
+        (0u16, AccountId::default()),
         None::<lee_core::account::Actor>,
         launchpad_client::GraduationPolicy::default(),
         lbp_core::PoolMode::FixedPrice,
@@ -498,7 +501,12 @@ fn fixed_pool_state_tuple_places_policies_after_trade_control() {
             Some(100u64),
             lbp_core::CreatorAllocationRelease::AfterEnd,
         ),
-        (0u128, 0u128, lbp_core::SettlementProgress::Unselected),
+        (
+            0u128,
+            0u128,
+            0u128,
+            lbp_core::SettlementProgress::Unselected,
+        ),
     ))
     .unwrap();
     bytes.push(0); // No pending operation.
@@ -532,7 +540,7 @@ fn fixed_pool_terminal_states_use_progress_tags_instead_of_boolean_completion() 
             curve_core::EarlyCloseControl::Disabled,
             lbp_core::EndingPolicy::Either,
             factory_core::TradeMode::BuyOnly,
-            0u16,
+            (0u16, AccountId::default()),
             None::<lee_core::account::Actor>,
             launchpad_client::GraduationPolicy::default(),
             lbp_core::PoolMode::FixedPrice,
@@ -550,7 +558,7 @@ fn fixed_pool_terminal_states_use_progress_tags_instead_of_boolean_completion() 
                 Some(100u64),
                 lbp_core::CreatorAllocationRelease::AfterEnd,
             ),
-            (0u128, 0u128, progress),
+            (0u128, 0u128, 0u128, progress),
         ))
         .unwrap();
         bytes.push(0);
@@ -574,7 +582,7 @@ fn weighted_pool_binds_the_split_and_keeps_seed_in_recorded_collateral() {
         curve_core::EarlyCloseControl::Disabled,
         lbp_core::EndingPolicy::Scheduled,
         factory_core::TradeMode::BuyOnly,
-        0u16,
+        (0u16, AccountId::default()),
         Some(adapter),
         launchpad_client::GraduationPolicy {
             launch_bps: 2500,
@@ -602,13 +610,19 @@ fn weighted_pool_binds_the_split_and_keeps_seed_in_recorded_collateral() {
             Some(100u64),
             lbp_core::CreatorAllocationRelease::AfterEnd,
         ),
-        (140u128, 0u128, lbp_core::SettlementProgress::Unselected),
+        (
+            140u128,
+            0u128,
+            0u128,
+            lbp_core::SettlementProgress::Unselected,
+        ),
     ))
     .unwrap();
     bytes.push(0);
     let pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
     assert!(!pool.closure_observed);
-    assert_eq!(&bytes[18..26], &[0, 0, 0, 1, 0, 0, 0, 1]);
+    assert_eq!(&bytes[18..25], &[0, 0, 0, 1, 0, 0, 0]);
+    assert_eq!(bytes[57], 1);
     assert_eq!(pool.graduation_adapter, Some(adapter));
     assert_eq!(pool.recorded_collateral, 140);
     assert_eq!(pool.graduation_policy.collateral_bps, 7500);

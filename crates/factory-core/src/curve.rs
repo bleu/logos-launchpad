@@ -15,7 +15,8 @@ fn validate_pool(
     saved: &curve_core::PoolAccount,
 ) -> Result<(), Error> {
     if saved.pool.ending_policy != state.ending_policy
-        || saved.pool.sell_fee_bps != state.sell_fee_bps
+        || saved.creator_fee_recipient != state.creator_fee_recipient
+        || saved.pool.creator_fee_bps != state.creator_fee_bps
         || saved.block_allocation.limit != state.per_block_token_limit
     {
         return Err(Error::InvalidCustody);

@@ -390,10 +390,11 @@ fn curve_manual_self_recipient_reports_discharged_claim_without_token_movement()
 }
 
 #[test]
-fn retained_curve_invariant_binds_original_product_and_allows_checked_growth() {
+fn curve_settlement_binds_the_initial_product_and_creator_fee_terms() {
     let (input, mut active) = active();
     let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
-    state.sell_fee_bps = 125;
+    state.creator_fee_bps = 125;
+    state.creator_fee_recipient = id(73);
     state.trade_mode = TradeMode::BuyAndSell;
     active.post_state = Some(borsh::to_vec(&state).unwrap().into());
     let mut saved = pool_state(&state, input.receiver, true);
@@ -413,7 +414,9 @@ fn retained_curve_invariant_binds_original_product_and_allows_checked_growth() {
             })
             .unwrap();
     }
-    assert!(saved.pool.k > saved.pool.initial_k);
+    assert_eq!(saved.pool.k, 100_000);
+    assert_eq!(saved.pool.creator_fees_accrued, 3);
+    assert_eq!(saved.pool.real_reserve1, 66);
     for hook in [false, true] {
         let mut routed = active.clone();
         let mut terms = state.clone();
@@ -432,15 +435,17 @@ fn retained_curve_invariant_binds_original_product_and_allows_checked_growth() {
             SettlementStage::Ready
         );
     }
-    for case in 0..5 {
+    for case in 0..7 {
         let mut forged = saved.clone();
         match case {
-            0 => forged.pool.sell_fee_bps += 1,
+            0 => forged.pool.creator_fee_bps += 1,
             1 => forged.pool.initial_k -= 1,
             2 => forged.pool.k = forged.pool.initial_k - 1,
             3 => forged.pool.virtual_reserve1 = 1,
+            4 => forged.creator_fee_recipient = id(74),
+            5 => forged.pool.k += 1,
             _ => {
-                forged.pool.sell_fee_bps = 0;
+                forged.pool.creator_fee_bps = 0;
             }
         }
         for command in [
@@ -500,8 +505,11 @@ fn retained_curve_invariant_binds_original_product_and_allows_checked_growth() {
 fn curve_payouts_use_the_withdrawal_snapshot_for_no_buyers_partial_sale_and_depletion() {
     for hook in [false, true] {
         for scenario in 0..3 {
-            let (input, active) = active_for_route(hook);
-            let state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
+            let (input, mut active) = active_for_route(hook);
+            let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
+            state.creator_fee_bps = 125;
+            state.creator_fee_recipient = id(73);
+            active.post_state = Some(borsh::to_vec(&state).unwrap().into());
             let mut saved = pool_state(&state, input.receiver, true);
             if scenario != 0 {
                 saved
@@ -515,14 +523,16 @@ fn curve_payouts_use_the_withdrawal_snapshot_for_no_buyers_partial_sale_and_depl
                         now: 100,
                     })
                     .unwrap();
-                assert!(saved.pool.fees_accrued > 0);
+                assert_eq!(saved.pool.fees_accrued, 1);
+                assert_eq!(saved.pool.creator_fees_accrued, 2);
+                assert_eq!(saved.pool.real_reserve1, 97);
             }
             if scenario == 2 {
                 saved.pool.real_reserve0 = 0;
             }
             let unsold = saved.pool.real_reserve0;
             let collateral = saved.pool.real_reserve1;
-            let fees = saved.pool.fees_accrued;
+            let fees = saved.pool.fees_accrued + saved.pool.creator_fees_accrued;
             let (input, ready) = settlement(&input, &active, saved.clone(), 17, 19, hook);
             let (input, withdrawn) = settlement(&input, &ready, saved.clone(), 17, 19, hook);
             assert_eq!(
@@ -534,6 +544,7 @@ fn curve_payouts_use_the_withdrawal_snapshot_for_no_buyers_partial_sale_and_depl
                     collateral_due: collateral
                 }
             );
+            saved.pool.collect_fees().unwrap();
             saved.pool.real_reserve0 = 0;
             saved.pool.real_reserve1 = 0;
             let (mut input, mut response) = settlement(

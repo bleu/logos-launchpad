@@ -150,9 +150,10 @@ fn loaded_factory_pool_matches_each_selected_ending() {
 }
 
 #[test]
-fn factory_pool_binds_initial_k_and_accepts_current_k_after_retained_sell() {
+fn factory_pool_binds_creator_fee_terms_and_keeps_initial_k_after_a_sell() {
     let mut state = valid_factory_state(sale());
-    state.sell_fee_bps = 1_000;
+    state.creator_fee_bps = 1_000;
+    state.creator_fee_recipient = lee::AccountId::new([17; 32]);
     let mut pool = matching_factory_pool(&state);
     let initial = pool.pool.initial_k;
     let quote = pool
@@ -166,18 +167,25 @@ fn factory_pool_binds_initial_k_and_accepts_current_k_after_retained_sell() {
             now: 1,
         })
         .unwrap();
-    assert!(quote.retained_fee > 0);
-    assert!(pool.pool.k > initial);
+    assert!(quote.creator_fee > 0);
+    assert_eq!(pool.pool.creator_fees_accrued, quote.creator_fee);
+    assert_eq!(pool.pool.k, initial);
     assert_eq!(pool.pool.initial_k, initial);
     validate_factory_pool(sale(), &state, &pool).unwrap();
     let mut changed = pool.clone();
+    changed.creator_fee_recipient = lee::AccountId::new([18; 32]);
+    assert!(matches!(
+        validate_factory_pool(sale(), &state, &changed),
+        Err(ClientError::FactorySaleMismatch)
+    ));
+    changed = pool.clone();
     changed.pool.initial_k += 1;
     assert!(matches!(
         validate_factory_pool(sale(), &state, &changed),
         Err(ClientError::FactorySaleMismatch)
     ));
     changed = pool.clone();
-    changed.pool.sell_fee_bps = 999;
+    changed.pool.creator_fee_bps = 999;
     assert!(matches!(
         validate_factory_pool(sale(), &state, &changed),
         Err(ClientError::FactorySaleMismatch)

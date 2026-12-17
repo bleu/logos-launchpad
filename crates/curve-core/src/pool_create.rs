@@ -30,7 +30,8 @@ pub fn begin(
         pause_policy,
         early_close_policy,
         ending_policy,
-        sell_fee_bps,
+        creator_fee_bps,
+        creator_fee_recipient,
         per_block_token_limit,
         namespace,
         token0_definition_id,
@@ -84,7 +85,7 @@ pub fn begin(
         virtual_reserve0,
         virtual_reserve1,
         ending_policy,
-        sell_fee_bps,
+        creator_fee_bps,
         close_timestamp,
         close_on_depletion: side(close_on_depletion)?,
     })
@@ -101,6 +102,7 @@ pub fn begin(
         token1_definition_id,
         owner,
         owner_program: (factory_program_account, factory_seed),
+        creator_fee_recipient,
         pool,
         block_allocation: sale_policy::block_allocation::BlockAllocation::new(
             per_block_token_limit,
@@ -134,11 +136,7 @@ pub fn activate(input: &ReceiveInput, message: Message) -> Result<Response, Erro
 
 pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, Error> {
     if let Message::ActivatePool { now } = pending.message {
-        if pending.balances[0] < pending.state.pool.real_reserve0
-            || pending.balances[1] < pending.state.pool.real_reserve1
-        {
-            return Err(Error::Underfunded);
-        }
+        crate::pool_swap::backed(&pending)?;
         pending.state.funded = true;
         let expired = pending.state.pool.close_timestamp.filter(|end| now >= *end);
         if expired.is_some() {
@@ -181,7 +179,8 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
         pause_policy,
         early_close_policy,
         ending_policy,
-        sell_fee_bps,
+        creator_fee_bps,
+        creator_fee_recipient,
         per_block_token_limit,
         close_timestamp,
         close_on_depletion,
@@ -193,7 +192,8 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
     if pending.state.trade_control.policy() != pause_policy
         || pending.state.early_close != crate::EarlyCloseControl::new(early_close_policy)
         || pending.state.pool.ending_policy != ending_policy
-        || pending.state.pool.sell_fee_bps != sell_fee_bps
+        || pending.state.pool.creator_fee_bps != creator_fee_bps
+        || pending.state.creator_fee_recipient != creator_fee_recipient
         || pending.state.block_allocation.limit != per_block_token_limit
         || pending.state.pool.close_timestamp != close_timestamp
         || pending.state.pool.close_on_depletion != side(close_on_depletion)?

@@ -59,6 +59,7 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
             EndingPolicy::Depletion,
             TradeMode::BuyAndSell,
             0_u16,
+            AccountId::default(),
             None::<u128>,
             None::<factory_core::GraduationHook>,
             CreationStage::Minted,
@@ -120,13 +121,14 @@ pub(super) fn funded_curve_pool(state: &FactoryState, factory: Actor) -> curve_c
             factory.program_account_id,
             *factory_core::compute_factory_seed(state.namespace, state.launch_salt).as_bytes(),
         ),
+        creator_fee_recipient: state.creator_fee_recipient,
         pool: pool::Pool::create(pool::PoolCreateParams {
             token0_amount: state.sale_reserve,
             token1_amount: 0,
             virtual_reserve0: state.virtual_token_reserve,
             virtual_reserve1: state.virtual_collateral_reserve,
             ending_policy: state.ending_policy,
-            sell_fee_bps: state.sell_fee_bps,
+            creator_fee_bps: state.creator_fee_bps,
             close_timestamp: state.end_timestamp,
             close_on_depletion: Some(pool::TokenSide::Token0),
         })

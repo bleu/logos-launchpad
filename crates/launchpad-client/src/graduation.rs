@@ -32,7 +32,7 @@ pub fn build_graduation_invocation(
     target: GraduationTarget<'_>,
     treasury: AccountId,
 ) -> Result<PublicInvocation<FactoryInstruction>> {
-    let (mut call, factory, hook, definition, collateral) = match target {
+    let (mut call, factory, hook, definition, collateral, recipient) = match target {
         GraduationTarget::Curve {
             sale,
             state,
@@ -58,6 +58,7 @@ pub fn build_graduation_invocation(
                 hook,
                 a.token_definition,
                 sale.collateral_definition,
+                state.creator_fee_recipient,
             )
         }
         GraduationTarget::Lbp {
@@ -85,13 +86,14 @@ pub fn build_graduation_invocation(
                 hook,
                 a.token_definition,
                 sale.collateral_definition,
+                state.creator_fee_recipient,
             )
         }
     };
     let custody = factory_core::compute_graduation_pda(hook.program_id, factory);
     call = call
         .with_actor(Actor::new(custody, hook.program_id))
-        .with_ata_holding(treasury, collateral);
+        .with_fee_holdings(treasury, recipient, collateral);
     for asset in [definition, collateral] {
         call = call.with_ata_holding(custody, asset);
     }

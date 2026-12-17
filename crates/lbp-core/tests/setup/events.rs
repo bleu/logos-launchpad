@@ -33,7 +33,8 @@ fn fixed_setup_events_describe_saved_policies_and_reserves() {
             policies: EventPoliciesV1 {
                 ending: lbp_core::EndingPolicy::Either,
                 pause: lbp_core::PausePolicy::Disabled,
-                sell_fee_bps: 0,
+                creator_fee_bps: 0,
+                creator_fee_recipient: *id(61).value(),
             }
         }
     );
@@ -93,9 +94,9 @@ fn fixed_trade_events_match_both_transfer_forms_and_saved_fee_accounting() {
 
                 fee_bps: 100,
 
-                retained_fee: 0,
+                creator_fee: 0,
 
-                sell_fee_bps: 0,
+                creator_fee_bps: 0,
                 pricing_time: None
             }
         );

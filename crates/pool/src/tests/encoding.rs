@@ -9,7 +9,7 @@ fn a_pool_survives_a_borsh_round_trip() {
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Scheduled,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: Some(42),
         close_on_depletion: None,
     })
@@ -26,13 +26,13 @@ fn pool_borsh_layout_places_ending_tag_before_the_deadline() {
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Scheduled,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: Some(42),
         close_on_depletion: None,
     })
     .expect("valid pool");
     let mut expected = Vec::new();
-    for value in [1000_u128, 100, 100_000, 100_000, 800, 200, 0, 0] {
+    for value in [1000_u128, 100, 100_000, 100_000, 800, 200, 0, 0, 0] {
         expected.extend_from_slice(&value.to_le_bytes());
     }
     expected.push(1); // Scheduled.

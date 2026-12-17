@@ -56,7 +56,8 @@ pub enum EventSubjectV1 {
 pub struct EventPoliciesV1 {
     pub ending: EndingPolicy,
     pub pause: PausePolicy,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: [u8; 32],
 }
 
 /// Unix-second inclusion bounds: inclusive lower bound and exclusive upper bound.
@@ -109,8 +110,8 @@ pub enum SaleEventKindV1 {
         fee_definition: [u8; 32],
         fee_amount: u128,
         fee_bps: u16,
-        retained_fee: u128,
-        sell_fee_bps: u16,
+        creator_fee: u128,
+        creator_fee_bps: u16,
         pricing_time: Option<u64>,
     },
     PauseChanged {
@@ -144,6 +145,11 @@ pub enum SaleEventKindV1 {
         adapter_custody: [u8; 32],
         launch_tokens: u128,
         collateral: u128,
+    },
+    CreatorFeesCollected {
+        definition: [u8; 32],
+        recipient: [u8; 32],
+        amount: u128,
     },
 }
 

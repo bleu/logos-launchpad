@@ -23,7 +23,8 @@ fn creation_events_separate_preparation_from_activation() {
             policies: EventPoliciesV1 {
                 ending: crate::EndingPolicy::Scheduled,
                 pause: crate::PausePolicy::Disabled,
-                sell_fee_bps: 0,
+                creator_fee_bps: 0,
+                creator_fee_recipient: [0; 32],
             },
         }]
     );
@@ -135,8 +136,8 @@ fn trade_events_copy_quotes_and_pool_token_definitions() {
                 fee_definition: *TOKEN1.value(),
                 fee_amount: outcome.protocol_fee,
                 fee_bps: 100,
-                retained_fee: 0,
-                sell_fee_bps: 0,
+                creator_fee: 0,
+                creator_fee_bps: 0,
                 pricing_time: None,
             }]
         );
@@ -328,7 +329,7 @@ fn final_buy_emits_depletion_closure_only_for_selected_endings() {
             virtual_reserve0: 100,
             virtual_reserve1: 100,
             ending_policy: ending,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: if ending == crate::EndingPolicy::Depletion {
                 None
             } else {
@@ -386,10 +387,11 @@ fn final_buy_emits_depletion_closure_only_for_selected_endings() {
 }
 
 #[test]
-fn retained_sell_event_and_transfers_keep_collateral_in_reserves() {
+fn sell_event_and_transfers_exclude_both_fees_from_reserves() {
     use crate::events::SaleEventKindV1;
     let mut state = pool_state();
-    state.pool.sell_fee_bps = 125;
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 125;
     let response = answer_reads(
         start(
             &state,
@@ -412,11 +414,12 @@ fn retained_sell_event_and_transfers_keep_collateral_in_reserves() {
         (
             after.pool.real_reserve1,
             after.pool.virtual_reserve1,
-            after.pool.fees_accrued
+            after.pool.fees_accrued,
+            after.pool.creator_fees_accrued
         ),
-        (81, 81, 1)
+        (80, 80, 1, 1)
     );
-    assert_eq!((after.pool.initial_k, after.pool.k), (100_000, 101_250));
+    assert_eq!((after.pool.initial_k, after.pool.k), (100_000, 100_000));
     assert!(matches!(
         event_kinds(&response).as_slice(),
         [SaleEventKindV1::Trade {
@@ -424,8 +427,8 @@ fn retained_sell_event_and_transfers_keep_collateral_in_reserves() {
             amount_out: 18,
             fee_amount: 1,
             fee_bps: 100,
-            retained_fee: 1,
-            sell_fee_bps: 125,
+            creator_fee: 1,
+            creator_fee_bps: 125,
             ..
         }]
     ));
@@ -447,6 +450,37 @@ fn retained_sell_event_and_transfers_keep_collateral_in_reserves() {
     ));
     assert_eq!(
         107 - 18,
-        after.pool.real_reserve1 + after.pool.fees_accrued + 7
+        after.pool.real_reserve1 + after.pool.fees_accrued + after.pool.creator_fees_accrued + 7
     );
+}
+
+#[test]
+fn buy_event_reports_creator_rate_capped_by_live_namespace_rate() {
+    let mut state = pool_state();
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 9999;
+    let message = Message::SwapExactInput {
+        amount_in: 10_000,
+        min_amount_out: 9,
+        token_in: TOKEN1,
+        membership: None,
+        now: 1,
+    };
+    let response = answer_reads(
+        start(&state, message).unwrap(),
+        &state,
+        namespace(),
+        [800, 100],
+    )
+    .unwrap();
+    assert!(matches!(
+        event_kinds(&response).as_slice(),
+        [crate::events::SaleEventKindV1::Trade {
+            pricing_input: 1,
+            fee_amount: 100,
+            creator_fee: 9899,
+            creator_fee_bps: 9899,
+            ..
+        }]
+    ));
 }

@@ -14,7 +14,8 @@ pub(super) fn inputs() -> WeightedInputs {
         early_close_policy: factory_core::EarlyClosePolicy::default(),
         ending_policy: factory_core::EndingPolicy::Scheduled,
         trade_mode: factory_core::TradeMode::BuyOnly,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: AccountId::default(),
         graduation_hook: None,
         graduation_policy: factory_core::GraduationPolicy::default(),
         namespace: id(40),
@@ -222,7 +223,7 @@ pub(super) fn prepared_with_terms(
     let pause_policy = terms.pause_policy;
     let policies = terms.ending_policy;
     let trade_mode = terms.trade_mode;
-    let sell_fee_bps = terms.sell_fee_bps;
+    let creator_fee_bps = terms.creator_fee_bps;
     let (input, response, setup) = minted_with_terms(terms);
     assert_eq!(
         LbpLaunchState::decode(response.post_state.as_ref().unwrap())
@@ -260,7 +261,7 @@ pub(super) fn prepared_with_terms(
         let state = LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
         assert_eq!(state.ending_policy, policies);
         assert_eq!(state.trade_mode, trade_mode);
-        assert_eq!(state.sell_fee_bps, sell_fee_bps);
+        assert_eq!(state.creator_fee_bps, creator_fee_bps);
     }
     let call = prepared
         .sync_messages

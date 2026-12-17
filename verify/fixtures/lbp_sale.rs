@@ -31,7 +31,7 @@ pub fn funded_pool(factory: Actor, launch: &LbpLaunchState) -> PoolAccount {
         EarlyCloseControl::new(launch.early_close_policy),
         launch.ending_policy,
         launch.trade_mode,
-        launch.sell_fee_bps,
+        (launch.creator_fee_bps, launch.creator_fee_recipient),
         adapter,
         launch.graduation_policy,
         mode,
@@ -63,6 +63,7 @@ pub fn funded_pool(factory: Actor, launch: &LbpLaunchState) -> PoolAccount {
                     collateral_seed, ..
                 } => collateral_seed,
             },
+            0u128,
             0u128,
             launch.settlement_progress,
         ),

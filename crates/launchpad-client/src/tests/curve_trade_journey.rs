@@ -41,7 +41,8 @@ fn pool_address() -> AccountId {
 fn trade_state() -> (factory_core::FactoryState, curve_core::PoolAccount) {
     let mut state = valid_factory_state(sale());
     state.virtual_collateral_reserve = 1_000;
-    state.sell_fee_bps = 500;
+    state.creator_fee_bps = 500;
+    state.creator_fee_recipient = lee::AccountId::new([17; 32]);
     let pool = matching_factory_pool(&state);
     (state, pool)
 }
@@ -143,10 +144,25 @@ async fn exact_output_buy_defaults_to_one_percent_of_the_full_debit() {
 
     assert_eq!(quote.sale, SaleSelection::BondingCurve(sale()));
     assert_eq!(quote.limit, TradeLimit::SlippageBps(100));
-    assert_eq!(quote.bound, TradeBound::MaxInput(258));
-    assert_eq!(quote.amounts.amount_in, 256);
+    assert_eq!(quote.bound, TradeBound::MaxInput(272));
+    assert_eq!(quote.amounts.amount_in, 270);
     assert_eq!(quote.amounts.amount_out, 400);
     assert_eq!(quote.amounts.protocol_fee, 6);
+    assert_eq!(quote.amounts.creator_fee, 14);
+    assert_eq!(quote.amounts.creator_fee_bps, 500);
+}
+
+#[tokio::test]
+async fn quote_caps_creator_fee_after_a_namespace_increase() {
+    let mut transport = trade_fixture();
+    save_namespace_config(&mut transport, &config_with_fee(9_500));
+    let quote = trade_client(&transport)
+        .quote(pool_address(), Trade::BuyExactOutput { tokens: 400 })
+        .await
+        .unwrap();
+    assert_eq!(quote.amounts.amount_in, 2_500_000);
+    assert_eq!(quote.amounts.creator_fee, 124_750);
+    assert_eq!(quote.amounts.creator_fee_bps, 499);
 }
 
 #[tokio::test]
@@ -265,7 +281,7 @@ async fn an_allowlisted_buy_can_be_quoted_but_not_prepared_without_membership() 
             .await
             .unwrap()
             .bound,
-        TradeBound::MaxInput(258)
+        TradeBound::MaxInput(272)
     );
     let participant = AccountId::new([99; 32]);
     let result = trade_client(&transport)
@@ -319,7 +335,7 @@ async fn approved_participant_submits_an_exact_output_buy_with_membership() {
         )
         .await
         .unwrap();
-    assert_eq!(prepared.quote().bound, TradeBound::MaxInput(258));
+    assert_eq!(prepared.quote().bound, TradeBound::MaxInput(272));
     assert_eq!(prepared.submit(&wallet).await.unwrap(), hash);
 
     let Some((LeeTransaction::Public(tx), _)) = transport.get_transaction(hash).await.unwrap()
@@ -339,7 +355,7 @@ async fn approved_participant_submits_an_exact_output_buy_with_membership() {
         *instruction,
         curve_core::Message::SwapExactOutput {
             amount_out: 400,
-            max_amount_in: 258,
+            max_amount_in: 272,
             membership: Some(path),
             ..
         } if path == expected_path
@@ -518,7 +534,7 @@ async fn the_same_membership_can_be_used_for_a_later_exact_input_buy() {
     let (wallet, participant) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
     for (trade, hash) in [
         (Trade::BuyExactOutput { tokens: 400 }, hashes[0]),
-        (Trade::BuyExactInput { collateral: 256 }, hashes[1]),
+        (Trade::BuyExactInput { collateral: 270 }, hashes[1]),
     ] {
         let prepared = trade_client(wallet.client())
             .prepare(
@@ -544,7 +560,7 @@ async fn the_same_membership_can_be_used_for_a_later_exact_input_buy() {
     assert!(matches!(
         *instruction,
         curve_core::Message::SwapExactInput {
-            amount_in: 256,
+            amount_in: 270,
             min_amount_out: 396,
             membership: Some(path),
             ..
@@ -558,7 +574,7 @@ async fn exact_input_buy_rounds_the_minimum_receipt_up() {
         .quote(
             pool_address(),
             TradeRequest {
-                trade: Trade::BuyExactInput { collateral: 256 },
+                trade: Trade::BuyExactInput { collateral: 270 },
                 limit: Some(TradeLimit::SlippageBps(133)),
             },
         )
@@ -572,7 +588,7 @@ async fn exact_input_buy_rounds_the_minimum_receipt_up() {
 #[tokio::test]
 async fn slippage_limits_accept_zero_and_9999_but_reject_10000() {
     let transport = trade_fixture();
-    let trade = Trade::BuyExactInput { collateral: 256 };
+    let trade = Trade::BuyExactInput { collateral: 270 };
     for (bps, floor) in [(0, 400), (9_999, 1)] {
         let quote = trade_client(&transport)
             .quote(
@@ -610,7 +626,7 @@ async fn capped_buys_use_the_canonical_clock_and_apply_the_remaining_allowance()
     ));
 
     save_clock(&mut transport, 12);
-    for trade in [trade, Trade::BuyExactInput { collateral: 256 }] {
+    for trade in [trade, Trade::BuyExactInput { collateral: 270 }] {
         assert!(matches!(
             trade_client(&transport).quote(pool_address(), trade).await,
             Err(ClientError::CurveBlockAllocationExceeded)
@@ -737,7 +753,7 @@ async fn exact_output_sell_quotes_net_collateral_and_a_token_cap() {
     assert_eq!(quote.amounts.raw_amount_out, 44);
     assert_eq!(quote.amounts.amount_out, 40);
     assert_eq!(quote.amounts.protocol_fee, 1);
-    assert_eq!(quote.amounts.retained_fee, 3);
+    assert_eq!(quote.amounts.creator_fee, 3);
     assert!(matches!(
         trade_client(&transport)
             .quote(
@@ -763,7 +779,7 @@ async fn exact_input_sell_limits_the_net_receipt_after_both_fees() {
 
     assert_eq!(quote.amounts.raw_amount_out, 47);
     assert_eq!(quote.amounts.protocol_fee, 1);
-    assert_eq!(quote.amounts.retained_fee, 3);
+    assert_eq!(quote.amounts.creator_fee, 3);
     assert_eq!(quote.amounts.amount_out, 43);
     assert_eq!(quote.bound, TradeBound::MinOutput(43));
 }
@@ -777,7 +793,7 @@ async fn exact_input_preparation_rejects_receipts_below_the_approved_floor() {
         .prepare(
             pool_address(),
             TradeRequest {
-                trade: Trade::BuyExactInput { collateral: 256 },
+                trade: Trade::BuyExactInput { collateral: 270 },
                 limit: Some(TradeLimit::Absolute(401)),
             },
             participant,
@@ -813,10 +829,10 @@ async fn preparation_rechecks_a_buy_cap_after_a_fee_change() {
     let client = trade_client(&transport);
     let request = TradeRequest {
         trade: Trade::BuyExactOutput { tokens: 400 },
-        limit: Some(TradeLimit::Absolute(256)),
+        limit: Some(TradeLimit::Absolute(270)),
     };
     let quote = client.quote(pool_address(), request).await.unwrap();
-    assert_eq!(quote.bound, TradeBound::MaxInput(256));
+    assert_eq!(quote.bound, TradeBound::MaxInput(270));
 
     transport.save_live(
         namespace_config_actor(),
@@ -892,12 +908,12 @@ async fn prepared_buy_sends_the_reviewed_cap_once_after_a_fee_change() {
     let TradeBound::MaxInput(approved_cap) = quote.bound else {
         panic!("an exact-output buy must cap the spend");
     };
-    assert_eq!(quote.amounts.amount_in, 256);
-    assert_eq!(approved_cap, 258);
+    assert_eq!(quote.amounts.amount_in, 270);
+    assert_eq!(approved_cap, 272);
 
     transport.save_live(
         namespace_config_actor(),
-        borsh::to_vec(&config_with_fee(300)).unwrap(),
+        borsh::to_vec(&config_with_fee(275)).unwrap(),
     );
     let prepared = client
         .prepare(
@@ -910,7 +926,7 @@ async fn prepared_buy_sends_the_reviewed_cap_once_after_a_fee_change() {
         )
         .await
         .unwrap();
-    assert_eq!(prepared.quote().amounts.amount_in, 258);
+    assert_eq!(prepared.quote().amounts.amount_in, 272);
     assert_eq!(prepared.quote().bound, TradeBound::MaxInput(approved_cap));
 
     transport.save_live(

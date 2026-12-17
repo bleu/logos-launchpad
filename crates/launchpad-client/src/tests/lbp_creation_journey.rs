@@ -167,6 +167,13 @@ async fn a_funded_lbp_sale_accepts_only_an_authorized_matching_repeat() {
     .unwrap();
     assert!(receipt.transaction_hashes.is_empty());
 
+    let mut redirected = inputs.clone();
+    redirected.creator_fee_recipient = AccountId::new([18; 32]);
+    assert!(matches!(
+        create_lbp_sale(&wallet, &factory, LbpCreateRequest::FixedPrice(redirected)).await,
+        Err(ClientError::LaunchParametersMismatch)
+    ));
+
     let mut conflict = inputs.clone();
     conflict.early_close_policy = crate::EarlyClosePolicy::Disabled;
     assert!(matches!(
@@ -324,11 +331,17 @@ async fn invalid_lbp_creation_terms_do_not_submit_a_transaction() {
     let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
     let mut fixed = fixed_creation();
     fixed.creator = signer;
+    let mut missing_recipient = fixed.clone();
+    missing_recipient.creator_fee_bps = 500;
     fixed.price.token_units = 0;
     let mut weighted = weighted_creation();
     weighted.creator = signer;
+    let mut pool_recipient = weighted.clone();
+    pool_recipient.creator_fee_recipient = lbp_addresses(lbp_sale()).pool;
     weighted.end_timestamp = 8;
     for request in [
+        LbpCreateRequest::FixedPrice(missing_recipient),
+        LbpCreateRequest::Weighted(pool_recipient),
         LbpCreateRequest::FixedPrice(fixed),
         LbpCreateRequest::Weighted(weighted),
     ] {

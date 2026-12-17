@@ -32,7 +32,7 @@ pub use lbp_setup::{
     LbpCreationStage as FixedPriceCreationStage, LbpLaunchState as FixedPriceLaunchState,
 };
 
-use curve_core::SellFeeRate;
+use curve_core::CreatorFeeRate;
 pub use curve_core::TradeMode;
 pub use lbp_core::{GraduationPolicy, SettlementPayouts};
 
@@ -80,7 +80,8 @@ pub struct FactoryState {
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub per_block_token_limit: Option<u128>,
     pub graduation_hook: Option<GraduationHook>,
     pub creation_stage: CreationStage,
@@ -174,7 +175,12 @@ impl FactoryState {
         {
             return Err(Error::InvalidState);
         }
-        SellFeeRate::new(self.sell_fee_bps).map_err(|_| Error::InvalidState)?;
+        validate_creator_fee(
+            self.creator_fee_bps,
+            self.creator_fee_recipient,
+            self.pool_id,
+        )
+        .map_err(|_| Error::InvalidState)?;
         curve_core::BlockAllocation::new(self.per_block_token_limit)
             .map_err(|_| Error::InvalidState)?;
         self.graduation_policy
@@ -229,7 +235,8 @@ pub enum Message {
         early_close_policy: EarlyClosePolicy,
         ending_policy: EndingPolicy,
         trade_mode: u8,
-        sell_fee_bps: u16,
+        creator_fee_bps: u16,
+        creator_fee_recipient: AccountId,
         per_block_token_limit: Option<u128>,
         graduation_hook_program_id: Option<AccountId>,
         graduation_hook_configuration: Vec<u8>,
@@ -365,6 +372,14 @@ impl From<lez_compat_core::Error> for Error {
     fn from(_: lez_compat_core::Error) -> Self {
         Self::Unauthorized
     }
+}
+
+pub fn validate_creator_fee(rate: u16, recipient: AccountId, pool: AccountId) -> Result<(), Error> {
+    CreatorFeeRate::new(rate).map_err(|_| Error::InvalidTerms)?;
+    if recipient == pool || (rate != 0 && recipient == AccountId::default()) {
+        return Err(Error::InvalidTerms);
+    }
+    Ok(())
 }
 
 pub fn total_supply(sale: u128, reserve: u128, allocation: u128) -> Result<u128, CreateError> {

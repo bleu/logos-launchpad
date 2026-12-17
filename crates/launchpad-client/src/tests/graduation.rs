@@ -80,6 +80,8 @@ async fn graduate_reports_unverified_progress_when_the_fixed_price_stage_is_unch
 #[test]
 fn graduation_admits_adapter_custody_and_its_payout_holdings_without_authorization() {
     let mut state = valid_factory_state(sale());
+    state.creator_fee_bps = 500;
+    state.creator_fee_recipient = AccountId::new([17; 32]);
     let adapter = AccountId::new([12; 32]);
     state.graduation_hook = Some(factory_core::GraduationHook {
         program_id: adapter,
@@ -100,6 +102,7 @@ fn graduation_admits_adapter_custody_and_its_payout_holdings_without_authorizati
         custody,
         holding_address(custody, a.token_definition),
         holding_address(custody, sale().collateral_definition),
+        holding_address(state.creator_fee_recipient, sale().collateral_definition),
     ] {
         assert!(
             call.account_mentions()

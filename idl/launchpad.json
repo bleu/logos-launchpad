@@ -395,8 +395,12 @@
                 "type": "EndingPolicy"
               },
               {
-                "name": "sell_fee_bps",
+                "name": "creator_fee_bps",
                 "type": "u16"
+              },
+              {
+                "name": "creator_fee_recipient",
+                "type": "AccountId"
               },
               {
                 "name": "per_block_token_limit",
@@ -624,6 +628,10 @@
           {
             "name": "owner_program",
             "type": "(AccountId,[u8;32])"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "AccountId"
           },
           {
             "name": "pool",
@@ -1055,8 +1063,12 @@
             "type": "PausePolicy"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "[u8;32]"
           }
         ]
       },
@@ -1304,11 +1316,11 @@
                 "type": "u16"
               },
               {
-                "name": "retained_fee",
+                "name": "creator_fee",
                 "type": "u128"
               },
               {
-                "name": "sell_fee_bps",
+                "name": "creator_fee_bps",
                 "type": "u16"
               },
               {
@@ -1426,6 +1438,24 @@
             ],
             "name": "Graduated",
             "tag": 9
+          },
+          {
+            "fields": [
+              {
+                "name": "definition",
+                "type": "[u8;32]"
+              },
+              {
+                "name": "recipient",
+                "type": "[u8;32]"
+              },
+              {
+                "name": "amount",
+                "type": "u128"
+              }
+            ],
+            "name": "CreatorFeesCollected",
+            "tag": 10
           }
         ]
       },
@@ -1618,8 +1648,12 @@
             "type": "TradeMode"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "AccountId"
           },
           {
             "name": "per_block_token_limit",
@@ -1756,8 +1790,12 @@
                 "type": "u8"
               },
               {
-                "name": "sell_fee_bps",
+                "name": "creator_fee_bps",
                 "type": "u16"
+              },
+              {
+                "name": "creator_fee_recipient",
+                "type": "AccountId"
               },
               {
                 "name": "per_block_token_limit",
@@ -2365,8 +2403,12 @@
             "type": "TradeMode"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "AccountId"
           },
           {
             "name": "graduation_adapter",
@@ -2749,8 +2791,12 @@
             "type": "TradeMode"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "AccountId"
           },
           {
             "name": "graduation_adapter",
@@ -2837,6 +2883,10 @@
             "type": "u128"
           },
           {
+            "name": "accrued_creator_fees",
+            "type": "u128"
+          },
+          {
             "name": "settlement_progress",
             "type": "SettlementProgress"
           },
@@ -2912,8 +2962,12 @@
             "type": "TradeMode"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "AccountId"
           },
           {
             "name": "graduation_adapter",
@@ -3100,8 +3154,12 @@
             "type": "TradeMode"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "AccountId"
           },
           {
             "name": "graduation_hook",
@@ -3228,8 +3286,12 @@
             "type": "TradeMode"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "AccountId"
           },
           {
             "name": "graduation_hook",
@@ -3505,8 +3567,12 @@
             "type": "TradeMode"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
+          },
+          {
+            "name": "creator_fee_recipient",
+            "type": "AccountId"
           },
           {
             "name": "graduation_hook",
@@ -3619,6 +3685,10 @@
             "type": "u128"
           },
           {
+            "name": "creator_fees_accrued",
+            "type": "u128"
+          },
+          {
             "name": "fees_collected",
             "type": "u128"
           },
@@ -3627,7 +3697,7 @@
             "type": "EndingPolicy"
           },
           {
-            "name": "sell_fee_bps",
+            "name": "creator_fee_bps",
             "type": "u16"
           },
           {

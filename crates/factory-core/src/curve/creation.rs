@@ -11,7 +11,8 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
         early_close_policy,
         ending_policy,
         trade_mode,
-        sell_fee_bps,
+        creator_fee_bps,
+        creator_fee_recipient,
         per_block_token_limit,
         graduation_hook_program_id,
         graduation_hook_configuration,
@@ -51,7 +52,6 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
     {
         return Err(Error::InvalidTerms);
     }
-    SellFeeRate::new(sell_fee_bps).map_err(|_| Error::InvalidTerms)?;
     curve_core::BlockAllocation::new(per_block_token_limit).map_err(|_| Error::InvalidTerms)?;
     validate_curve_policies(ending_policy, end_timestamp)?;
     graduation_policy.validate(graduation_hook_program_id.is_some())?;
@@ -74,7 +74,8 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
         early_close_policy,
         ending_policy,
         trade_mode: TradeMode::try_from(trade_mode).map_err(|_| Error::InvalidTerms)?,
-        sell_fee_bps,
+        creator_fee_bps,
+        creator_fee_recipient,
         per_block_token_limit,
         graduation_hook: graduation_hook_program_id.map(|program_id| GraduationHook {
             program_id,
@@ -131,6 +132,7 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
             values: vec![],
         }),
     };
+    validate_creator_fee(creator_fee_bps, creator_fee_recipient, state.pool_id)?;
     state
         .buy_policy
         .validate_binding(state.namespace.value(), state.pool_id.value())
@@ -152,7 +154,8 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
             policies: EventPoliciesV1 {
                 ending: state.ending_policy,
                 pause: state.pause_policy,
-                sell_fee_bps: state.sell_fee_bps,
+                creator_fee_bps: state.creator_fee_bps,
+                creator_fee_recipient: *state.creator_fee_recipient.value(),
             },
         },
     ));
@@ -325,6 +328,8 @@ pub(super) fn finish_stage(
             || saved.pool.virtual_reserve0 != state.virtual_token_reserve
             || saved.pool.virtual_reserve1 != state.virtual_collateral_reserve
             || saved.pool.real_reserve0 != state.sale_reserve
+            || saved.pool.creator_fees_accrued != 0
+            || saved.pool.fees_accrued != 0
             || saved.pool.real_reserve1 != 0
             || ata_balance(&values[5], definition)? != 0
         {
@@ -354,7 +359,8 @@ pub(super) fn finish_stage(
                     pause_policy: state.pause_policy,
                     early_close_policy: state.early_close_policy,
                     ending_policy: state.ending_policy,
-                    sell_fee_bps: state.sell_fee_bps,
+                    creator_fee_bps: state.creator_fee_bps,
+                    creator_fee_recipient: state.creator_fee_recipient,
                     per_block_token_limit: state.per_block_token_limit,
                     namespace: state.namespace,
                     token0_definition_id: state.token_definition_id,

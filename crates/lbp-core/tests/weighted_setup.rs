@@ -30,7 +30,8 @@ fn weighted_inputs() -> WeightedPoolInputs {
         early_close_policy: lbp_core::EarlyClosePolicy::default(),
         ending_policy: lbp_core::EndingPolicy::Scheduled,
         trade_mode: lbp_core::TradeMode::BuyOnly,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: id(61),
         graduation_adapter: None,
         graduation_policy: sale_policy::GraduationPolicy::default(),
         namespace: id(40),
@@ -463,7 +464,7 @@ fn weighted_policy_survives_every_prepare_and_activation_callback() {
     });
     inputs.buy_policy = policy.clone();
     inputs.trade_mode = lbp_core::TradeMode::BuyAndSell;
-    inputs.sell_fee_bps = 250;
+    inputs.creator_fee_bps = 250;
     inputs.graduation_adapter = Some(Actor::new(id(70), id(71)));
     input.message = borsh::to_vec(&Message::PrepareWeighted { inputs }).unwrap();
     let factory = input.from;
@@ -490,7 +491,7 @@ fn weighted_policy_survives_every_prepare_and_activation_callback() {
                 lbp_core::PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
             assert_eq!(saved.buy_policy, policy);
             assert_eq!(saved.trade_mode, lbp_core::TradeMode::BuyAndSell);
-            assert_eq!(saved.sell_fee_bps, 250);
+            assert_eq!(saved.creator_fee_bps, 250);
             assert_eq!(saved.graduation_adapter, Some(Actor::new(id(70), id(71))));
             assert_eq!(
                 saved.settlement_progress,
@@ -726,13 +727,13 @@ fn snapshot_quotes_and_weighted_sells_use_the_same_saved_time() {
 }
 
 #[test]
-fn weighted_rejects_invalid_stored_sell_fee() {
+fn weighted_rejects_invalid_stored_creator_fee() {
     let mut input = prepare();
     let Message::PrepareWeighted { mut inputs } = borsh::from_slice(&input.message).unwrap() else {
         unreachable!()
     };
     for invalid in [10_000, u16::MAX] {
-        inputs.sell_fee_bps = invalid;
+        inputs.creator_fee_bps = invalid;
         input.message = borsh::to_vec(&Message::PrepareWeighted {
             inputs: inputs.clone(),
         })

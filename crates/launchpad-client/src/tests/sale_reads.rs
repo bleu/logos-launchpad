@@ -122,8 +122,12 @@ async fn completed_lbp_reads_require_the_canonical_pool() {
 async fn completed_lbp_reads_reject_substituted_pool_terms() {
     let sale = lbp_sale();
     let factory = Actor::new(lbp_addresses(sale).factory, sale.factory_program_id);
-    let state = valid_lbp_factory_state(true);
+    let mut state = valid_lbp_factory_state(true);
+    state.creator_fee_recipient = AccountId::new([17; 32]);
+    state.creator_fee_bps = 500;
     let mut pool = lbp_fixture::funded_pool(factory, &state);
+    pool.accrued_creator_fees = 3;
+    pool.accrued_fees = 7;
     let mut transport = launchpad_transport::FixtureTransport::default();
     transport.save(factory, borsh::to_vec(&state).unwrap());
     let pool_actor = Actor::new(state.pool_id, sale.lbp_program_id);
@@ -133,8 +137,21 @@ async fn completed_lbp_reads_reject_substituted_pool_terms() {
     let SaleInfo::Weighted(info) = load_sale_info(&transport, selection).await.unwrap() else {
         panic!("expected weighted terms");
     };
-    assert!(info.sale.pool.unwrap().funded);
-
+    let observation = info.sale.pool.unwrap();
+    assert!(observation.funded);
+    assert_eq!(observation.accrued_fees, 7);
+    assert_eq!(observation.accrued_creator_fees, 3);
+    assert_eq!(
+        info.sale.terms.creator_fee_recipient,
+        state.creator_fee_recipient
+    );
+    pool.creator_fee_recipient = AccountId::new([18; 32]);
+    transport.save(pool_actor, borsh::to_vec(&pool).unwrap());
+    assert!(matches!(
+        load_sale_info(&transport, selection).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+    pool.creator_fee_recipient = state.creator_fee_recipient;
     pool.start_timestamp = 11;
     transport.save(pool_actor, borsh::to_vec(&pool).unwrap());
     assert!(matches!(

@@ -16,7 +16,7 @@ fn fixed_exact_output_sell_pays_requested_collateral_not_the_forward_quote() {
         token_units: 1,
     };
     state.recorded_collateral = 100;
-    state.sell_fee_bps = 250;
+    state.creator_fee_bps = 250;
     let response = operation(
         &input,
         &state,
@@ -38,7 +38,7 @@ fn fixed_exact_output_sell_pays_requested_collateral_not_the_forward_quote() {
             gross_output: 4,
             amount_out: 2,
             fee_amount: 1,
-            retained_fee: 1,
+            creator_fee: 1,
             ..
         }
     ));
@@ -59,7 +59,7 @@ fn fixed_exact_output_sell_requires_sell_mode_cap_and_recorded_gross_collateral(
     use lbp_core::{Error, TradeMode};
 
     let (input, mut state) = funded();
-    state.sell_fee_bps = 250;
+    state.creator_fee_bps = 250;
     state.accrued_fees = 10;
     // Net 2 needs gross 4 and a debit of 3 tokens at the saved 3:2 price.
     for (mode, reserve, cap, expected) in [
@@ -100,7 +100,7 @@ fn fixed_exact_output_sell_handles_combined_fees_near_the_limit() {
     let (input, mut state) = funded();
     state.trade_mode = lbp_core::TradeMode::BuyAndSell;
     state.recorded_collateral = 6667;
-    state.sell_fee_bps = 9997;
+    state.creator_fee_bps = 9997;
     let run = |fee_bps| {
         operation(
             &input,
@@ -121,11 +121,11 @@ fn fixed_exact_output_sell_handles_combined_fees_near_the_limit() {
             gross_output: 6667,
             amount_out: 1,
             fee_amount: 1,
-            retained_fee: 6665,
+            creator_fee: 6665,
             ..
         }
     ));
-    assert_eq!(run(3).err(), Some(lbp_core::Error::InvalidFee));
+    assert_eq!(run(3).err(), Some(lbp_core::Error::Slippage));
 }
 
 #[test]
@@ -136,8 +136,8 @@ fn fixed_sells_use_reverse_floor_and_record_gross_output_fee_separately() {
     state.trade_mode = lbp_core::TradeMode::BuyAndSell;
     state.recorded_collateral = 100;
     state.accrued_fees = 3;
-    for retained_bps in [0_u16, 1, 250, 5000] {
-        state.sell_fee_bps = retained_bps;
+    for creator_bps in [0_u16, 1, 250, 5000] {
+        state.creator_fee_bps = creator_bps;
         for fee_bps in [0_u16, 100, 3333] {
             let request = QuoteRequest::SellExactInput {
                 tokens_in: 20,
@@ -150,11 +150,11 @@ fn fixed_sells_use_reverse_floor_and_record_gross_output_fee_separately() {
             assert_eq!(
                 quoted.amount_out,
                 30 - (30 * u128::from(fee_bps)).div_ceil(10_000)
-                    - (30 * u128::from(retained_bps)).div_ceil(10_000)
+                    - (30 * u128::from(creator_bps)).div_ceil(10_000)
             );
             assert_eq!(
-                quoted.retained_fee,
-                (30 * u128::from(retained_bps)).div_ceil(10_000)
+                quoted.creator_fee,
+                (30 * u128::from(creator_bps)).div_ceil(10_000)
             );
             let response = operation(
                 &input,
@@ -169,8 +169,9 @@ fn fixed_sells_use_reverse_floor_and_record_gross_output_fee_separately() {
             )
             .unwrap();
             let next = state_of(&response);
-            assert_eq!(next.recorded_collateral, 70 + quoted.retained_fee);
+            assert_eq!(next.recorded_collateral, 70);
             assert_eq!(next.accrued_fees, 3 + quoted.protocol_fee);
+            assert_eq!(next.accrued_creator_fees, quoted.creator_fee);
             assert_eq!(next.remaining_inventory, 820);
             assert_eq!(response.validity.timestamps.start(), Some(100_000));
             assert_eq!(response.validity.timestamps.end(), Some(200_000));
@@ -206,14 +207,14 @@ fn fixed_sells_use_reverse_floor_and_record_gross_output_fee_separately() {
                     fee_definition: *id(42).value(),
                     fee_amount: quoted.protocol_fee,
                     fee_bps,
-                    retained_fee: quoted.retained_fee,
-                    sell_fee_bps: retained_bps,
+                    creator_fee: quoted.creator_fee,
+                    creator_fee_bps: creator_bps,
                     pricing_time: None,
                 }
             );
         }
     }
-    state.sell_fee_bps = 0;
+    state.creator_fee_bps = 0;
     assert_eq!(
         quote_trade(
             &state,
@@ -433,11 +434,11 @@ fn fixed_sell_execute_is_appended_and_requires_transaction_authority() {
 }
 
 #[test]
-fn fixed_retained_collateral_stays_in_proceeds_after_fee_collection() {
+fn fixed_creator_fees_stay_out_of_proceeds_after_fee_collection() {
     use lbp_core::{QuoteRequest, quote_trade};
     let (input, mut state) = funded();
     state.trade_mode = lbp_core::TradeMode::BuyAndSell;
-    state.sell_fee_bps = 1000;
+    state.creator_fee_bps = 1000;
     state.recorded_collateral = 100;
     state.accrued_fees = 3;
     let quoted = quote_trade(
@@ -454,7 +455,7 @@ fn fixed_retained_collateral_stays_in_proceeds_after_fee_collection() {
         (
             quoted.gross_collateral,
             quoted.protocol_fee,
-            quoted.retained_fee,
+            quoted.creator_fee,
             quoted.amount_out
         ),
         (30, 1, 3, 26)
@@ -484,68 +485,98 @@ fn fixed_retained_collateral_stays_in_proceeds_after_fee_collection() {
     )
     .unwrap();
     let next = state_of(&response);
-    assert_eq!((next.recorded_collateral, next.accrued_fees), (73, 4));
-    assert_eq!(next.recorded_collateral, 73);
+    assert_eq!((next.recorded_collateral, next.accrued_fees), (70, 4));
+    assert_eq!(next.accrued_creator_fees, 3);
+    assert_eq!(
+        operation(
+            &input,
+            &next,
+            Message::CollectFees,
+            config(9900, id(44), true),
+            [76, 820, 0]
+        )
+        .err(),
+        Some(lbp_core::Error::Underfunded)
+    );
     let collected = operation(
         &input,
         &next,
         Message::CollectFees,
-        config(9900, id(43), false),
+        config(9900, id(44), true),
         [77, 820, 0],
     )
     .unwrap();
+    assert_eq!(
+        transfers(&collected),
+        [(44, 4), (61, 3)].map(|(recipient, amount)| ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            definition: id(42),
+            to: holding_address(id(recipient), id(42)),
+            amount,
+        })
+    );
+    assert_eq!(
+        sale_events(&collected)[1].kind,
+        curve_core::events::SaleEventKindV1::CreatorFeesCollected {
+            definition: *id(42).value(),
+            recipient: *id(61).value(),
+            amount: 3,
+        }
+    );
     let next = state_of(&collected);
-    assert_eq!((next.recorded_collateral, next.accrued_fees), (73, 0));
-    let settled = settle(&input, &next, 200, config(9900, id(43), false), [73, 820]).unwrap();
+    assert_eq!(next.accrued_creator_fees, 0);
+    let retry = operation(
+        &input,
+        &next,
+        Message::CollectFees,
+        config(9900, id(44), true),
+        [70, 820, 0],
+    )
+    .unwrap();
+    assert!(transfers(&retry).is_empty());
+    assert!(sale_events(&retry).is_empty());
+    assert_eq!((next.recorded_collateral, next.accrued_fees), (70, 0));
+    let settled = settle(&input, &next, 200, config(9900, id(43), false), [70, 820]).unwrap();
     let payouts: Vec<ata::Message> = transfers(&settled);
     assert!(payouts.contains(&ata::Message::Transfer {
         token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
         definition: id(42),
         to: holding_address(id(60), id(42)),
-        amount: 73
+        amount: 70
     }));
     assert_eq!(state_of(&settled).recorded_collateral, 0);
 }
 
 #[test]
-fn fixed_live_namespace_rate_only_combines_with_retention_for_sells() {
-    use lbp_core::{Error, QuoteRequest, quote_trade};
+fn fixed_live_namespace_rate_caps_the_creator_fee_on_buys_and_sells() {
+    use lbp_core::{QuoteRequest, quote_trade};
     let (mut input, mut state) = funded();
     state.trade_mode = lbp_core::TradeMode::BuyAndSell;
-    state.sell_fee_bps = 6000;
-    state.recorded_collateral = 100;
+    state.creator_fee_bps = 6000;
+    state.price = FixedPrice {
+        collateral_units: 1,
+        token_units: 1,
+    };
+    state.recorded_collateral = 10_000;
     state.trade_control = lbp_core::TradeControl::Running;
-    for namespace_bps in [4000, 5000, 9999] {
-        assert_eq!(
-            quote_trade(
-                &state,
-                QuoteRequest::SellExactInput {
-                    tokens_in: 20,
-                    min_collateral_out: 0
-                },
-                namespace_bps,
-                100
-            ),
-            Err(Error::InvalidFee)
-        );
+    for (namespace_bps, effective_bps) in [(4000, 5999), (5000, 4999), (9999, 0)] {
         for request in [
+            QuoteRequest::SellExactInput {
+                tokens_in: 10_000,
+                min_collateral_out: 1,
+            },
             QuoteRequest::BuyExactInput {
-                collateral_in: 100 * (10_000 / u128::from(10_000 - namespace_bps)),
-                min_tokens_out: 0,
+                collateral_in: 10_000,
+                min_tokens_out: 1,
             },
             QuoteRequest::BuyExactOutput {
                 tokens_out: 1,
-                max_collateral_in: 100_000,
+                max_collateral_in: 10_000,
             },
         ] {
-            let mut no_retention = state.clone();
-            no_retention.sell_fee_bps = 0;
             let quoted = quote_trade(&state, request, namespace_bps, 100).unwrap();
-            assert_eq!(quoted.retained_fee, 0);
-            assert_eq!(
-                quoted,
-                quote_trade(&no_retention, request, namespace_bps, 100).unwrap()
-            );
+            assert_eq!(quoted.creator_fee, u128::from(effective_bps));
+            assert_eq!(quoted.amount_out, 1);
         }
         let bought = operation(
             &input,
@@ -553,21 +584,21 @@ fn fixed_live_namespace_rate_only_combines_with_retention_for_sells() {
             Message::BuyExactOutput {
                 membership: None,
                 amount_out: 1,
-                max_amount_in: 100_000,
+                max_amount_in: 10_000,
                 now: 100,
             },
             config(namespace_bps, id(43), false),
-            [100, 800, 100_000],
+            [10_000, 800, 10_000],
         )
         .unwrap();
-        let event = sale_events(&bought).remove(0);
-        assert!(matches!(
-            event.kind,
-            curve_core::events::SaleEventKindV1::Trade {
-                retained_fee: 0,
-                sell_fee_bps: 6000,
-                ..
-            }
+        assert_eq!(state_of(&bought).creator_fee_bps, 6000);
+        assert_eq!(
+            state_of(&bought).accrued_creator_fees,
+            u128::from(effective_bps)
+        );
+        assert!(matches!(sale_events(&bought)[0].kind,
+            curve_core::events::SaleEventKindV1::Trade { creator_fee, creator_fee_bps, .. }
+                if creator_fee_bps == effective_bps && creator_fee == u128::from(effective_bps)
         ));
     }
     state.trade_control = lbp_core::TradeControl::Paused;
@@ -583,11 +614,11 @@ fn fixed_live_namespace_rate_only_combines_with_retention_for_sells() {
 }
 
 #[test]
-fn fixed_retention_uses_independent_ceilings_and_checks_overflow() {
+fn fixed_creator_fee_uses_independent_ceilings_and_checks_overflow() {
     use lbp_core::{Error, QuoteRequest, quote_trade};
     let (_, mut state) = funded();
     state.trade_mode = lbp_core::TradeMode::BuyAndSell;
-    state.sell_fee_bps = 1;
+    state.creator_fee_bps = 1;
     state.price = FixedPrice {
         collateral_units: 1,
         token_units: 1,
@@ -605,7 +636,7 @@ fn fixed_retention_uses_independent_ceilings_and_checks_overflow() {
     }
     let quote = quote_trade(&state, request(3), 1, 100).unwrap();
     assert_eq!(
-        (quote.protocol_fee, quote.retained_fee, quote.amount_out),
+        (quote.protocol_fee, quote.creator_fee, quote.amount_out),
         (1, 1, 1)
     );
     assert_eq!(
@@ -635,14 +666,14 @@ fn fixed_retention_uses_independent_ceilings_and_checks_overflow() {
 }
 
 #[test]
-fn fixed_rejects_invalid_stored_sell_fee_without_live_rate_combination() {
+fn fixed_rejects_invalid_stored_creator_fee_without_live_rate_combination() {
     let mut input = prepare();
     let Message::PrepareFixedPrice { mut inputs } = borsh::from_slice(&input.message).unwrap()
     else {
         unreachable!()
     };
     for invalid in [10_000, u16::MAX] {
-        inputs.sell_fee_bps = invalid;
+        inputs.creator_fee_bps = invalid;
         input.message = borsh::to_vec(&Message::PrepareFixedPrice {
             inputs: inputs.clone(),
         })
@@ -650,8 +681,39 @@ fn fixed_rejects_invalid_stored_sell_fee_without_live_rate_combination() {
         assert_eq!(handle(&input).err(), Some(lbp_core::Error::InvalidTerms));
     }
     let (mut input, mut state) = funded();
-    state.sell_fee_bps = 10_000;
+    state.creator_fee_bps = 10_000;
     input.pre_state = borsh::to_vec(&state).unwrap().into();
     input.message = borsh::to_vec(&Message::ReadState).unwrap();
     assert_eq!(handle(&input).err(), Some(lbp_core::Error::InvalidState));
+}
+
+#[test]
+fn fixed_requires_a_payable_creator_fee_recipient() {
+    let mut input = prepare();
+    let Message::PrepareFixedPrice { mut inputs } = borsh::from_slice(&input.message).unwrap()
+    else {
+        unreachable!()
+    };
+    for (bps, recipient, error) in [
+        (0, id(0), None),
+        (1, id(0), Some(lbp_core::Error::InvalidTerms)),
+        (
+            1,
+            input.receiver.account_id,
+            Some(lbp_core::Error::InvalidTerms),
+        ),
+        (1, id(61), None),
+    ] {
+        inputs.creator_fee_bps = bps;
+        inputs.creator_fee_recipient = recipient;
+        input.message = borsh::to_vec(&Message::PrepareFixedPrice {
+            inputs: inputs.clone(),
+        })
+        .unwrap();
+        let result = handle(&input);
+        if let Ok(response) = &result {
+            assert_eq!(state_of(response).creator_fee_recipient, recipient);
+        }
+        assert_eq!(result.err(), error);
+    }
 }

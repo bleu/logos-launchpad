@@ -46,7 +46,7 @@ pub enum LbpCreateRequest {
 impl LbpCreateRequest {
     fn validate(&self, factory_program_id: AccountId) -> Result<()> {
         let invalid = || ClientError::FactoryPolicy(factory_core::Error::InvalidTerms);
-        let (ending, start, end, sale, buy_policy) = match self {
+        let (ending, start, end, sale, buy_policy, rate, recipient) = match self {
             Self::FixedPrice(inputs) => {
                 if inputs.price.collateral_units == 0
                     || inputs.price.token_units == 0
@@ -61,6 +61,8 @@ impl LbpCreateRequest {
                     inputs.end_timestamp,
                     fixed_price_sale(factory_program_id, inputs),
                     &inputs.buy_policy,
+                    inputs.creator_fee_bps,
+                    inputs.creator_fee_recipient,
                 )
             }
             Self::Weighted(inputs) => {
@@ -82,6 +84,8 @@ impl LbpCreateRequest {
                     Some(inputs.end_timestamp),
                     weighted_sale(factory_program_id, inputs),
                     &inputs.buy_policy,
+                    inputs.creator_fee_bps,
+                    inputs.creator_fee_recipient,
                 )
             }
         };
@@ -89,8 +93,10 @@ impl LbpCreateRequest {
         for seconds in [Some(start), end].into_iter().flatten() {
             curve_core::timestamp_millis(seconds).map_err(|_| invalid())?;
         }
+        let pool = lbp_addresses(sale).pool;
+        factory_core::validate_creator_fee(rate, recipient, pool)?;
         buy_policy
-            .validate_binding(sale.namespace.value(), lbp_addresses(sale).pool.value())
+            .validate_binding(sale.namespace.value(), pool.value())
             .map_err(|_| invalid())
     }
 }
@@ -152,7 +158,8 @@ fn verify_lbp_creation(info: SaleInfo, request: &LbpCreateRequest) -> Result<Acc
                 && terms.early_close_policy == $inputs.early_close_policy
                 && terms.ending_policy == $inputs.ending_policy
                 && terms.trade_mode == $inputs.trade_mode
-                && terms.sell_fee_bps == $inputs.sell_fee_bps
+                && terms.creator_fee_bps == $inputs.creator_fee_bps
+                && terms.creator_fee_recipient == $inputs.creator_fee_recipient
                 && terms.per_block_token_limit == $inputs.per_block_token_limit
                 && terms.graduation_hook == $inputs.graduation_hook
                 && terms.graduation_policy == $inputs.graduation_policy
@@ -380,7 +387,11 @@ pub async fn withdraw_factory_proceeds(
                 vec![authority_actor(creator)],
                 instruction,
             )
-            .with_ata_holding(treasury, sale.collateral_definition);
+            .with_fee_holdings(
+                treasury,
+                state.creator_fee_recipient,
+                sale.collateral_definition,
+            );
             let hash = submit_public_invocation(wallet, factory, call).await?;
             Ok(LifecycleReceipt {
                 transaction_hashes: vec![hash],
@@ -541,7 +552,11 @@ impl<'a, C: WalletSequencerClient> FactorySession<'a, C> {
             self.submit(
                 |holder| {
                     Ok(build_withdraw_factory_proceeds_invocation(
-                        sale, holder, treasury, now,
+                        sale,
+                        holder,
+                        treasury,
+                        state.creator_fee_recipient,
+                        now,
                     ))
                 },
                 receipt,
@@ -594,7 +609,8 @@ fn validate_completed_creation(
         && state.early_close_policy == request.early_close_policy
         && state.ending_policy == request.ending_policy
         && state.trade_mode == request.trade_mode
-        && state.sell_fee_bps == request.sell_fee_bps
+        && state.creator_fee_bps == request.creator_fee_bps
+        && state.creator_fee_recipient == request.creator_fee_recipient
         && state.per_block_token_limit == request.per_block_token_limit
         && state.graduation_hook == request.graduation_hook
         && state.sale_reserve == request.sale_reserve

@@ -13,7 +13,8 @@ pub(super) fn inputs() -> FixedPriceInputs {
         early_close_policy: factory_core::EarlyClosePolicy::default(),
         ending_policy: factory_core::EndingPolicy::Either,
         trade_mode: factory_core::TradeMode::BuyOnly,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: AccountId::default(),
         graduation_hook: None,
         graduation_policy: factory_core::GraduationPolicy::default(),
         namespace: id(40),
@@ -102,7 +103,8 @@ pub(super) fn prepared_pool(
         early_close_policy: state.early_close_policy,
         ending_policy: state.ending_policy,
         trade_mode: state.trade_mode,
-        sell_fee_bps: state.sell_fee_bps,
+        creator_fee_bps: state.creator_fee_bps,
+        creator_fee_recipient: state.creator_fee_recipient,
         graduation_policy: state.graduation_policy,
         graduation_adapter: state.graduation_hook.as_ref().map(|hook| {
             Actor::new(
