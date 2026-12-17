@@ -12,14 +12,7 @@ fn lbp_graduation_splits_both_assets_with_both_allocation_orders_while_paused_an
             );
             donate_lbp_surplus(&mut env);
             let creator = env.creator();
-            env.execute(
-                factory_core::Message::SetPaused {
-                    creator,
-                    paused: true,
-                },
-                299_000,
-            )
-            .unwrap();
+            env.set_paused(true, 299_000).unwrap();
             env.state = fixed_config(
                 env.state,
                 if weighted { 100 } else { 333 },

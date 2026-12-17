@@ -3,19 +3,12 @@ use factory_core::EarlyClosePolicy;
 
 #[test]
 fn fixed_price_controls_bind_initial_policies_through_setup() {
-    for (policy, early_close_policy) in [
-        (
-            curve_core::PausePolicy::Disabled,
-            EarlyClosePolicy::default(),
-        ),
-        (
-            curve_core::PausePolicy::AuthorityControlled,
-            EarlyClosePolicy::CreatorControlled,
-        ),
+    for early_close_policy in [
+        EarlyClosePolicy::default(),
+        EarlyClosePolicy::CreatorControlled,
     ] {
         let mut input = creation();
         let mut terms = inputs();
-        terms.pause_policy = policy;
         terms.early_close_policy = early_close_policy;
         input.message = borsh::to_vec(&Message::CreateFixedPriceLbp { inputs: terms }).unwrap();
         let initial = handle(&input).unwrap();
@@ -24,14 +17,6 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
         let checked = handle(&input).unwrap();
         let ready = handle(&reply(&input, &checked, collateral())).unwrap();
         let mint = setup.finish_mint(&ready);
-        for response in [&initial, &checked, &mint] {
-            assert_eq!(
-                factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap())
-                    .unwrap()
-                    .pause_policy,
-                policy
-            );
-        }
         let (_, allocated) = continue_sale(
             &setup,
             &mint,
@@ -39,12 +24,6 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
             1000,
             0,
             0,
-        );
-        assert_eq!(
-            factory_core::LbpLaunchState::decode(allocated.post_state.as_ref().unwrap())
-                .unwrap()
-                .pause_policy,
-            policy
         );
         let (_, prepared) = continue_sale(
             &setup,
@@ -56,7 +35,6 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
         );
         let state =
             factory_core::LbpLaunchState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
-        assert_eq!(state.pause_policy, policy);
         let call = prepared
             .sync_messages
             .iter()
@@ -67,15 +45,13 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
         else {
             panic!("prepare")
         };
-        assert_eq!(inputs.pause_policy, policy);
         assert_eq!(inputs.early_close_policy, early_close_policy);
         let initial_close = lbp_core::EarlyCloseControl::new(early_close_policy);
         for (control, early_close) in [
-            (curve_core::TradeControl::Unrestricted, initial_close),
             (curve_core::TradeControl::Running, initial_close),
             (curve_core::TradeControl::Paused, initial_close),
             (
-                curve_core::TradeControl::new(policy),
+                curve_core::TradeControl::Running,
                 lbp_core::EarlyCloseControl::Exercised,
             ),
         ] {
@@ -99,7 +75,7 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
             for (slot, bytes) in values.into_iter().enumerate() {
                 input = reply(&input, &response, bytes);
                 let result = handle(&input);
-                if slot == 2 && (control.policy() != policy || early_close != initial_close) {
+                if slot == 2 && early_close != initial_close {
                     assert_eq!(result.err(), Some(Error::InvalidState));
                     break;
                 }
@@ -112,7 +88,6 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
                         complete.creation_stage,
                         factory_core::LbpCreationStage::Complete
                     );
-                    assert_eq!(complete.pause_policy, policy);
                     assert_eq!(complete.early_close_policy, early_close_policy);
                 }
             }
@@ -121,9 +96,8 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
 }
 
 #[test]
-fn shared_controls_require_the_sale_creator_on_every_call_before_pool_forwarding() {
+fn early_close_checks_the_sale_creator_before_pool_forwarding() {
     let (input, mut state) = completed();
-    state.pause_policy = curve_core::PausePolicy::AuthorityControlled;
     state.early_close_policy = EarlyClosePolicy::CreatorControlled;
     assert!(matches!(state.mode, factory_core::LbpSetupMode::FixedPrice));
     lbp_control_forwarding::assert_creator_authority_and_pool_forwarding(input, state);
@@ -178,9 +152,24 @@ fn legacy_weighted_pause_does_not_route_to_fixed_price_sales() {
     let (mut input, state) = completed();
     input.pre_state = borsh::to_vec(&state).unwrap().into();
     input.message = borsh::to_vec(&Message::SetWeightedPaused {
-        creator: id(42),
+        emergency_authority: id(42),
         paused: true,
     })
     .unwrap();
     assert_eq!(handle(&input).err(), Some(Error::InvalidState));
+}
+
+#[test]
+fn fixed_price_pause_requires_the_current_emergency_authority() {
+    let (mut input, state) = completed();
+    input.pre_state = borsh::to_vec(&state).unwrap().into();
+    pause::check(
+        input,
+        namespace_state(),
+        state.namespace_program_id,
+        Actor::new(state.pool_id, state.lbp_program_id),
+        state.launch_salt,
+        false,
+        |paused| lbp_core::Message::SetPaused { paused },
+    );
 }

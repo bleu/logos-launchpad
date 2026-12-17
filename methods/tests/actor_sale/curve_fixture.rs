@@ -12,7 +12,7 @@ pub(super) fn seeded_state(
     let curve = Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap();
     let pool_state = PoolAccount {
         buy_policy: curve_core::BuyPolicy::Open,
-        trade_control: curve_core::TradeControl::Unrestricted,
+        trade_control: curve_core::TradeControl::Running,
         early_close: curve_core::EarlyCloseControl::Disabled,
         allowed_input_token: Some(pool::TokenSide::Token1),
         funded: true,
@@ -46,7 +46,7 @@ pub(super) fn seeded_state(
         NAMESPACE,
         0u16,
         AccountId::new([12; 32]),
-        (AccountId::new([13; 32]), false),
+        (public_account_id(&emergency_key()), false),
     ))
     .unwrap();
     curve_core::Config::decode(&config).unwrap();
@@ -206,7 +206,6 @@ pub(super) fn curve_factory_env_with_fee(
     let (policy, _) = allowlist_for(pool, creator);
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: policy.clone(),
-        pause_policy: curve_core::PausePolicy::Disabled,
         early_close_policy,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: 0,
@@ -446,7 +445,6 @@ pub(super) fn curve_factory_setup_case(
     let (graduation_reserve, creator_allocation) = (100, 200);
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: policy.clone(),
-        pause_policy: curve_core::PausePolicy::Disabled,
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy,
         trade_mode: u8::from(sell_fee_bps > 0),

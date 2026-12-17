@@ -1,5 +1,5 @@
 use super::*;
-use curve_core::{EarlyCloseControl, EarlyClosePolicy, EndingPolicy, PausePolicy};
+use curve_core::{EarlyCloseControl, EarlyClosePolicy, EndingPolicy};
 use factory_core::{CreatorAllocationRelease, GraduationPolicy, Message as FactoryMessage};
 use lee::error::LeeError;
 
@@ -273,7 +273,6 @@ fn fixed_creator_close_respects_opt_in_and_automatic_depletion() {
         let mut env = fixed_factory_env_with_reserve(
             Some(END),
             CreatorAllocationRelease::AfterEnd,
-            PausePolicy::AuthorityControlled,
             ending_policy,
             None,
             lbp_core::TradeMode::BuyOnly,
@@ -296,25 +295,16 @@ fn fixed_creator_close_respects_opt_in_and_automatic_depletion() {
             reject_lbp_factory(&mut env, close, 100_000, "Closed");
             continue;
         }
-        env.execute(
-            FactoryMessage::SetPaused {
-                creator,
-                paused: true,
-            },
-            100_000,
-        )
-        .unwrap();
+        env.set_paused(true, 100_000).unwrap();
         let events = env.execute_events(close, 100_000).unwrap();
         assert_manual_close(&events, LBP, env.pool);
-        reject_lbp_factory(
-            &mut env,
-            FactoryMessage::SetPaused {
-                creator,
-                paused: false,
-            },
-            100_000,
-            "Closed",
+        let before = env.state.clone();
+        let result = env.set_paused(false, 100_000);
+        assert!(
+            matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("Closed")),
+            "{result:?}"
         );
+        assert!(env.state == before);
         let events = env
             .execute_events(lbp_manual_message(false, creator), 100_000)
             .unwrap();

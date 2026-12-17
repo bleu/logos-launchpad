@@ -54,21 +54,12 @@ fn emergency_key() -> TestSigner {
 }
 
 fn fresh_sale(trade_mode: u8, end_timestamp: Option<u64>) -> FactoryFixture {
-    sale_with_pause(trade_mode, end_timestamp, curve_core::PausePolicy::Disabled)
-}
-
-fn sale_with_pause(
-    trade_mode: u8,
-    end_timestamp: Option<u64>,
-    pause_policy: curve_core::PausePolicy,
-) -> FactoryFixture {
     let mut fixture = factory_fixture();
-    fixture.actors.push(Actor::new(id(&key(52)), CURVE));
+    fixture.actors.push(Actor::new(id(&emergency_key()), CURVE));
     create_controls_sale(
         &mut fixture,
         trade_mode,
         end_timestamp,
-        pause_policy,
         curve_core::EarlyClosePolicy::Disabled,
     );
     fixture
@@ -78,7 +69,6 @@ fn create_controls_sale(
     fixture: &mut FactoryFixture,
     trade_mode: u8,
     end_timestamp: Option<u64>,
-    pause_policy: curve_core::PausePolicy,
     early_close_policy: curve_core::EarlyClosePolicy,
 ) {
     let creator = key(48);
@@ -87,7 +77,6 @@ fn create_controls_sale(
             &creator,
             factory_core::Message::CreateFactoryPool {
                 buy_policy: curve_core::BuyPolicy::Open,
-                pause_policy,
                 early_close_policy,
                 ending_policy: if end_timestamp.is_some() {
                     curve_core::EndingPolicy::Either

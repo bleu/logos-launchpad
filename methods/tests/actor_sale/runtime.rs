@@ -33,6 +33,45 @@ pub(super) fn test_witnesses(message: &Message, keys: &[&PublicAccountSecret]) -
     WitnessSet::sign(message, &TEST_ZONE, &signers)
 }
 
+pub(super) fn emergency_key() -> PublicAccountSecret {
+    PublicAccountSecret::new([52; 32])
+}
+
+pub(super) fn pause_at(
+    state: &mut V03State,
+    factory: AccountId,
+    pool: Actor,
+    key: &PublicAccountSecret,
+    instruction: factory_core::Message,
+    timestamp: u64,
+) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
+    let signer = public_account_id(key);
+    let grant = Actor::new(signer, CURVE);
+    let receiver = Actor::new(factory, FACTORY);
+    let config = Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE);
+    let actors = [
+        receiver,
+        grant,
+        config,
+        Actor::new(factory, pool.program_account_id),
+        pool,
+        clock_core::clock_actor(),
+    ];
+    let message = Message::try_new(
+        receiver,
+        declarations(actors, &[grant]),
+        BTreeMap::from([(signer, state.get_account_by_id(signer).nonce)]),
+        instruction,
+    )
+    .unwrap();
+    let witnesses = test_witnesses(&message, &[key]);
+    state.transition_from_public_transaction(
+        &PublicTransaction::new(message, witnesses),
+        1,
+        timestamp,
+    )
+}
+
 pub(super) fn creator_grants(creator: AccountId, factory: AccountId) -> [Actor; 2] {
     [
         Actor::new(creator, factory),

@@ -105,7 +105,6 @@ fn curve_pool_creation_keeps_required_factory_seed_and_sale_terms_on_wire() {
     assert_wire(
         curve_core::Message::CreatePool {
             buy_policy: curve_core::BuyPolicy::Open,
-            pause_policy: curve_core::PausePolicy::Disabled,
             early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
             ending_policy: curve_core::EndingPolicy::Either,
             sell_fee_bps: 0x0102,
@@ -123,7 +122,7 @@ fn curve_pool_creation_keeps_required_factory_seed_and_sale_terms_on_wire() {
             factory_seed: [9; 32],
         },
         concat!(
-            "07000001030201",
+            "070001030201",
             "01e8030000000000000000000000000000",
             "0101010101010101010101010101010101010101010101010101010101010101",
             "0202020202020202020202020202020202020202020202020202020202020202",
@@ -143,7 +142,6 @@ fn curve_pool_creation_keeps_required_factory_seed_and_sale_terms_on_wire() {
         json!({
             "tag":7,"name":"CreatePool","fields":[
                 {"name":"buy_policy","type":"BuyPolicy"},
-                {"name":"pause_policy","type":"PausePolicy"},
                 {"name":"early_close_policy","type":"EarlyClosePolicy"},
                 {"name":"ending_policy","type":"EndingPolicy"},
                 {"name":"sell_fee_bps","type":"u16"},
@@ -196,7 +194,6 @@ fn factory_creation_keeps_creator_namespace_and_saved_hook_terms_on_wire() {
     assert_wire(
         factory_core::Message::CreateFactoryPool {
             buy_policy: curve_core::BuyPolicy::Open,
-            pause_policy: curve_core::PausePolicy::Disabled,
             early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
             ending_policy: curve_core::EndingPolicy::Either,
             trade_mode: 1,
@@ -224,7 +221,7 @@ fn factory_creation_keeps_creator_namespace_and_saved_hook_terms_on_wire() {
             now: 15,
         },
         concat!(
-            "00000001030102010001",
+            "000001030102010001",
             "0101010101010101010101010101010101010101010101010101010101010101",
             "020000000203",
             "0404040404040404040404040404040404040404040404040404040404040404",
@@ -249,7 +246,6 @@ fn factory_creation_keeps_creator_namespace_and_saved_hook_terms_on_wire() {
         json!({
             "tag":0,"name":"CreateFactoryPool","fields":[
                 {"name":"buy_policy","type":"BuyPolicy"},
-                {"name":"pause_policy","type":"PausePolicy"},
                 {"name":"early_close_policy","type":"EarlyClosePolicy"},
                 {"name":"ending_policy","type":"EndingPolicy"},
                 {"name":"trade_mode","type":"u8"},

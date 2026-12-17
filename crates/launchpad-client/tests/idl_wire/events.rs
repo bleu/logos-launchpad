@@ -83,15 +83,14 @@ fn event_engines_subjects_and_policy_fields_have_fixed_wire_order() {
     assert_wire(
         EventPoliciesV1 {
             ending: curve_core::EndingPolicy::Scheduled,
-            pause: curve_core::PausePolicy::AuthorityControlled,
             sell_fee_bps: 0x0304,
         },
-        "01010403",
+        "010403",
     );
     assert_eq!(
         schema()["modules"]["events"]["EventPoliciesV1"]["fields"],
         json!([
-            {"name":"ending","type":"EndingPolicy"},{"name":"pause","type":"PausePolicy"},
+            {"name":"ending","type":"EndingPolicy"},
             {"name":"sell_fee_bps","type":"u16"}
         ])
     );
@@ -102,7 +101,6 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
     use curve_core::events::*;
     let policies = EventPoliciesV1 {
         ending: curve_core::EndingPolicy::Scheduled,
-        pause: curve_core::PausePolicy::AuthorityControlled,
         sell_fee_bps: 0x0304,
     };
     let a = "01".repeat(32);
@@ -132,7 +130,7 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
             0,
             "Created",
             format!(
-                "{a}{b}{c}{d}{}{}{}{}{}0001090000000000000001010403",
+                "{a}{b}{c}{d}{}{}{}{}{}00010900000000000000010403",
                 n(5),
                 n(0),
                 n(6),
@@ -151,7 +149,7 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
             },
             1,
             "Prepared",
-            format!("{a}{b}{c}{}{}01010403", n(5), n(6)),
+            format!("{a}{b}{c}{}{}010403", n(5), n(6)),
         ),
         (
             SaleEventKindV1::Activated {

@@ -10,7 +10,7 @@ use crate::curve::{validate_factory_pool, validate_factory_state};
 use crate::lbp::{validate_lbp_factory_state, validate_lbp_pool_binding};
 use crate::{
     BuyPolicy, ClientError, CreationStage, EarlyClosePolicy, EndingPolicy, FactorySale,
-    GraduationHook, GraduationPolicy, LbpSale, PausePolicy, Result, SettlementStage, TradeMode,
+    GraduationHook, GraduationPolicy, LbpSale, Result, SettlementStage, TradeMode,
 };
 
 mod resolver;
@@ -51,7 +51,6 @@ pub struct SavedSaleTerms {
     pub creator_allocation: u128,
     pub total_supply: u128,
     pub buy_policy: BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
@@ -296,7 +295,6 @@ fn curve_info(
             creator_allocation: state.creator_allocation,
             total_supply: state.total_supply,
             buy_policy: state.buy_policy,
-            pause_policy: state.pause_policy,
             early_close_policy: state.early_close_policy,
             ending_policy: state.ending_policy,
             trade_mode: state.trade_mode,
@@ -433,7 +431,6 @@ fn validate_lbp_snapshot(
         || state.creator_allocation != launch.creator_allocation
         || state.creator_allocation_release != launch.allocation_release
         || state.buy_policy != launch.buy_policy
-        || state.trade_control.policy() != launch.pause_policy
         || state.early_close.policy() != launch.early_close_policy
         || state.ending_policy != launch.ending_policy
         || state.trade_mode != launch.trade_mode
@@ -498,7 +495,6 @@ fn lbp_sale_info(
             creator_allocation: state.creator_allocation,
             total_supply: state.total_supply,
             buy_policy: state.buy_policy,
-            pause_policy: state.pause_policy,
             early_close_policy: state.early_close_policy,
             ending_policy: state.ending_policy,
             trade_mode: state.trade_mode,

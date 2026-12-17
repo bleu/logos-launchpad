@@ -643,7 +643,6 @@ fn fixed_selected_ending_controls_sellout_settlement() {
         let mut env = fixed_factory_env_with_ending(
             end,
             factory_core::CreatorAllocationRelease::AfterEnd,
-            curve_core::PausePolicy::Disabled,
             ending,
         );
         let creator = env.creator();

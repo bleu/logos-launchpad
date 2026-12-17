@@ -243,11 +243,8 @@ fn signed_lbp_trade_events_match_both_forms_engine_and_accounting_deltas() {
 #[test]
 fn signed_pause_events_report_changed_controls_and_omit_authenticated_noops() {
     let mut env = curve_event_env(None);
-    let creator = env.creator();
     for (paused, changed) in [(true, true), (true, false), (false, true), (false, false)] {
-        let events = env
-            .execute_events(factory_core::Message::SetPaused { creator, paused }, 1_000)
-            .unwrap();
+        let events = env.set_paused(paused, 1_000).unwrap();
         assert_eq!(
             sale_event_kinds(&events, CURVE, pool_subject(env.pool)),
             if changed {
@@ -263,14 +260,8 @@ fn signed_pause_events_report_changed_controls_and_omit_authenticated_noops() {
     for weighted in [false, true] {
         let mut env = lbp_graduation_env(weighted, true, vec![], lbp_kind(weighted));
         env.state = clock_state(env.state, 299_000);
-        let creator = env.creator();
         for (paused, changed) in [(true, true), (true, false), (false, true), (false, false)] {
-            let events = env
-                .execute_events(
-                    factory_core::Message::SetPaused { creator, paused },
-                    299_000,
-                )
-                .unwrap();
+            let events = env.set_paused(paused, 299_000).unwrap();
             assert_eq!(
                 sale_event_kinds(&events, LBP, pool_subject(env.pool)),
                 if changed {
@@ -702,7 +693,6 @@ fn signed_scheduled_sellout_does_not_emit_early_closure() {
     let mut env = fixed_factory_env_with_ending(
         Some(300),
         factory_core::CreatorAllocationRelease::AfterEnd,
-        curve_core::PausePolicy::Disabled,
         lbp_core::EndingPolicy::Scheduled,
     );
     let creator = env.creator();

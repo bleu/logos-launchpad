@@ -10,8 +10,8 @@ pub use sale_policy::block_allocation::BlockAllocation;
 pub use sale_policy::events;
 pub use sale_policy::{
     EarlyCloseControl, EarlyClosePolicy, EndingDecision, EndingError, EndingPolicy, EndingReason,
-    PausePolicy, SellFeeRate, SettlementAmounts, SettlementError, SettlementProgress,
-    SettlementRoute, TimeBounds, TradeControl, TradeMode,
+    SellFeeRate, SettlementAmounts, SettlementError, SettlementProgress, SettlementRoute,
+    TimeBounds, TradeControl, TradeMode,
 };
 
 pub mod token_custody;
@@ -42,7 +42,6 @@ pub enum Error {
     Arithmetic,
     Restricted,
     Closed,
-    PauseDisabled,
     Paused,
     EarlyCloseDisabled,
 }
@@ -77,7 +76,6 @@ pub enum Message {
     },
     CreatePool {
         buy_policy: BuyPolicy,
-        pause_policy: PausePolicy,
         early_close_policy: EarlyClosePolicy,
         ending_policy: EndingPolicy,
         sell_fee_bps: u16,

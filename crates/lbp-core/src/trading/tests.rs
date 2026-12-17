@@ -150,7 +150,7 @@ fn saved_trade_and_settlement_replies_reject_malformed_policies_before_effects()
     let (base, _) = fixture();
     for weighted in [false, true] {
         let mut state = base.clone();
-        state.trade_control = crate::TradeControl::Unrestricted;
+        state.trade_control = crate::TradeControl::Running;
         if weighted {
             state.mode = PoolMode::Weighted {
                 token_weight_start: crate::WEIGHT_TOTAL / 2,

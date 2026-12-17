@@ -199,10 +199,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
     for (settlement_stage, command) in [
         (
             SettlementStage::Unstarted,
-            Message::SetPaused {
-                creator: id(99),
-                paused: true,
-            },
+            Message::CloseSale { creator: id(99) },
         ),
         (
             SettlementStage::Unstarted,
@@ -308,10 +305,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
         }
 
         let previous_command = match command {
-            Message::SetPaused { paused, .. } => Message::SetPaused {
-                creator: id(42),
-                paused,
-            },
+            Message::CloseSale { .. } => Message::CloseSale { creator: id(42) },
             Message::ClaimCreatorAllocation { now, .. } => Message::ClaimCreatorAllocation {
                 creator: id(42),
                 now,
@@ -336,10 +330,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
             Err(lez_compat_core::Error::Unauthorized)
         ));
         request.message = borsh::to_vec(&match command {
-            Message::SetPaused { paused, .. } => Message::SetPaused {
-                creator: id(40),
-                paused,
-            },
+            Message::CloseSale { .. } => Message::CloseSale { creator: id(40) },
             Message::ClaimCreatorAllocation { now, .. } => Message::ClaimCreatorAllocation {
                 creator: id(40),
                 now,
@@ -370,10 +361,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
 fn creator_callbacks_reject_wrong_program_role_and_holder() {
     let (input, minted, setup) = minted();
     for command in [
-        Message::SetPaused {
-            creator: id(42),
-            paused: true,
-        },
+        Message::CloseSale { creator: id(42) },
         Message::ContinueCreation {
             creator: id(42),
             now: 100,

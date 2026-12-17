@@ -319,12 +319,12 @@ fn weighted_controls_settlement_and_poke_have_independent_wire_contracts() {
     for (message, name, tag, fields) in [
         (
             factory_core::Message::SetWeightedPaused {
-                creator,
+                emergency_authority: creator,
                 paused: false,
             },
             "SetWeightedPaused",
             10,
-            json!([{"name":"creator","type":"AccountId"},{"name":"paused","type":"bool"}]),
+            json!([{"name":"emergency_authority","type":"AccountId"},{"name":"paused","type":"bool"}]),
         ),
         (
             factory_core::Message::WithdrawWeightedProceeds { creator },
@@ -415,7 +415,6 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
     let inputs = factory_core::WeightedInputs {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
-        pause_policy: curve_core::PausePolicy::AuthorityControlled,
         early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: factory_core::TradeMode::BuyOnly,
@@ -443,7 +442,7 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
     let message = factory_core::Message::CreateWeightedLbp {
         inputs: inputs.clone(),
     };
-    let mut expected = vec![8, 0, 0, 1, 1, 1, 0, 2, 1, 0, 0, 0, 0, 0];
+    let mut expected = vec![8, 0, 0, 1, 1, 0, 2, 1, 0, 0, 0, 0, 0];
     expected.extend_from_slice(creator.value());
     expected.extend_from_slice(&[6; 32]);
     expected.extend_from_slice(&[1, 0, 0, 0, b'W', 1, 0, 0, 0, b'u']);
@@ -476,7 +475,7 @@ fn fixed_pool_state_tuple_places_policies_after_trade_control() {
     let mut bytes = borsh::to_vec(&(
         (Some(17u128), Some(8u64), 5u128),
         curve_core::BuyPolicy::Open,
-        curve_core::TradeControl::Unrestricted,
+        curve_core::TradeControl::Running,
         curve_core::EarlyCloseControl::Disabled,
         lbp_core::EndingPolicy::Either,
         factory_core::TradeMode::BuyOnly,
@@ -528,7 +527,7 @@ fn fixed_pool_terminal_states_use_progress_tags_instead_of_boolean_completion() 
         let mut bytes = borsh::to_vec(&(
             (None::<u128>, None::<u64>, 0u128),
             curve_core::BuyPolicy::Open,
-            curve_core::TradeControl::Unrestricted,
+            curve_core::TradeControl::Running,
             curve_core::EarlyCloseControl::Disabled,
             lbp_core::EndingPolicy::Either,
             factory_core::TradeMode::BuyOnly,
@@ -570,7 +569,7 @@ fn weighted_pool_binds_the_split_and_keeps_seed_in_recorded_collateral() {
     let mut bytes = borsh::to_vec(&(
         (None::<u128>, None::<u64>, 0u128),
         curve_core::BuyPolicy::Open,
-        curve_core::TradeControl::Unrestricted,
+        curve_core::TradeControl::Running,
         curve_core::EarlyCloseControl::Disabled,
         lbp_core::EndingPolicy::Scheduled,
         factory_core::TradeMode::BuyOnly,

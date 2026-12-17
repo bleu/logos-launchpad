@@ -1,6 +1,4 @@
-use sale_policy::{
-    EarlyCloseControl, EarlyCloseError, EarlyClosePolicy, PauseError, PausePolicy, TradeControl,
-};
+use sale_policy::{EarlyCloseControl, EarlyCloseError, EarlyClosePolicy, TradeControl};
 
 #[test]
 fn early_close_defaults_to_disabled_and_opt_in_is_one_way() {
@@ -22,18 +20,8 @@ fn early_close_defaults_to_disabled_and_opt_in_is_one_way() {
 }
 
 #[test]
-fn disabled_controls_never_stop_trades_or_change_policy() {
-    let mut control = TradeControl::new(PausePolicy::Disabled);
-    for paused in [false, true, false] {
-        assert_eq!(control.set_paused(paused), Err(PauseError::Disabled));
-        assert_eq!(control.policy(), PausePolicy::Disabled);
-        assert!(!control.is_paused());
-    }
-}
-
-#[test]
-fn repeated_controls_report_only_real_changes_and_keep_policy() {
-    let mut control = TradeControl::new(PausePolicy::AuthorityControlled);
+fn repeated_controls_report_only_real_changes() {
+    let mut control = TradeControl::Running;
     for (paused, changed) in [
         (false, false),
         (true, true),
@@ -41,8 +29,7 @@ fn repeated_controls_report_only_real_changes_and_keep_policy() {
         (false, true),
         (false, false),
     ] {
-        assert_eq!(control.set_paused(paused), Ok(changed));
+        assert_eq!(control.set_paused(paused), changed);
         assert_eq!(control.is_paused(), paused);
-        assert_eq!(control.policy(), PausePolicy::AuthorityControlled);
     }
 }

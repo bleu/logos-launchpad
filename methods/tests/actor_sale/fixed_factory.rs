@@ -53,6 +53,30 @@ impl FixedFactoryEnv {
         )
     }
 
+    pub(super) fn set_paused(
+        &mut self,
+        paused: bool,
+        timestamp: u64,
+    ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
+        let pool = if self.actors.contains(&Actor::new(self.pool, CURVE)) {
+            Actor::new(self.pool, CURVE)
+        } else {
+            Actor::new(self.pool, LBP)
+        };
+        let key = emergency_key();
+        pause_at(
+            &mut self.state,
+            self.factory,
+            pool,
+            &key,
+            factory_core::Message::SetPaused {
+                emergency_authority: public_account_id(&key),
+                paused,
+            },
+            timestamp,
+        )
+    }
+
     pub(super) fn buy(&mut self, amount_out: u128, max_amount_in: u128) {
         fixed_execute_at(
             &mut self.state,
@@ -74,36 +98,25 @@ pub(super) fn fixed_factory_env(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_policy(end, release, curve_core::PausePolicy::Disabled)
-}
-
-pub(super) fn fixed_factory_env_with_policy(
-    end: Option<u64>,
-    release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
-) -> FixedFactoryEnv {
-    fixed_factory_env_with_hook(end, release, pause_policy, None)
+    fixed_factory_env_with_hook(end, release, None)
 }
 
 pub(super) fn fixed_factory_env_with_ending(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_options(end, release, pause_policy, ending_policy, None)
+    fixed_factory_env_with_options(end, release, ending_policy, None)
 }
 
 fn fixed_factory_env_with_hook(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
 ) -> FixedFactoryEnv {
     fixed_factory_env_with_options(
         end,
         release,
-        pause_policy,
         if end.is_some() {
             lbp_core::EndingPolicy::Either
         } else {
@@ -116,14 +129,12 @@ fn fixed_factory_env_with_hook(
 fn fixed_factory_env_with_options(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
 ) -> FixedFactoryEnv {
     fixed_factory_env_with_trade_mode(
         end,
         release,
-        pause_policy,
         ending_policy,
         graduation_hook,
         lbp_core::TradeMode::BuyOnly,
@@ -133,26 +144,16 @@ fn fixed_factory_env_with_options(
 pub(super) fn fixed_factory_env_with_trade_mode(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_sell_fee(
-        end,
-        release,
-        pause_policy,
-        ending_policy,
-        graduation_hook,
-        trade_mode,
-        0,
-    )
+    fixed_factory_env_with_sell_fee(end, release, ending_policy, graduation_hook, trade_mode, 0)
 }
 
 pub(super) fn fixed_factory_env_with_sell_fee(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
@@ -162,7 +163,6 @@ pub(super) fn fixed_factory_env_with_sell_fee(
     fixed_factory_env_with_sell_fee_and_policy(
         end,
         release,
-        pause_policy,
         ending_policy,
         graduation_hook,
         trade_mode,
@@ -171,11 +171,9 @@ pub(super) fn fixed_factory_env_with_sell_fee(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn fixed_factory_env_with_sell_fee_and_policy(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
@@ -185,7 +183,6 @@ fn fixed_factory_env_with_sell_fee_and_policy(
     fixed_factory_env_with_reserve(
         end,
         release,
-        pause_policy,
         ending_policy,
         graduation_hook,
         trade_mode,
@@ -200,7 +197,6 @@ fn fixed_factory_env_with_sell_fee_and_policy(
 pub(super) fn fixed_factory_env_with_reserve(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
@@ -290,7 +286,6 @@ pub(super) fn fixed_factory_env_with_reserve(
             inputs: factory_core::FixedPriceInputs {
                 per_block_token_limit: None,
                 buy_policy: policy.clone(),
-                pause_policy,
                 early_close_policy,
                 ending_policy,
                 trade_mode,

@@ -25,7 +25,6 @@ fn validate_pool(
         .validate_policy()
         .map_err(|_| Error::InvalidState)?;
     if saved.buy_policy != state.buy_policy
-        || saved.trade_control.policy() != state.pause_policy
         || saved.early_close.policy() != state.early_close_policy
         || saved.namespace != state.namespace
         || saved.owner != actor.account_id
@@ -102,7 +101,6 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 | Message::ContinueCreation { creator, .. }
                 | Message::ClaimCreatorAllocation { creator, .. }
                 | Message::WithdrawFactoryProceeds { creator, .. }
-                | Message::SetPaused { creator, .. }
                 | Message::CloseSale { creator } => creator,
                 Message::ExecuteGraduationHook { creator_hint } => {
                     creator_hint.ok_or(Error::Unauthorized)?
@@ -117,17 +115,8 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             } else {
                 authority::verify(input, role, creator)?;
             }
-            match pending.command {
-                Message::SetPaused { paused, .. } => {
-                    return Ok(controls::forward(
-                        &state,
-                        &curve_core::Message::SetPaused { paused },
-                    ));
-                }
-                Message::CloseSale { .. } => {
-                    return Ok(controls::forward(&state, &curve_core::Message::CloseEarly));
-                }
-                _ => {}
+            if matches!(pending.command, Message::CloseSale { .. }) {
+                return Ok(controls::forward(&state, &curve_core::Message::CloseEarly));
             }
             pending.proof = false;
             state.pending = Some(pending);
@@ -158,6 +147,17 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
+        if let Message::SetPaused {
+            emergency_authority,
+            paused,
+        } = pending.command
+        {
+            verify_emergency(&reply, state.namespace, emergency_authority)?;
+            return Ok(controls::forward(
+                &state,
+                &curve_core::Message::SetPaused { paused },
+            ));
+        }
         if matches!(pending.command, Message::CollectFees { .. }) {
             let pool =
                 curve_core::PoolAccount::decode(&reply.state).map_err(|_| Error::InvalidState)?;

@@ -207,7 +207,7 @@ fn lbp_nested_adapter_calls_cannot_reenter_pending_factory_or_pool_and_retry_pay
             lbp_allocation_message(weighted, creator),
             factory_core::Message::ReadState,
             factory_core::Message::SetPaused {
-                creator,
+                emergency_authority: public_account_id(&emergency_key()),
                 paused: false,
             },
         ] {

@@ -393,7 +393,6 @@ fn weighted_created_event_names_the_launch_and_original_seed_once() {
                 end_timestamp: Some(300),
                 policies: EventPoliciesV1 {
                     ending: state.ending_policy,
-                    pause: state.pause_policy,
                     sell_fee_bps: state.sell_fee_bps
                 }
             }

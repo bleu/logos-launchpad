@@ -161,14 +161,27 @@ pub fn build_close_lbp_sale_invocation(
 
 pub fn build_set_lbp_paused_invocation(
     sale: LbpSale,
-    creator: AccountId,
+    emergency_authority: AccountId,
     paused: bool,
 ) -> PublicInvocation<FactoryInstruction> {
-    lbp_setup_invocation(
-        sale,
-        creator,
-        vec![authority_actor(creator)],
-        FactoryInstruction::SetPaused { creator, paused },
+    let a = lbp_addresses(sale);
+    crate::invocation::pause_invocation(
+        sale.namespace,
+        sale.namespace_program_id,
+        sale.launch_salt,
+        Actor::new(a.factory, sale.factory_program_id),
+        Actor::new(a.pool, sale.lbp_program_id),
+        emergency_authority,
+        paused,
+    )
+    .with_pda(
+        sale.lbp_program_id,
+        lbp_core::compute_pool_pda_seed(
+            sale.namespace,
+            a.token_definition,
+            sale.collateral_definition,
+            a.factory,
+        ),
     )
 }
 

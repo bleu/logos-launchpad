@@ -2,7 +2,7 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
-use crate::{GraduationPolicy, controls::PausePolicy, terms::EndingPolicy};
+use crate::{GraduationPolicy, terms::EndingPolicy};
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize)]
 pub struct SaleEventV1 {
@@ -55,7 +55,6 @@ pub enum EventSubjectV1 {
 )]
 pub struct EventPoliciesV1 {
     pub ending: EndingPolicy,
-    pub pause: PausePolicy,
     pub sell_fee_bps: u16,
 }
 

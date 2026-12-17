@@ -61,7 +61,7 @@ fn shared_pause_controls_keep_separate_messages_and_weighted_aliases() {
         );
         assert_wire(
             factory_core::Message::SetPaused {
-                creator: AccountId::new([5; 32]),
+                emergency_authority: AccountId::new([5; 32]),
                 paused,
             },
             &format!("0d{}{suffix}", "05".repeat(32)),
@@ -79,32 +79,17 @@ fn shared_pause_controls_keep_separate_messages_and_weighted_aliases() {
         variant("factory", "Message", "SetPaused"),
         json!({
             "tag":13,"name":"SetPaused","fields":[
-                {"name":"creator","type":"AccountId"},{"name":"paused","type":"bool"}
+                {"name":"emergency_authority","type":"AccountId"},{"name":"paused","type":"bool"}
             ]
         })
     );
 }
 
 #[test]
-fn pause_policy_and_trade_control_have_independent_wire_tags() {
-    for (policy, tag, name) in [
-        (curve_core::PausePolicy::Disabled, 0, "Disabled"),
-        (
-            curve_core::PausePolicy::AuthorityControlled,
-            1,
-            "AuthorityControlled",
-        ),
-    ] {
-        assert_wire(policy, &format!("{tag:02x}"));
-        assert_eq!(
-            variant("controls", "PausePolicy", name),
-            json!({"tag":tag,"name":name,"fields":[]})
-        );
-    }
+fn trade_control_has_running_and_paused_wire_tags() {
     for (control, tag, name) in [
-        (curve_core::TradeControl::Unrestricted, 0, "Unrestricted"),
-        (curve_core::TradeControl::Running, 1, "Running"),
-        (curve_core::TradeControl::Paused, 2, "Paused"),
+        (curve_core::TradeControl::Running, 0, "Running"),
+        (curve_core::TradeControl::Paused, 1, "Paused"),
     ] {
         assert_wire(control, &format!("{tag:02x}"));
         assert_eq!(
@@ -113,12 +98,6 @@ fn pause_policy_and_trade_control_have_independent_wire_tags() {
         );
     }
     for (module, name, next) in [
-        ("factory", "FactoryState", "pause_policy"),
-        ("lbp_setup", "FixedPriceInputs", "pause_policy"),
-        ("lbp_setup", "WeightedInputs", "pause_policy"),
-        ("lbp_setup", "LbpLaunchState", "pause_policy"),
-        ("lbp", "FixedPricePoolInputs", "pause_policy"),
-        ("lbp", "WeightedPoolInputs", "pause_policy"),
         ("curve", "PoolAccount", "trade_control"),
         ("lbp", "PoolAccount", "trade_control"),
     ] {
@@ -133,7 +112,7 @@ fn pause_policy_and_trade_control_have_independent_wire_tags() {
         assert_eq!(
             fields[index + 1],
             json!({
-                "name":next,"type":if next == "pause_policy" { "PausePolicy" } else { "TradeControl" }
+                "name":next,"type":"TradeControl"
             }),
             "{module}::{name}"
         );
@@ -189,12 +168,12 @@ fn early_close_policy_and_control_keep_separate_wire_tags() {
         }
     }
     for (module, name, previous) in [
-        ("factory", "FactoryState", "pause_policy"),
-        ("lbp_setup", "FixedPriceInputs", "pause_policy"),
-        ("lbp_setup", "WeightedInputs", "pause_policy"),
-        ("lbp_setup", "LbpLaunchState", "pause_policy"),
-        ("lbp", "FixedPricePoolInputs", "pause_policy"),
-        ("lbp", "WeightedPoolInputs", "pause_policy"),
+        ("factory", "FactoryState", "buy_policy"),
+        ("lbp_setup", "FixedPriceInputs", "buy_policy"),
+        ("lbp_setup", "WeightedInputs", "buy_policy"),
+        ("lbp_setup", "LbpLaunchState", "buy_policy"),
+        ("lbp", "FixedPricePoolInputs", "buy_policy"),
+        ("lbp", "WeightedPoolInputs", "buy_policy"),
         ("curve", "PoolAccount", "trade_control"),
         ("lbp", "PoolAccount", "trade_control"),
     ] {

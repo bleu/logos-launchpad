@@ -14,26 +14,9 @@ pub fn assert_creator_authority_and_pool_forwarding(
     mut state: LbpLaunchState,
 ) {
     let creator = id(99);
-    for (command, expected) in [
-        (
-            Message::SetPaused {
-                creator,
-                paused: true,
-            },
-            lbp_core::Message::SetPaused { paused: true },
-        ),
-        (
-            Message::SetPaused {
-                creator,
-                paused: false,
-            },
-            lbp_core::Message::SetPaused { paused: false },
-        ),
-        (
-            Message::CloseSale { creator },
-            lbp_core::Message::CloseEarly,
-        ),
-    ] {
+    let command = Message::CloseSale { creator };
+    let expected = lbp_core::Message::CloseEarly;
+    {
         input.pre_state = borsh::to_vec(&state).unwrap().into();
         input.from = None;
         input.grants = [Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID)].into();

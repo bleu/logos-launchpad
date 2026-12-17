@@ -37,7 +37,7 @@ fn frozen_namespace_rejects_current_state_purchase_quotes() {
     .unwrap();
     let pool = curve_core::PoolAccount {
         buy_policy: curve_core::BuyPolicy::Open,
-        trade_control: curve_core::TradeControl::Unrestricted,
+        trade_control: curve_core::TradeControl::Running,
         early_close: curve_core::EarlyCloseControl::Disabled,
         allowed_input_token: None,
         funded: true,
@@ -305,7 +305,6 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
         creator,
         launchpad_client::CreateSaleRequest {
             buy_policy: curve_core::BuyPolicy::Open,
-            pause_policy: curve_core::PausePolicy::Disabled,
             early_close_policy: curve_core::EarlyClosePolicy::Disabled,
             ending_policy: curve_core::EndingPolicy::Either,
             trade_mode: launchpad_client::TradeMode::BuyAndSell,
@@ -377,10 +376,10 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
         }
     ));
     let bytes = call.message_bytes().unwrap();
-    assert_eq!(bytes.len(), 298);
-    assert_eq!(&bytes[..9], &[0, 0, 0, 0, 3, 1, 0, 0, 0]);
-    assert_eq!(&bytes[185..194], &[1, 0x10, 0xff, 0x53, 0x65, 0, 0, 0, 0]);
-    assert_eq!(&bytes[290..], &[0x00, 0xf1, 0x53, 0x65, 0, 0, 0, 0]);
+    assert_eq!(bytes.len(), 297);
+    assert_eq!(&bytes[..8], &[0, 0, 0, 3, 1, 0, 0, 0]);
+    assert_eq!(&bytes[184..193], &[1, 0x10, 0xff, 0x53, 0x65, 0, 0, 0, 0]);
+    assert_eq!(&bytes[289..], &[0x00, 0xf1, 0x53, 0x65, 0, 0, 0, 0]);
 }
 
 #[test]

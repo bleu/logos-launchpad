@@ -255,7 +255,6 @@ pub(super) fn lbp_graduation_env_with_reserve(
         let mut env = fixed_factory_env_with_reserve(
             Some(300),
             factory_core::CreatorAllocationRelease::AfterEnd,
-            curve_core::PausePolicy::AuthorityControlled,
             lbp_core::EndingPolicy::Either,
             hook,
             lbp_core::TradeMode::BuyOnly,

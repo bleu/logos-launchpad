@@ -1,5 +1,7 @@
 #[path = "support/creation.rs"]
 mod creation_fixture;
+#[path = "support/pause.rs"]
+mod pause;
 
 use creation_fixture::Creation;
 use curve_core::token_custody::{

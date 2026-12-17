@@ -14,7 +14,7 @@ use crate::wallet_ops::read_actor_with_client;
 use crate::{
     BuyPolicy, ClientError, EarlyClosePolicy, EndingPolicy, ExactInputTradeTerms,
     ExactOutputTradeTerms, FactorySale, GraduationHook, GraduationPolicy, MembershipPath,
-    PausePolicy, PublicInvocation, Result, TradeMode, sale_buy_policy,
+    PublicInvocation, Result, TradeMode, sale_buy_policy,
 };
 use token_custody::{ATA_PROGRAM_ACCOUNT_ID, ata_actor, token_actor};
 
@@ -22,7 +22,6 @@ use token_custody::{ATA_PROGRAM_ACCOUNT_ID, ata_actor, token_actor};
 #[derive(Debug, Clone)]
 pub struct CreateSaleRequest {
     pub buy_policy: BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
@@ -195,7 +194,6 @@ pub fn build_create_sale_invocation(
         vec![authority_actor(creator)],
         FactoryInstruction::CreateFactoryPool {
             buy_policy: request.buy_policy,
-            pause_policy: request.pause_policy,
             early_close_policy: request.early_close_policy,
             ending_policy: request.ending_policy,
             trade_mode: request.trade_mode as u8,
@@ -238,14 +236,27 @@ pub fn build_close_factory_sale_invocation(
 
 pub fn build_set_factory_paused_invocation(
     sale: FactorySale,
-    creator: AccountId,
+    emergency_authority: AccountId,
     paused: bool,
 ) -> PublicInvocation<FactoryInstruction> {
-    curve_factory_invocation(
-        sale,
-        creator,
-        vec![authority_actor(creator)],
-        FactoryInstruction::SetPaused { creator, paused },
+    let a = factory_pool_addresses(sale);
+    crate::invocation::pause_invocation(
+        sale.namespace,
+        sale.curve_program_id,
+        sale.launch_salt,
+        Actor::new(a.factory, sale.factory_program_id),
+        Actor::new(a.pool, sale.curve_program_id),
+        emergency_authority,
+        paused,
+    )
+    .with_pda(
+        sale.curve_program_id,
+        curve_core::compute_pool_pda_seed(
+            sale.namespace,
+            a.token_definition,
+            sale.collateral_definition,
+            a.factory,
+        ),
     )
 }
 
@@ -473,7 +484,6 @@ pub(crate) fn validate_factory_pool(
                 *factory_core::compute_factory_seed(sale.namespace, sale.launch_salt).as_bytes(),
             )
         || state.buy_policy != factory.buy_policy
-        || state.trade_control.policy() != factory.pause_policy
         || state.early_close.policy() != factory.early_close_policy
         || state.pool.ending_policy != factory.ending_policy
         || state.pool.sell_fee_bps != factory.sell_fee_bps

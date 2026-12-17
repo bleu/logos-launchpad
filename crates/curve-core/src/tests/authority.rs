@@ -11,7 +11,6 @@ fn factory_pool_controls_require_the_exact_bound_owner_actor() {
     ] {
         let mut state = pool_state();
         state.funded = !matches!(message, Message::ActivatePool { .. });
-        state.trade_control = crate::TradeControl::Running;
         let request = call(
             pool_id(),
             borsh::to_vec(&state).unwrap().into(),

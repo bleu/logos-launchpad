@@ -34,9 +34,7 @@ pub use curve::{
     curve_buy_policy, load_curve_config, load_factory_pool, load_factory_state,
 };
 pub use curve_core::token_custody::{ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID};
-pub use curve_core::{
-    AllowlistPolicy, BuyPolicy, EndingPolicy, MembershipPath, PausePolicy, TradeControl,
-};
+pub use curve_core::{AllowlistPolicy, BuyPolicy, EndingPolicy, MembershipPath, TradeControl};
 pub use error::{ClientError, Result};
 pub use factory_core::{
     CreationStage, CreatorAllocationRelease, EarlyClosePolicy, FixedPrice, FixedPriceInputs,

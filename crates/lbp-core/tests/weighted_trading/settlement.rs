@@ -195,7 +195,7 @@ fn weighted_settlement_available_when_frozen() {
 #[test]
 fn weighted_settlement_available_when_paused() {
     let (input, mut state) = funded();
-    state.trade_control.set_paused(true).unwrap();
+    state.trade_control.set_paused(true);
     let response = settle(
         &input,
         &state,

@@ -592,7 +592,6 @@ fn graduation_reserve_manual_settlement_returns_to_creator_once_all_engines() {
             factory_core::GraduationIntentKind::FixedPrice => fixed_factory_env_with_reserve(
                 Some(300),
                 factory_core::CreatorAllocationRelease::AfterEnd,
-                curve_core::PausePolicy::Disabled,
                 lbp_core::EndingPolicy::Either,
                 None,
                 lbp_core::TradeMode::BuyOnly,

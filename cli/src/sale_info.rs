@@ -212,7 +212,6 @@ fn terms(terms: &SavedSaleTerms) -> Value {
         "creator_allocation": terms.creator_allocation,
         "total_supply": terms.total_supply,
         "buy_policy": terms.buy_policy,
-        "pause_policy": terms.pause_policy,
         "early_close_policy": terms.early_close_policy,
         "ending_policy": terms.ending_policy,
         "trade_mode": TradeModeArg::from(terms.trade_mode),
