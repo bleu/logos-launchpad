@@ -10,7 +10,11 @@ Use compatible LP-0013 token/mint authority and ATA custody mechanisms. Namespac
 
 Each namespace has separate emergency authority and freeze state. Deployment selects the initial authority; creation must check it and cannot accept an initializer's substitute. New namespaces start unfrozen. Namespace state follows [ADR 0006](0006-namespaces-and-authority.md).
 
-Freeze blocks trades in all three engines. Poke, fee collection, settlement, public recovery, administration and role transfer keep their normal checks. Creator resume cannot bypass freeze. Freeze does not stop weighted weights or move sale ends. Namespace controls must remain isolated.
+Only the current emergency authority of the sale's namespace can pause or resume one bonding-curve, fixed-price or weighted sale. Every sale supports pause. Creators cannot disable it at creation. Creator and administrator rights alone grant no pause or resume rights.
+
+A creator who can pause trading can prevent participants from selling until the sale ends and then collect proceeds. Giving this control to the emergency authority lets the operator stop trades in one affected sale without stopping other sales. This differs from RFP-016, which requires creator control of buying. Logos review is pending.
+
+Pause blocks all buys and sells for one sale. Freeze blocks trades in all three engines across the namespace. Poke, fee collection, settlement, public recovery, administration and role transfer keep their normal checks. Resume does not clear a freeze. Unfreeze does not clear a pause. A sale can [end](0025-sale-closing.md) while paused or frozen. Namespace controls must remain isolated.
 
 Only the current emergency authority can transfer its role. Transfer is immediate, needs no successor acceptance and preserves freeze state. Deployment and administrator roles cannot replace it after setup. Renunciation is forbidden. An account can hold both roles, but each action checks its own authority. Administrator transfer or renunciation preserves emergency authority and freeze.
 

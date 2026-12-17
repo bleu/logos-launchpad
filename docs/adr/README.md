@@ -29,7 +29,7 @@ Read [CONTEXT.md](../../CONTEXT.md) for terms. See the [workspace guide](../arch
 | [0025](0025-sale-closing.md) | Ending and payout eligibility | Implemented; early weighted settlement and deferral of the curve expiry minimum need Logos review |
 | [0026](0026-lbp-clock-and-poke.md) | Weighted clock and observations | Upstream clock in normal builds; local execution limits remain |
 | [0027](0027-events-and-history.md) | Events and history | Emission implemented; ingestion unverified; retention departure needs Logos review |
-| [0028](0028-token-custody-and-freeze.md) | Custody and emergency freeze | Accepted; platform limits remain |
+| [0028](0028-token-custody-and-freeze.md) | Custody and emergency freeze | Accepted; sale pause differs from RFP-016 and needs Logos review; platform limits remain |
 | [0029](0029-wallet-integration.md) | Wallet Provider SDK | Accepted; LP-0021 integration pending |
 | [0030](0030-lbp-pricing-collateral.md) | Weighted pricing collateral invariant | Accepted; fee departures need Logos review |
 | [0031](0031-shared-launch-factory.md) | Shared factory and policy boundaries | Accepted; public paths implemented |

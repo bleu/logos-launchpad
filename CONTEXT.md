@@ -9,7 +9,7 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Namespace | Independent launchpad identity with an `AccountId` administrator, protocol fee rate and treasury. Sales stay bound to their creation namespace. |
 | Namespace state | Logical administration and configuration state for one namespace. It does not select a registry, physical schema or cross-factory account owner. Its data-format version does not expose role-authority data. |
 | Role authority | Separate authority state for a namespace administrator or sale creator. Shared authority code does not share permissions. |
-| Emergency authority | Namespace role that controls swap freeze. |
+| Emergency authority | Namespace role that controls sale pause and namespace freeze. |
 | Treasury | Current namespace destination for collected protocol fees. |
 | Fixed-price sale | Sale with a positive exact price in collateral and launch-token smallest units. |
 | Bonding-curve sale | Sale that uses the curve pool for pricing and custody, with factory allocation and ending rules. |
@@ -35,7 +35,7 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Settlement | Post-close collection of remaining fees and permitted transfers of allocations or proceeds. |
 | Ending policy | Immutable automatic `Scheduled`, `Depletion` or `Either` rule. Supported choices depend on the sale type. |
 | Early-close policy | Immutable creation option, off by default. When on, the current creator can end trading and make the saved settlement route available. See [ADR 0025](docs/adr/0025-sale-closing.md). |
-| Pause policy | Immutable choice to disable pause or allow the current creator to stop and resume trades. |
+| Sale pause | The current emergency authority can stop and resume trades for one sale without changing its schedule. |
 | Trade mode | Immutable factory sale rule. `BuyOnly` permits both buy forms. `BuyAndSell` also permits both sell forms. See [trade modes](docs/adr/0021-modes-and-open-limits.md#sale-modes). |
 | Exact-output sell | Trade that pays a specified net collateral amount and caps the launch-token debit. |
 | Graduation hook | Public post-close call to an adapter saved at creation. |
