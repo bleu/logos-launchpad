@@ -65,7 +65,14 @@ pub(super) async fn check(
     let cap = quoted_debit + change;
     let holdings = prepare_holdings(&mut journey, &sale, cap, programs).await?;
     let prepared = prepare_private_buy(
-        &journey, &sale, trader, cap, change, holdings, programs, false,
+        &journey,
+        &sale,
+        trader,
+        cap,
+        change,
+        holdings,
+        programs,
+        super::Returns::Immediate,
     )
     .await?;
     let payer = journey.fixture.payer;

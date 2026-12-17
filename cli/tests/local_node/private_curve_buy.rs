@@ -71,7 +71,14 @@ async fn demonstrate_private_curve_buy_on_standalone_lez() -> Result<()> {
     let holdings = prepare_holdings(&mut journey, &sale, cap, &programs).await?;
     stage("mixed-send")?;
     let hash = prepare_private_buy(
-        &journey, &sale, trader, cap, change, holdings, &programs, false,
+        &journey,
+        &sale,
+        trader,
+        cap,
+        change,
+        holdings,
+        &programs,
+        Returns::Immediate,
     )
     .await?
     .send(&journey.wallet, &programs)
@@ -91,6 +98,7 @@ async fn demonstrate_private_curve_buy_on_standalone_lez() -> Result<()> {
         cap - debit,
     )
     .await?;
+    check_deferred_returns(&mut journey, &profile, &programs, change).await?;
     check_rollback(&mut journey, &profile, &programs, change).await?;
     #[cfg(feature = "standalone-test")]
     lost_reply::check(journey, &profile, &programs, change).await?;
@@ -172,10 +180,99 @@ async fn check_private_returns(
             .iter()
             .any(|message| message.body.to.program_account_id == TOKEN
                 && [holdings.launch_return, holdings.collateral_return]
-                    .contains(&message.body.to.account_id)),
+                    .contains(&message.recipient.account_id())),
         "a Token return still needs a claim"
     );
     Ok(())
+}
+
+async fn check_deferred_returns(
+    journey: &mut Journey,
+    profile: &Profile,
+    programs: &PrivateBuyPrograms,
+    change: u128,
+) -> Result<()> {
+    stage("deferred-setup")?;
+    let sale = journey.create_sale(Engine::Curve, 8, None, false).await?;
+    let (trader, _) = journey.wallet.create_new_account_public(None);
+    let collateral = journey.fixture.collateral;
+    let before = BuySnapshot::take(journey, &sale, trader).await?;
+    let cap = quote_debit(journey, &sale, profile).await? + change;
+    let holdings = prepare_holdings(journey, &sale, cap, programs).await?;
+    stage("deferred-buy")?;
+    let hash = prepare_private_buy(
+        journey,
+        &sale,
+        trader,
+        cap,
+        change,
+        holdings,
+        programs,
+        Returns::Deferred,
+    )
+    .await?
+    .send(&journey.wallet, programs)
+    .await
+    .map_err(redacted_send_error)?;
+    check_receipt(&journey.wallet, hash, true).await?;
+    let debit = before.check(journey, &sale, trader, cap).await?;
+    sync_to_inclusion(&mut journey.wallet, hash).await?;
+    stage("deferred-balances")?;
+    ensure!(private_holding(&journey.wallet, holdings.launch_return, sale.token)? == 0);
+    ensure!(private_holding(&journey.wallet, holdings.collateral_return, collateral)? == 0);
+    for (stage_name, account, definition, amount) in [
+        ("claim-output", holdings.launch_return, sale.token, OUTPUT),
+        (
+            "claim-change",
+            holdings.collateral_return,
+            collateral,
+            cap - debit,
+        ),
+    ] {
+        stage(stage_name)?;
+        let pending = journey
+            .wallet
+            .owned_pending_messages()
+            .await
+            .map_err(|_| eyre!("cannot read pending returns"))?;
+        let credit = token::Internal::IncreaseBalance { definition, amount };
+        let message = pending
+            .into_iter()
+            .find(|m| {
+                m.recipient.account_id() == account
+                    && m.body.to == token_actor(m.recipient.address())
+                    && m.body.to.account_id != account
+                    && m.body.from == token_actor(holding_address(trader, definition))
+                    && borsh::from_slice::<token::Internal>(&m.body.message)
+                        .is_ok_and(|msg| msg == credit)
+            })
+            .ok_or_else(|| eyre!("missing deferred Token credit"))?;
+        let (claim, _) = journey
+            .wallet
+            .receive_pending_message_with(
+                message,
+                vec![signed(journey.fixture.payer, NATIVE_TOKEN_PROGRAM_ID)],
+                &programs.catalog,
+                None,
+                AsyncDelivery::default(),
+            )
+            .await
+            .map_err(redacted_send_error)?;
+        check_receipt(&journey.wallet, claim, true).await?;
+        sync_to_inclusion(&mut journey.wallet, claim).await?;
+        ensure!(private_holding(&journey.wallet, account, definition)? == amount);
+        if definition == sale.token {
+            ensure!(private_holding(&journey.wallet, holdings.collateral_return, collateral)? == 0);
+        }
+    }
+    check_private_returns(
+        &mut journey.wallet,
+        holdings,
+        sale.token,
+        collateral,
+        cap - debit,
+    )
+    .await
 }
 
 async fn check_rollback(
@@ -214,7 +311,7 @@ async fn check_rollback(
         change + 1,
         holdings,
         programs,
-        true,
+        Returns::Predicted,
     )
     .await?
     .send(&journey.wallet, programs)
@@ -366,7 +463,14 @@ async fn prepare_holdings(
     })
 }
 
+enum Returns {
+    Immediate,
+    Predicted,
+    Deferred,
+}
+
 struct PreparedBuy {
+    delivery: AsyncDelivery,
     accounts: Vec<AccountMention>,
     message: MessageData,
     predictions: Option<PredictedCrossMessages>,
@@ -384,7 +488,7 @@ impl PreparedBuy {
             self.message,
             &programs.catalog,
             self.predictions,
-            promote_public([0, 1]),
+            self.delivery,
         )
         .await
     }
@@ -399,7 +503,7 @@ async fn prepare_private_buy(
     change: u128,
     holdings: PrivateHoldings,
     programs: &PrivateBuyPrograms,
-    predict: bool,
+    returns: Returns,
 ) -> Result<PreparedBuy> {
     let collateral = journey.fixture.collateral;
     let payer = journey.fixture.payer;
@@ -430,9 +534,25 @@ async fn prepare_private_buy(
             .select_program_actor_state(programs.coordinator)
             .without_authorization(),
         private_token(collateral_return),
-        private_token(launch_return).without_authorization(),
         signed(payer, NATIVE_TOKEN_PROGRAM_ID),
     ];
+    let (launch_return, collateral_return, delivery) = if matches!(returns, Returns::Deferred) {
+        let (output, mut delivery) = launchpad_client::prepare_private_return(
+            &journey.wallet,
+            launch_return.to_string().parse()?,
+            sale.token,
+        )?;
+        let (refund, change_delivery) = launchpad_client::prepare_private_return(
+            &journey.wallet,
+            collateral_return.to_string().parse()?,
+            collateral,
+        )?;
+        delivery.recoveries.extend(change_delivery.recoveries);
+        (output, refund, delivery)
+    } else {
+        accounts.push(private_token(launch_return).without_authorization());
+        (launch_return, collateral_return, promote_public([0, 1]))
+    };
     accounts.extend(buy.account_mentions());
     let request = request::PrivateCurveBuy {
         curve: buy.destination,
@@ -445,10 +565,11 @@ async fn prepare_private_buy(
         output: OUTPUT,
         change,
     };
-    let predictions = predict
+    let predictions = matches!(returns, Returns::Predicted)
         .then(|| predict_returns(&request, programs.coordinator))
         .transpose()?;
     Ok(PreparedBuy {
+        delivery,
         accounts,
         message: Program::serialize_message(&request)?,
         predictions,

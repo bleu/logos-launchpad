@@ -219,6 +219,11 @@ if $private_buy; then
         private-setup) stage='private Token holding setup and funding' ;;
         mixed-send) stage='mixed transaction submission' ;;
         verify-returns) stage='private return checks' ;;
+        deferred-setup) stage='deferred return setup' ;;
+        deferred-buy) stage='deferred buy' ;;
+        deferred-balances) stage='balance checks before collection' ;;
+        claim-output) stage='launch token claim' ;;
+        claim-change) stage='collateral change claim' ;;
         rollback-setup) stage='rollback sale setup' ;;
         rollback-send) stage='rollback transaction submission' ;;
         rollback-receipt) stage='rollback receipt checks' ;;
@@ -246,7 +251,7 @@ if $private_buy; then
   fi
   [ -f "$scratch/private-stage" ] && [ "$(< "$scratch/private-stage")" = complete ] \
     || fail 'private bonding-curve buy did not complete'
-  printf 'Private bonding-curve buy, rollback, and lost-reply recovery passed on the local node in RISC0 development mode\n'
+  printf 'Private bonding-curve buy, separate claims, rollback, and lost-reply recovery passed on the local node in RISC0 development mode\n'
 else
   run_test demonstrate_sale_journeys_on_standalone_lez -- --ignored --nocapture --test-threads=1
 fi

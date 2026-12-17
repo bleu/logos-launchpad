@@ -1,7 +1,7 @@
 use curve_core::token_custody::{TOKEN_PROGRAM_ACCOUNT_ID as TOKEN, holding_balance, token};
 use lee::AccountId;
 use lee_core::program::MessageData;
-use wallet::{AccountIdentity, AccountMention, WalletCore, WalletSequencerClient};
+use wallet::{AccountIdentity, AccountMention, AsyncDelivery, WalletCore, WalletSequencerClient};
 
 use crate::{ClientError, PrivateAccountId, Result};
 
@@ -41,4 +41,26 @@ pub fn prepare_private_holding(
         ],
         message: message.into(),
     }))
+}
+
+/// Bind a fresh public-facing address to an existing private Token holding.
+pub fn prepare_private_return(
+    wallet: &WalletCore<impl WalletSequencerClient>,
+    destination: PrivateAccountId,
+    definition: AccountId,
+) -> Result<(AccountId, AsyncDelivery)> {
+    if prepare_private_holding(wallet, destination, definition)?.is_some() {
+        return Err(ClientError::InvalidPrivateHolding);
+    }
+    let opening = rand::random();
+    let account = destination.account_id();
+    let mut mention = AccountIdentity::PrivateOwned(account)
+        .select_program_actor_state(TOKEN)
+        .without_authorization();
+    mention.address_openings.insert(opening);
+    let (_, mut delivery) = wallet
+        .async_destination(mention)
+        .map_err(|_| ClientError::PrivateTokenDestinationUnavailable)?;
+    delivery.promotions.listed_only = true;
+    Ok((account.blinded(&opening), delivery))
 }

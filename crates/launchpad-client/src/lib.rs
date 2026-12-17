@@ -84,7 +84,7 @@ pub use private_attempt::{
     PrivateAttempt, PrivateAttemptError, PrivateAttemptJournal, PrivateAttemptStatus,
     PrivateSubmission,
 };
-pub use private_holding::{PrivateHoldingSetup, prepare_private_holding};
+pub use private_holding::{PrivateHoldingSetup, prepare_private_holding, prepare_private_return};
 pub use quotes::{quote_buy, quote_buy_with_collateral, quote_lbp_trade, quote_sell};
 pub use sale_info::{
     CurvePoolObservation, CurveSaleInfo, FixedPriceSaleInfo, LbpPoolObservation, LbpSaleInfo,
