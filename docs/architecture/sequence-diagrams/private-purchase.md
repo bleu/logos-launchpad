@@ -20,8 +20,13 @@ sequenceDiagram
     SDK->>SDK: Save the attempt locally before submission
     SDK-->>CLI: Show local trade ID
     SDK->>Wallet: Request signing and submission
-    Wallet->>Buyer: Request approval for the buy and one collection attempt
+    Wallet->>Buyer: Request approval for setup, buy and one attempt per claim
     Buyer->>Wallet: Approve for this session
+    opt Missing private output holding
+        Wallet->>LEZ: Initialize the holding
+        LEZ-->>Wallet: Confirm setup before the buy
+        SDK->>SDK: Refresh quote and keep approved limits
+    end
     Wallet->>LEZ: Pay the public pool directly from a private Token holding
     LEZ->>LEZ: Check admission and limits, execute buy and create deferred messages atomically
     LEZ-->>Wallet: Trade outcome
@@ -29,13 +34,14 @@ sequenceDiagram
     alt Confirmed
         SDK-->>CLI: Report committed buy and pending collection
         opt Wallet supports collection under the same approval
-            CLI->>SDK: Attempt collection once
-            SDK->>SDK: Save the collection attempt locally
-            SDK->>Wallet: Request signing and submission of the claim
-            Wallet->>LEZ: Collect this trade's output and any change together
-            LEZ-->>Wallet: Collection outcome
-            Wallet-->>SDK: Report outcome and sync private holdings
-            SDK-->>CLI: Show collection status
+            loop Output first, then change if due and output confirmed
+                SDK->>SDK: Save this claim attempt locally
+                SDK->>Wallet: Request signing and submission
+                Wallet->>LEZ: Collect one Token message
+                LEZ-->>Wallet: Claim outcome
+                Wallet-->>SDK: Report outcome and sync private holdings
+                SDK-->>CLI: Show collection status
+            end
         end
     else Rejected
         SDK-->>CLI: Show rejection and actual fees
@@ -44,6 +50,6 @@ sequenceDiagram
     end
 ```
 
-The [approved public account](../allowlist-proof.md) only authorizes the buy. It never holds the trade assets. The wallet handles fees for both transactions. Do not switch to a public trade automatically.
+The [approved public account](../allowlist-proof.md) only authorizes the buy. It never holds the trade assets. The wallet handles fees for each transaction. Do not switch to a public trade automatically.
 
-Collection has no expiry. After an interruption, use `claim <trade-id>` with the participant's local record. Resolve any unknown claim outcome before retrying. Never repeat the buy to recover its output. See the [acceptance scenarios](../private-participation.md#acceptance-scenarios).
+Collection has no expiry. After an interruption, use `claim <trade-id>` with the participant's local record. Resolve unknown outcomes first. Request fresh approval for outstanding claims only. Never repeat the buy to recover its output. See the [acceptance scenarios](../private-participation.md#acceptance-scenarios).

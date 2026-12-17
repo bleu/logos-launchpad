@@ -66,7 +66,7 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Term | Plain-English meaning |
 | --- | --- |
 | Private route | A planned trade that pays a public pool directly from a private Token holding. See [private participation](architecture/private-participation.md). |
-| Collection | A separate transaction that consumes native LEZ deferred messages for one trade. The participant collects the output and any change together into private Token holdings. |
+| Collection | The participant collects a trade's output and any change into private Token holdings. Each deferred Token message currently needs a separate transaction. |
 | Public trade effects | Pool state and trade results visible on the public chain. The route does not make them private. |
 | ZK / zero knowledge / zkVM | A proof method that verifies a computation without exposing all inputs; a zkVM is a virtual machine that can produce such proofs. RISC Zero supplies the project's zkVM tools. |
 | Proving readiness | Evidence that an implementation can meet the proof-related requirements that apply to it. Existing documents make no such production claim. |

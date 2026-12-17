@@ -43,7 +43,7 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Sale event | Versioned public program output for a committed change. It identifies the namespace, pricing engine and pool or launch. It does not prove indexer delivery or stored history. |
 | Graduated | Final factory state after successful hook transfers and callback. It does not prove DEX liquidity. |
 | Private route | Planned direct payment from a private Token holding to a public pool. The trade fixes the amounts at execution. The participant collects them separately. Public trade effects remain visible. |
-| Collection | One participant-authorized transaction that receives one trade's output and any change together in private holdings. The CLI calls this a claim. |
+| Collection | The participant receives one trade's output and any change in private holdings. The CLI uses `claim <trade-id>` to resume pending transfers. |
 | Pricing engine | Bonding-curve, fixed-price or weighted calculation of trade amounts. Shared policies do not combine these calculations. |
 | Sale allowlist | Optional immutable buy policy. The actual trader must prove membership and control of an approved public trading account. Wallet address rotation is a privacy preference; approval permits repeat buys without a cap. |
 | Admin app | Separate Basecamp QML mini-app for namespace administration in `packages/launchpad/apps/admin/`. |

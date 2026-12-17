@@ -6,7 +6,7 @@ Status: Accepted internally. The change to the proposed public intermediary need
 
 Use direct private Token payments to public pools for exact-input and exact-output buys and both permitted sell forms in all three sale types. Keep public trading available. Never switch a private request to public trading automatically.
 
-The pool checks the participant's limits at execution. Payment, pool changes and native LEZ deferred messages commit together. Only the participant can collect. Collection receives one trade's output and any change together. It has no deadline and does not depend on the sale remaining open. Do not add a Launchpad claim registry.
+The pool checks the participant's limits at execution. Payment, pool changes and native LEZ deferred messages commit together. Only the participant can collect. Collect the output first and any change in a separate transaction. Collection has no deadline and does not depend on the sale remaining open. Do not add a Launchpad claim registry.
 
 ## Reason and limits
 
@@ -16,9 +16,11 @@ Deferring output alone does not fix exact-output buys. The debit can also change
 
 Direct payment removes the need to fund and empty a temporary public account. An [allowlisted buy](0021-modes-and-open-limits.md) still needs purchase-bound authorization from an approved public account. The account does not hold the participant's funds.
 
+The [LEZ v0.4.1 wallet](https://github.com/logos-blockchain/logos-execution-zone/blob/347821138182b9daf09b5a8472ef003d959f51b2/lez/wallet/src/lib.rs#L2526-L2534) groups only native credits. Use separate Token claims until the wallet can combine them. A custom receipt would require the pool to keep funds for pending claims. Keep that responsibility with LEZ.
+
 ## Recovery and privacy
 
-Collection needs another transaction and can cost another network fee. Tokens cannot be spent until collected. A failed collection must never cause a second purchase. The [participation contract](../architecture/private-participation.md) defines approval, recovery and the checks needed before support can be claimed.
+Each claim can cost a network fee. Tokens cannot be spent until collected. A failed collection must never cause a second purchase. The [participation contract](../architecture/private-participation.md) defines approval, recovery and the checks needed before support can be claimed.
 
 Keep proving and keys local to the participant. Amounts and timing remain visible. Removing the public intermediary does not guarantee unlinkability or shorter proving times. The [existing local check](../architecture/local-node-checks.md#private-bonding-curve-buy-check) exercises the earlier route in development mode. It does not verify direct payments or [wallet support](0029-wallet-integration.md).
 

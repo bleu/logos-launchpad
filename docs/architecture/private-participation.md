@@ -4,7 +4,7 @@ This is the planned [private route](../adr/0018-private-participation.md). The [
 
 ## Transaction contract
 
-The SDK builds two transactions. The trade pays the public pool directly from one funded private Token holding. Collection delivers the trade's output and any change to the participant. Do not use temporary public trading accounts or fall back to a public trade.
+Before the trade, initialize a missing private output holding in a separate transaction. Wait for confirmation and refresh the quote before submission. Never change the approved limits. The trade pays the public pool directly from one funded private Token holding. Collection delivers the trade's output and any change to the participant. Do not use temporary public trading accounts or fall back to a public trade.
 
 The wallet must control the input holding and the private output destination. Check the asset definitions and account types before approval. Bind the payment, pool, terms and destinations to the authorized trade. Verify that the correct pool vault receives the payment. Existing vault surplus is not evidence of payment.
 
@@ -21,7 +21,9 @@ For example, if the maximum is 10 and the gross cost is 9, return 1 to the priva
 
 ## Collection
 
-Only the participant can collect. Receive all messages for one trade in one transaction. Initialize the private output holding in that transaction if necessary. If any step fails, both output and change remain collectible. Never pay twice. Keep separate trades independent, even when several are pending for the same wallet. LEZ tracks the deferred messages. There is no Launchpad claim registry.
+Only the participant can collect. With the current wallet, a trade and its output claim take two transactions after holding setup. If an exact-output trade has change, claim it in a third transaction. Skip the change claim when the trade spends the full maximum. See [ADR 0018](../adr/0018-private-participation.md) for the wallet limit.
+
+Confirm each claim before starting the next. Stop on failure or an unknown outcome. If the output claim succeeds and the change claim fails, only the change remains due. Keep separate trades independent, even when several are pending for the same wallet. LEZ tracks the deferred messages. There is no Launchpad claim registry.
 
 Collection does not trade again. It does not check price, slippage, admission or the sale's current trading state. A pause, freeze, close, settlement or graduation must not prevent collection. There is no expiry. The participant cannot spend the output until collection succeeds.
 
@@ -33,13 +35,13 @@ Prefer an unused approved account per attempt. Keep the account reserved while t
 
 ## Approval and fees
 
-Before approval, show the quote, limits, destinations, protocol fee, public effects and the cost or uncertainty of both network fees. Explain that collection is separate. Each transaction requires funds only for its own fee. Use the LEZ wallet's fee controls, pay privately and return unused fee reserves privately. Warn if funds may be insufficient for collection. A rejected transaction can still cost a fee.
+Before approval, show the quote, limits, destinations, protocol fee, public effects and the cost or uncertainty of each network fee, including setup if needed. Explain that collection is separate. Each transaction requires funds only for its own fee. Use the LEZ wallet's fee controls, pay privately and return unused fee reserves privately. Warn if funds may be insufficient for collection. A rejected transaction can still cost a fee.
 
-One approval covers the trade and one automatic collection attempt in the same CLI session, subject to wallet authorization. If the wallet cannot authorize collection on those terms, leave it pending. Do not store approval for later use. A changed trade needs fresh approval. The [wallet integration](../adr/0029-wallet-integration.md) must enforce these boundaries.
+One approval covers any required setup, the trade and one automatic attempt per claim in the same CLI session, subject to wallet authorization. If the wallet cannot authorize collection on those terms, leave it pending. Do not store approval for later use. A changed trade needs fresh approval. The [wallet integration](../adr/0029-wallet-integration.md) must enforce these boundaries.
 
 ## Persisted progress and recovery
 
-Print a local trade ID before submission. Keep a participant-local record with separate trade and collection attempts. Save each attempt's identity, state and provider recovery reference before any call that can broadcast. Add the transaction ID when known. Match replies to the original attempt. Keep only the references needed for recovery. The record cannot authorize spending.
+Print a local trade ID before submission. Keep a participant-local record with separate attempts for setup, trade, output and change. Save each attempt's identity, state and provider recovery reference before any call that can broadcast. Add the transaction ID when known. Match replies to the original attempt. Keep only the references needed for recovery. The record cannot authorize spending.
 
 | Result | Action |
 | --- | --- |
@@ -47,10 +49,10 @@ Print a local trade ID before submission. Keep a participant-local record with s
 | Trade rejected | Refresh wallet and sale state before building a replacement. Obtain new approval. |
 | Trade confirmed | Record the purchase before attempting collection. Never repeat it to fix collection or wallet sync. |
 | Collection interrupted, rejected or unfunded | Do not retry automatically. For a confirmed buy, exit with code `0`, show `buy: confirmed` and `collection: pending`, and print `claim <trade-id>`. Disclose any unresolved submission. |
-| Participant runs `claim <trade-id>` | Check the original trade and any previous collection. If the trade succeeded and collection is still due, obtain fresh approval. Never resubmit an unresolved transaction. |
-| Collection confirmed | Sync private balances. If sync is delayed, report it separately. Do not collect again. |
+| Participant runs `claim <trade-id>` | Reconcile the original trade and each prior claim. After a confirmed trade, obtain fresh approval for only the outstanding claims. Never resubmit an unresolved transaction. |
+| Individual claim confirmed | Sync private balances. Report delayed sync separately. Never repeat this claim. |
 
-Starting the CLI does not submit a transaction. There is no claim list or batch claim. A missing local record is not permission to repeat a trade.
+Starting the CLI does not submit a transaction. Each command covers one trade. There is no claim list. A missing local record is not permission to repeat a trade.
 
 ## Privacy and responsibilities
 
@@ -63,7 +65,7 @@ Omit trader identity from private trade events. Preserve public trader identity 
 - Move the price in both directions after preparation. Check the execution amounts and reject trades outside the approved bounds. Check exact-output change and an exact spend with no change.
 - Reject unauthorized payment, incorrect vault credit, changed destinations and mismatched allowlist authorization. Check replay protection and public trading separately.
 - Force a late trade failure. Check that payment, pool state and deferred messages roll back together. Check network fees separately.
-- Fail one leg of collection. Verify both amounts remain available, then collect once after graduation. Reject duplicate collection. Keep another pending trade intact.
+- Interrupt collection after the output claim. Recover only the change after graduation. Reject duplicate collection. Keep another pending trade intact.
 - Test missing output holdings, private fee payment and refunds, insufficient collection funds, lost replies and interrupted wallet sync. Check that the CLI never repeats a confirmed buy or automatically retries collection.
 
 Record unsupported LEZ or wallet behavior as a blocker. Development-mode execution does not measure proof time or establish production readiness. See [verification boundaries](../adr/0022-verification-boundaries.md).
