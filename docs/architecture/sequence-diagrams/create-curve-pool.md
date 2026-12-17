@@ -17,7 +17,6 @@ sequenceDiagram
     Factory->>Tokens: Mint exact supply
     Factory->>Factory: Initialize creator role
     Factory->>Tokens: Split D into factory custody and creator allocation into escrow
-    Note over Factory,Tokens: R remains in mint custody
     Factory->>Pool: Prepare unfunded pool with saved policies
     Factory->>Tokens: Transfer D to pool vault
     Factory->>Pool: Activate after custody checks

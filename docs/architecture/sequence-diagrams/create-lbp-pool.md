@@ -15,7 +15,6 @@ sequenceDiagram
     Factory->>Namespace: Validate namespace binding
     Factory->>Factory: Mint exact supply and initialize creator role
     Factory->>Factory: Hold inventory and separate allocation escrow
-    Note over Factory: Keep R in mint custody outside pool inventory
     Factory->>Pool: Prepare pool, vaults and any immediate recipient ATA
     Factory->>Pool: Transfer sale inventory from factory custody
     opt Weighted sale
