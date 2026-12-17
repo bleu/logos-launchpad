@@ -474,12 +474,15 @@ impl Pool {
         if amount_out > real_out {
             return Err(SwapError::InsufficientRealOutputReserve);
         }
-        let required_effective_input =
+        let quoted_input =
             curve_math::exact_output_amount_in_ceil(virtual_in, virtual_out, self.k, amount_out)
                 .map_err(|_| SwapError::Arithmetic)?;
-        if required_effective_input == 0 {
-            return Err(SwapError::InputTooSmall);
-        }
+        let required_effective_input = match quoted_input {
+            // Only a full reserve buy can take the rounding remainder (ADR 0009).
+            0 if amount_out == real_out => 1,
+            0 => return Err(SwapError::InputTooSmall),
+            input => input,
+        };
         let rate = FeeRate::new(protocol_fee_bps).map_err(map_fee_error)?;
         let split = rate
             .gross_up(required_effective_input)
