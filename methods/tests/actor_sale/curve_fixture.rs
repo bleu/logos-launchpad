@@ -447,7 +447,11 @@ pub(super) fn curve_factory_setup_case(
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: policy.clone(),
         pause_policy: curve_core::PausePolicy::Disabled,
-        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
+        early_close_policy: if ending_policy == curve_core::EndingPolicy::Depletion {
+            curve_core::EarlyClosePolicy::CreatorControlled
+        } else {
+            curve_core::EarlyClosePolicy::Disabled
+        },
         ending_policy,
         trade_mode: u8::from(sell_fee_bps > 0),
         sell_fee_bps,

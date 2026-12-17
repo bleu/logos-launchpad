@@ -69,7 +69,11 @@ fn sale_with_pause(
         trade_mode,
         end_timestamp,
         pause_policy,
-        curve_core::EarlyClosePolicy::Disabled,
+        if end_timestamp.is_some() {
+            curve_core::EarlyClosePolicy::Disabled
+        } else {
+            curve_core::EarlyClosePolicy::CreatorControlled
+        },
     );
     fixture
 }

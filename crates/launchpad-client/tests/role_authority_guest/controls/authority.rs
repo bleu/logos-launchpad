@@ -374,7 +374,7 @@ fn namespace_freeze_and_emergency_transfer_do_not_control_another_namespace_sale
         1,
         None,
         curve_core::PausePolicy::Disabled,
-        curve_core::EarlyClosePolicy::Disabled,
+        curve_core::EarlyClosePolicy::CreatorControlled,
     );
     assert_ne!(first.pool, second.pool);
     let state = &mut second.state;

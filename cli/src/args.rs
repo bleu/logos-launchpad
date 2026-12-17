@@ -38,7 +38,10 @@ impl Cli {
                 eyre::bail!("nonzero graduation percentages require --graduation-hook-program-id");
             }
             let start = match args.engine {
-                Engine::BondingCurve => None,
+                Engine::BondingCurve => {
+                    args.sale_request().validate_curve_terms()?;
+                    None
+                }
                 Engine::Weighted => args.start_at,
                 Engine::FixedPrice => Some(args.start_now.or(args.start_at).ok_or_else(|| {
                     eyre::eyre!("fixed-price sales require --start-now or --start-at")
@@ -362,7 +365,7 @@ pub(super) struct CreateSaleArgs {
     /// Let the current creator pause and resume swaps.
     #[arg(long)]
     pausable: bool,
-    /// Let the current creator close the sale early. The sale cannot reopen.
+    /// Let the current creator close the sale permanently. Required for bonding-curve sales without an end.
     #[arg(long)]
     allow_early_close: bool,
     /// Saved adapter deployment address.

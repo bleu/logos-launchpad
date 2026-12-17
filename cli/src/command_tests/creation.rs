@@ -29,6 +29,7 @@ fn create_sale_args(path: &Path, creator: AccountId, root: Option<&str>) -> Vec<
             &engine,
             "--engine",
             "bonding-curve",
+            "--allow-early-close",
             "--trade-mode",
             "buy-and-sell",
             "--name",
@@ -50,6 +51,53 @@ fn create_sale_args(path: &Path, creator: AccountId, root: Option<&str>) -> Vec<
         args.extend(["--allowlist-root".into(), root.into()]);
     }
     args
+}
+
+#[test]
+fn curve_creation_rejects_invalid_terms_before_wallet_access() {
+    let mut args = create_sale_args(Path::new("unused.elf"), id(8), None);
+    args.retain(|arg| arg != "--allow-early-close");
+    let cli = Cli::try_parse_from(&args).unwrap();
+    let error = cli.validate_route().unwrap_err().to_string();
+    assert!(error.contains("end timestamp") && error.contains("close the sale early"));
+
+    args.push("--allow-early-close".into());
+    for (limit, valid) in [("19", false), ("20", true)] {
+        let mut capped = args.clone();
+        capped.extend(["--per-block-token-limit".into(), limit.into()]);
+        assert_eq!(
+            Cli::try_parse_from(capped)
+                .unwrap()
+                .validate_route()
+                .is_ok(),
+            valid
+        );
+    }
+}
+
+#[test]
+fn curve_creation_reports_minimum_amounts_for_the_selected_reserves() {
+    for (flag, message) in [
+        (
+            "--sale-reserve",
+            "increase the sale allocation to at least 20",
+        ),
+        ("--per-block-token-limit", "raise it to at least 20"),
+    ] {
+        let mut args = create_sale_args(Path::new("unused.elf"), id(8), None);
+        if let Some(index) = args.iter().position(|arg| arg == flag) {
+            args[index + 1] = "19".into();
+        } else {
+            args.extend([flag.into(), "19".into()]);
+        }
+        let cli = Cli::try_parse_from(args).unwrap();
+        assert!(
+            cli.validate_route()
+                .unwrap_err()
+                .to_string()
+                .contains(message)
+        );
+    }
 }
 
 #[test]

@@ -44,6 +44,17 @@ pub struct CreateSaleRequest {
 }
 
 impl CreateSaleRequest {
+    pub fn validate_curve_terms(&self) -> std::result::Result<(), factory_core::CreateError> {
+        factory_core::validate_curve_creation(
+            self.sale_reserve,
+            self.virtual_token_reserve,
+            self.virtual_collateral_reserve,
+            self.per_block_token_limit,
+            self.end_timestamp,
+            self.early_close_policy,
+        )
+    }
+
     pub fn total_supply(&self) -> Result<u128> {
         factory_core::total_supply(
             self.sale_reserve,
@@ -166,16 +177,10 @@ pub fn build_create_sale_invocation(
     request: CreateSaleRequest,
 ) -> Result<PublicInvocation<FactoryInstruction>> {
     request.total_supply()?;
-    if request.per_block_token_limit == Some(0)
-        || !(1..=token_custody::token::MAX_NAME_LEN).contains(&request.name.len())
-    {
+    if !(1..=token_custody::token::MAX_NAME_LEN).contains(&request.name.len()) {
         return Err(factory_core::Error::InvalidTerms.into());
     }
-    factory_core::validate_curve_parameters(
-        request.sale_reserve,
-        request.virtual_token_reserve,
-        request.virtual_collateral_reserve,
-    )?;
+    request.validate_curve_terms()?;
     factory_core::validate_curve_policies(request.ending_policy, request.end_timestamp)?;
     factory_core::validate_curve_expiry(request.end_timestamp, request.now)?;
     curve_core::SellFeeRate::new(request.sell_fee_bps)

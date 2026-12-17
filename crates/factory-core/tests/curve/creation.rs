@@ -1,6 +1,52 @@
 use super::*;
 
 #[test]
+fn curve_creation_requires_more_than_one_collateral_unit_for_the_sale_allocation() {
+    for (sale, error) in [(90, Some(Error::InvalidTerms)), (91, None)] {
+        let mut input = creation();
+        let mut message: Message = borsh::from_slice(&input.message).unwrap();
+        let Message::CreateFactoryPool {
+            sale_reserve,
+            virtual_collateral_reserve,
+            ..
+        } = &mut message
+        else {
+            unreachable!()
+        };
+        *sale_reserve = sale;
+        *virtual_collateral_reserve = 10;
+        input.message = borsh::to_vec(&message).unwrap();
+        assert_eq!(handle(&input).err(), error);
+    }
+}
+
+#[test]
+fn curve_creation_rounds_the_minimum_block_limit_up() {
+    for (limit, error) in [
+        (Some(100), Some(Error::InvalidTerms)),
+        (Some(101), None),
+        (None, None),
+    ] {
+        let mut input = creation();
+        let mut message: Message = borsh::from_slice(&input.message).unwrap();
+        let Message::CreateFactoryPool {
+            virtual_token_reserve,
+            virtual_collateral_reserve,
+            per_block_token_limit,
+            ..
+        } = &mut message
+        else {
+            unreachable!()
+        };
+        *virtual_token_reserve = 1001;
+        *virtual_collateral_reserve = 10;
+        *per_block_token_limit = limit;
+        input.message = borsh::to_vec(&message).unwrap();
+        assert_eq!(handle(&input).err(), error);
+    }
+}
+
+#[test]
 fn curve_creation_rejects_policy_for_another_pool() {
     let mut input = creation();
     let mut message: Message = borsh::from_slice(&input.message).unwrap();
@@ -360,9 +406,8 @@ fn curve_creation_checks_the_ending_matrix_before_reads() {
             input.message = borsh::to_vec(&command).unwrap();
             let result = handle(&input);
             let valid = match ending {
-                EndingPolicy::Manual => false,
+                EndingPolicy::Manual | EndingPolicy::Depletion => false,
                 EndingPolicy::Scheduled | EndingPolicy::Either => end.is_some(),
-                EndingPolicy::Depletion => end.is_none(),
             };
             if valid {
                 let state =
@@ -442,11 +487,15 @@ fn curve_setup_keeps_each_selected_ending_and_its_depletion_side() {
             Some(400)
         };
         if let Message::CreateFactoryPool {
+            early_close_policy,
             ending_policy,
             end_timestamp,
             ..
         } = &mut command
         {
+            if end.is_none() {
+                *early_close_policy = EarlyClosePolicy::CreatorControlled;
+            }
             *ending_policy = ending;
             *end_timestamp = end;
         }

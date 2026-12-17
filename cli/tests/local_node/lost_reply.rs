@@ -83,6 +83,7 @@ impl Journey {
             &CREATOR_ALLOCATION.to_string(),
             "--ending-policy",
             "depletion",
+            "--allow-early-close",
             "--virtual-token-reserve",
             "2000",
             "--virtual-collateral-reserve",

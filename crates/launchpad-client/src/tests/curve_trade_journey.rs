@@ -154,9 +154,9 @@ async fn curve_quotes_disclose_opt_in_and_reject_an_exercised_early_close() {
     use curve_core::{EarlyCloseControl, EarlyClosePolicy};
 
     let mut transport = trade_fixture();
-    let (mut state, mut pool) = trade_state();
+    let (state, mut pool) = trade_state();
     let buy = Trade::BuyExactOutput { tokens: 100 };
-    state.early_close_policy = EarlyClosePolicy::CreatorControlled;
+    pool.early_close = EarlyCloseControl::Disabled;
     save_trade_state(&mut transport, &state, &pool);
     assert!(matches!(
         trade_client(&transport).quote(pool_address(), buy).await,

@@ -485,13 +485,16 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
         launchpad_client::EarlyClosePolicy::Disabled
     );
     for (options, expected) in [
-        (vec![], launchpad_client::EndingPolicy::Depletion),
+        (
+            vec!["--allow-early-close"],
+            launchpad_client::EndingPolicy::Depletion,
+        ),
         (
             vec!["--end-timestamp", "100"],
             launchpad_client::EndingPolicy::Either,
         ),
         (
-            vec!["--ending-policy", "depletion"],
+            vec!["--ending-policy", "depletion", "--allow-early-close"],
             launchpad_client::EndingPolicy::Depletion,
         ),
         (
@@ -538,6 +541,7 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
         args.sale_request().early_close_policy,
         launchpad_client::EarlyClosePolicy::CreatorControlled
     );
+    arguments.push("--allow-early-close");
     for flag in ["--graduation-launch-bps", "--graduation-collateral-bps"] {
         for value in ["0", "10000"] {
             let mut selected = arguments.clone();

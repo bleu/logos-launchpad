@@ -18,6 +18,7 @@ fn creation_arguments(file: &Path) -> Vec<String> {
         "create-sale",
         "--engine",
         "bonding-curve",
+        "--allow-early-close",
         "--trade-mode",
         "buy-only",
         "--name",

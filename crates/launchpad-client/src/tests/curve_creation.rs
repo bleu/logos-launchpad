@@ -250,6 +250,43 @@ fn factory_creation_admits_derived_launch_accounts_and_canonical_holdings() {
 }
 
 #[test]
+fn curve_creation_reports_invalid_sale_terms_before_submission() {
+    use factory_core::CreateError::{
+        BlockTokenLimitTooLow, MissingEndOrEarlyClose, SaleCostsOneCollateralUnit,
+    };
+    for (sale_reserve, limit, end, error) in [
+        (
+            90,
+            None,
+            Some(400),
+            SaleCostsOneCollateralUnit { minimum: 91 },
+        ),
+        (
+            800,
+            Some(99),
+            Some(400),
+            BlockTokenLimitTooLow { minimum: 100 },
+        ),
+        (800, None, None, MissingEndOrEarlyClose),
+    ] {
+        let mut request = creation();
+        request.virtual_token_reserve = 1_000;
+        request.virtual_collateral_reserve = 10;
+        request.sale_reserve = sale_reserve;
+        request.per_block_token_limit = limit;
+        request.early_close_policy = curve_core::EarlyClosePolicy::Disabled;
+        request.end_timestamp = end;
+        if end.is_some() {
+            request.ending_policy = curve_core::EndingPolicy::Either;
+        }
+        assert!(matches!(
+            build_create_sale_invocation(sale(), AccountId::new([9; 32]), request),
+            Err(ClientError::FactoryParameters(reason)) if reason == error
+        ));
+    }
+}
+
+#[test]
 fn factory_launch_rejects_a_virtual_token_reserve_at_the_sale_target() {
     let mut request = creation();
     request.virtual_token_reserve = request.sale_reserve;
@@ -430,6 +467,8 @@ fn creation_binds_the_early_close_policy_to_the_saved_sale() {
     let sale = sale();
     let creator = AccountId::new([9; 32]);
     let mut request = creation();
+    request.ending_policy = curve_core::EndingPolicy::Either;
+    request.end_timestamp = Some(400);
     for policy in [Disabled, CreatorControlled] {
         request.early_close_policy = policy;
         let call = build_create_sale_invocation(sale, creator, request.clone()).unwrap();
@@ -438,6 +477,9 @@ fn creation_binds_the_early_close_policy_to_the_saved_sale() {
         );
     }
     let mut state = valid_factory_state(sale);
+    state.ending_policy = request.ending_policy;
+    state.end_timestamp = request.end_timestamp;
+    state.early_close_policy = Disabled;
     assert!(matches!(
         next_creation_invocation(sale, creator, request.clone(), Some(&state)),
         Err(ClientError::LaunchParametersMismatch)
