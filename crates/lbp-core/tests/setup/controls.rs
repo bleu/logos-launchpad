@@ -232,35 +232,30 @@ fn fixed_completed_progress_blocks_controls_and_both_buy_forms() {
     use lbp_core::SettlementProgress;
     let (input, mut state) = funded();
     state.trade_control = lbp_core::TradeControl::new(lbp_core::PausePolicy::AuthorityControlled);
-    for progress in [
-        SettlementProgress::ManualComplete,
-        SettlementProgress::Graduated,
+    state.settlement_progress = SettlementProgress::ManualComplete;
+    assert_eq!(
+        control(&input, &state, false).err(),
+        Some(lbp_core::Error::Closed)
+    );
+    for message in [
+        exact_in(5),
+        Message::BuyExactOutput {
+            membership: None,
+            amount_out: 3,
+            max_amount_in: 6,
+            now: 100,
+        },
     ] {
-        state.settlement_progress = progress;
         assert_eq!(
-            control(&input, &state, false).err(),
+            operation(
+                &input,
+                &state,
+                message,
+                config(100, id(43), false),
+                [0, 800, 100]
+            )
+            .err(),
             Some(lbp_core::Error::Closed)
         );
-        for message in [
-            exact_in(5),
-            Message::BuyExactOutput {
-                membership: None,
-                amount_out: 3,
-                max_amount_in: 6,
-                now: 100,
-            },
-        ] {
-            assert_eq!(
-                operation(
-                    &input,
-                    &state,
-                    message,
-                    config(100, id(43), false),
-                    [0, 800, 100]
-                )
-                .err(),
-                Some(lbp_core::Error::Closed)
-            );
-        }
     }
 }

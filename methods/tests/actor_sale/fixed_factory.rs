@@ -82,25 +82,7 @@ pub(super) fn fixed_factory_env_with_policy(
     release: factory_core::CreatorAllocationRelease,
     pause_policy: curve_core::PausePolicy,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_hook(end, release, pause_policy, None)
-}
-
-pub(super) fn fixed_factory_env_with_ending(
-    end: Option<u64>,
-    release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
-    ending_policy: lbp_core::EndingPolicy,
-) -> FixedFactoryEnv {
-    fixed_factory_env_with_options(end, release, pause_policy, ending_policy, None)
-}
-
-fn fixed_factory_env_with_hook(
-    end: Option<u64>,
-    release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
-) -> FixedFactoryEnv {
-    fixed_factory_env_with_options(
+    fixed_factory_env_with_ending(
         end,
         release,
         pause_policy,
@@ -109,23 +91,20 @@ fn fixed_factory_env_with_hook(
         } else {
             lbp_core::EndingPolicy::Depletion
         },
-        graduation_hook,
     )
 }
 
-fn fixed_factory_env_with_options(
+pub(super) fn fixed_factory_env_with_ending(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
 ) -> FixedFactoryEnv {
     fixed_factory_env_with_trade_mode(
         end,
         release,
         pause_policy,
         ending_policy,
-        graduation_hook,
         lbp_core::TradeMode::BuyOnly,
     )
 }
@@ -135,18 +114,9 @@ pub(super) fn fixed_factory_env_with_trade_mode(
     release: factory_core::CreatorAllocationRelease,
     pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_sell_fee(
-        end,
-        release,
-        pause_policy,
-        ending_policy,
-        graduation_hook,
-        trade_mode,
-        0,
-    )
+    fixed_factory_env_with_sell_fee(end, release, pause_policy, ending_policy, trade_mode, 0)
 }
 
 pub(super) fn fixed_factory_env_with_sell_fee(
@@ -154,59 +124,27 @@ pub(super) fn fixed_factory_env_with_sell_fee(
     release: factory_core::CreatorAllocationRelease,
     pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
     sell_fee_bps: u16,
 ) -> FixedFactoryEnv {
-    let policy = test_graduation_policy(graduation_hook.is_some());
-    fixed_factory_env_with_sell_fee_and_policy(
+    fixed_factory_env_with_early_close(
         end,
         release,
         pause_policy,
         ending_policy,
-        graduation_hook,
         trade_mode,
         sell_fee_bps,
-        policy,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn fixed_factory_env_with_sell_fee_and_policy(
-    end: Option<u64>,
-    release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
-    ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
-    trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
-    graduation_policy: factory_core::GraduationPolicy,
-) -> FixedFactoryEnv {
-    fixed_factory_env_with_reserve(
-        end,
-        release,
-        pause_policy,
-        ending_policy,
-        graduation_hook,
-        trade_mode,
-        sell_fee_bps,
-        graduation_policy,
-        0,
         curve_core::EarlyClosePolicy::Disabled,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn fixed_factory_env_with_reserve(
+pub(super) fn fixed_factory_env_with_early_close(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
     sell_fee_bps: u16,
-    graduation_policy: factory_core::GraduationPolicy,
-    graduation_reserve: u128,
     early_close_policy: curve_core::EarlyClosePolicy,
 ) -> FixedFactoryEnv {
     let key = PublicAccountSecret::new([23; 32]);
@@ -295,13 +233,10 @@ pub(super) fn fixed_factory_env_with_reserve(
                 ending_policy,
                 trade_mode,
                 sell_fee_bps,
-                graduation_policy,
-                graduation_hook,
                 namespace: NAMESPACE,
                 launch_salt: salt,
                 name: "Fixed".into(),
                 uri: "https://example.test/fixed".into(),
-                graduation_reserve,
                 sale_inventory: 800,
                 creator_allocation: 200,
                 price: lbp_core::FixedPrice {
@@ -358,7 +293,8 @@ pub(super) fn fixed_factory_env_with_reserve(
     assert_eq!(sale.recorded_collateral, 0);
     assert_eq!(balance(&state, pool, COLLATERAL), 0);
     assert_eq!(balance(&state, pool, launch), 800);
-    assert_eq!(balance(&state, mint, launch), graduation_reserve);
+    assert_eq!(balance(&state, mint, launch), 0);
+    assert_eq!(token_supply(&state, launch), 1_000);
     let released = release == factory_core::CreatorAllocationRelease::AfterSetup;
     if released {
         assert_eq!(balance(&state, creator, launch), 200);

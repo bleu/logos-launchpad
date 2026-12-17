@@ -1,23 +1,15 @@
 use std::io::Write;
 
 use eyre::Result;
-use launchpad_client::{
-    BuyPolicy, CreateSaleRequest, CreatorHandoverAction, FactorySale, LbpCreateRequest,
-    PublicWriteWallet, SaleSelection,
-};
+use launchpad_client::{CreatorHandoverAction, LbpCreateRequest, PublicWriteWallet, SaleSelection};
 use wallet::WalletSequencerClient;
 
 use super::{
     allowlist::creation_policy,
-    args::{CollectFeesArgs, CreateSaleArgs, CreatorHandoverArgs, GraduationArgs, SaleCreatorArgs},
-    current_time,
-    distribution::read_distribution_configuration,
-    load_deployment,
+    args::{CollectFeesArgs, CreateSaleArgs, CreatorHandoverArgs, SaleCreatorArgs},
+    current_time, load_deployment,
     write_result::{WriteSuccess, sale_addresses},
 };
-
-#[cfg(test)]
-mod distribution_tests;
 
 impl CreateSaleArgs {
     fn sale_selection(&self, namespace: lee::AccountId) -> Result<SaleSelection> {
@@ -29,36 +21,6 @@ impl CreateSaleArgs {
             self.engine_program_account,
             self.namespace_program_account,
         )
-    }
-
-    fn prepared_sale_request(
-        &self,
-        sale: FactorySale,
-        buy_policy: BuyPolicy,
-    ) -> Result<CreateSaleRequest> {
-        let mut request = self.sale_request();
-        request.buy_policy = buy_policy;
-        request.total_supply()?;
-        request.graduation_hook = self.prepared_graduation_hook(sale.namespace)?;
-        Ok(request)
-    }
-
-    pub(super) fn prepared_graduation_hook(
-        &self,
-        namespace: lee::AccountId,
-    ) -> Result<Option<launchpad_client::GraduationHook>> {
-        let Some(file) = &self.distribution_configuration else {
-            return Ok(self.raw_graduation_hook());
-        };
-        let configuration = read_distribution_configuration(file)?;
-        Ok(Some(launchpad_client::distribution::hook(
-            &configuration,
-            self.graduation_hook_program_id
-                .ok_or_else(|| eyre::eyre!("distribution requires --graduation-hook-program-id"))?,
-            self.factory_program_account,
-            namespace,
-            self.launch.launch_salt,
-        )?))
     }
 }
 
@@ -78,7 +40,9 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
     )?;
     let (receipt, stage) = match selection {
         SaleSelection::BondingCurve(sale) => {
-            let request = args.prepared_sale_request(sale, buy_policy)?;
+            let mut request = args.sale_request();
+            request.buy_policy = buy_policy;
+            request.total_supply()?;
             let factory = load_deployment(&args.factory_program_path, sale.factory_program_id)?;
             let wallet = open_wallet()?;
             let receipt = launchpad_client::FactorySession::new(&wallet, &factory, args.creator)
@@ -93,7 +57,7 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
                     args.fixed_price_request(sale, creator, buy_policy)?,
                 ),
                 SaleSelection::Weighted(_) => {
-                    LbpCreateRequest::Weighted(args.weighted_request(sale, creator, buy_policy)?)
+                    LbpCreateRequest::Weighted(args.weighted_request(sale, creator, buy_policy))
                 }
                 SaleSelection::BondingCurve(_) => unreachable!(),
             };
@@ -181,30 +145,6 @@ pub(super) async fn withdraw_factory_proceeds<C: WalletSequencerClient>(
     )
     .await?;
     Ok(WriteSuccess::lifecycle(receipt, salt))
-}
-
-pub(super) async fn graduate<C: WalletSequencerClient>(
-    namespace: lee::AccountId,
-    args: GraduationArgs,
-    open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
-) -> Result<WriteSuccess> {
-    let sale = args.sale;
-    let factory = load_deployment(&sale.factory_program_path, sale.factory_program_account)?;
-    let wallet = open_wallet()?;
-    let salt = sale.launch.launch_salt;
-    let receipt = launchpad_client::graduate(
-        &wallet,
-        &factory,
-        launchpad_client::GraduationRequest {
-            namespace,
-            launch_salt: salt,
-            creator_hint: args.creator_hint,
-            fee_payer: args.fee_payer,
-            distribution: args.distribution,
-        },
-    )
-    .await?;
-    Ok(WriteSuccess::graduation(receipt, salt))
 }
 
 pub(super) async fn claim_creator_allocation<C: WalletSequencerClient>(

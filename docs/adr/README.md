@@ -23,7 +23,7 @@ Read [CONTEXT.md](../../CONTEXT.md) for terms. See the [workspace guide](../arch
 | [0017](0017-quotes-and-slippage.md) | Quotes and slippage | Accepted |
 | [0018](0018-private-participation.md) | Atomic private route and recovery | Accepted design; private execution pending |
 | [0019](0019-product-packages.md) | Two QML apps and shared core | Accepted design; packaging unverified |
-| [0020](0020-settlement-and-graduation.md) | Manual settlement by the current creator | Accepted; removal of graduation pending; Logos review pending |
+| [0020](0020-settlement-and-graduation.md) | Manual settlement by the current creator | Accepted; Logos review pending |
 | [0021](0021-modes-and-open-limits.md) | Trade modes, allowlists and allocation ceiling | Public admission and optional per-block ceilings implemented; wallet/private route pending; allowlist and curve ceiling departures need Logos review |
 | [0022](0022-verification-boundaries.md) | Verification boundaries | Accepted |
 | [0025](0025-sale-closing.md) | Ending and payout eligibility | Implemented; early weighted settlement and deferral of the curve expiry minimum need Logos review |
@@ -32,8 +32,8 @@ Read [CONTEXT.md](../../CONTEXT.md) for terms. See the [workspace guide](../arch
 | [0028](0028-token-custody-and-freeze.md) | Custody and emergency freeze | Accepted; platform limits remain |
 | [0029](0029-wallet-integration.md) | Wallet Provider SDK | Accepted; LP-0021 integration pending |
 | [0030](0030-lbp-pricing-collateral.md) | Weighted pricing collateral invariant | Accepted; fee departures need Logos review |
-| [0031](0031-shared-launch-factory.md) | Shared factory and policy boundaries | Accepted; supply and settlement changes pending |
-| [0032](0032-fixed-price-lbp-setup.md) | Fixed-price setup and funding | Accepted; supply changes pending |
+| [0031](0031-shared-launch-factory.md) | Shared factory and policy boundaries | Accepted |
+| [0032](0032-fixed-price-lbp-setup.md) | Fixed-price setup and funding | Accepted |
 | [0033](0033-fixed-price-lbp-recorded-collateral.md) | Fixed-price recorded collateral invariant | Accepted; implemented |
 | [0034](0034-lez-v04-migration.md) | Actor target and temporary compatibility | Accepted; readiness gaps remain |
 

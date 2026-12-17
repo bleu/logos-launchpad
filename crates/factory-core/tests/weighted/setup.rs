@@ -384,10 +384,8 @@ fn weighted_created_event_names_the_launch_and_original_seed_once() {
                 creator_role: *state.creator_role_id.value(),
                 token_definition: *state.token_definition_id.value(),
                 collateral_definition: *state.collateral_definition_id.value(),
-                graduation_reserve: state.graduation_reserve,
                 sale_inventory: 800,
                 creator_allocation: 200,
-                graduation_policy: state.graduation_policy,
                 collateral_seed: 100,
                 start_timestamp: Some(150),
                 end_timestamp: Some(300),
@@ -479,44 +477,5 @@ fn weighted_sell_fee_survives_setup_and_rejects_substitution() {
                 assert_eq!(complete.creation_stage, LbpCreationStage::Complete);
             }
         }
-    }
-}
-
-#[test]
-fn weighted_funding_rejects_either_substituted_graduation_percentage() {
-    let mut terms = inputs();
-    terms.graduation_hook = Some(factory_core::GraduationHook {
-        program_id: id(9),
-        configuration: vec![],
-    });
-    terms.graduation_policy = factory_core::GraduationPolicy {
-        launch_bps: 2500,
-        collateral_bps: 6000,
-    };
-    let (_, prepared, bytes, setup) = prepared_with_terms(terms.clone());
-    let state = LbpLaunchState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
-    let pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
-    assert_eq!(pool.graduation_policy, terms.graduation_policy);
-    for launch in [true, false] {
-        let mut changed = pool.clone();
-        if launch {
-            changed.graduation_policy.launch_bps += 1;
-        } else {
-            changed.graduation_policy.collateral_bps += 1;
-        }
-        assert_eq!(
-            advance(
-                &setup,
-                &prepared,
-                vec![
-                    borsh::to_vec(&changed).unwrap(),
-                    holding(state.token_definition_id, 0),
-                    holding(state.collateral_definition_id, 0),
-                    holding(state.collateral_definition_id, 100)
-                ]
-            )
-            .err(),
-            Some(Error::InvalidCustody)
-        );
     }
 }

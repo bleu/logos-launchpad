@@ -1,5 +1,5 @@
 use clap::Parser;
-use factory_core::{GraduationPolicy, TradeMode};
+use factory_core::TradeMode;
 use launchpad_client::{
     BuyPolicy, EndingPolicy, PausePolicy, PoolProgram, PublicWriteWallet, TrustedDeployment,
 };
@@ -145,10 +145,8 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
             ending,
             TradeMode::BuyOnly,
             0_u16,
-            None::<factory_core::GraduationHook>,
-            GraduationPolicy::default(),
             format,
-            9_u16,
+            10_u16,
         ),
         (
             factory_core::compute_creator_role_pda(namespace, factory_program, SALT),
@@ -166,7 +164,6 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
             id(5),
             lbp_program,
             800_u128,
-            0_u128,
             200_u128,
             1_000_u128,
             price,

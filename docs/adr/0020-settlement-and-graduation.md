@@ -1,6 +1,6 @@
 # ADR 0020: Manual settlement by the current creator
 
-Status: Accepted internally; removal of graduation and its reserve is pending in code. To be reviewed by Logos team.
+Status: Accepted internally. To be reviewed by Logos team.
 
 ## Decision
 

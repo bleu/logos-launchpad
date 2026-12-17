@@ -1,6 +1,6 @@
 # ADR 0031: Shared launch setup and reusable pool policies
 
-Status: Accepted; supply and settlement changes pending; private routes and readiness pending.
+Status: Accepted; private routes and readiness pending.
 
 ## Decision
 

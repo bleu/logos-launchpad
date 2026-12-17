@@ -174,7 +174,7 @@ fn weighted_settlement_failures_roll_back_all_effects_and_retry_once() {
             )
             .unwrap();
             if attempt == 0 {
-                assert_lbp_settlement_events(&events, pool, &sale, creator, TREASURY, None);
+                assert_lbp_settlement_events(&events, pool, &sale, creator, TREASURY);
             } else {
                 assert!(events.is_empty(), "settlement retry emitted an event");
             }
@@ -509,7 +509,7 @@ fn fixed_settlement_token_faults_restore_full_runtime_then_repair_and_pay_once()
                     );
                     assert!(sale_event_kinds(&events, LBP, pool_subject(env.pool)).is_empty());
                 } else {
-                    assert_lbp_settlement_events(&events, env.pool, &sale, creator, TREASURY, None);
+                    assert_lbp_settlement_events(&events, env.pool, &sale, creator, TREASURY);
                 }
             } else {
                 assert!(events.is_empty(), "payout retry emitted an event");
@@ -791,4 +791,182 @@ fn weighted_seed_only_settlement_completes_manual_route_and_retries_keep_the_end
         assert_eq!(token_supply(&state, launch), supply);
     }
     reject_payout_roles(state, factory, pool, launch, &actors, salt, true);
+}
+
+#[test]
+fn signed_curve_manual_settlement_pays_both_assets_and_keeps_the_unsold_snapshot() {
+    let mut env = curve_factory_env_with_fee([24; 32], 0, curve_core::EarlyClosePolicy::Disabled);
+    let creator = env.creator();
+    let tokens = balance(&env.state, creator, env.launch);
+    let collateral = balance(&env.state, creator, COLLATERAL);
+    for _ in 0..2 {
+        env.execute(lbp_manual_message(false, creator), 300_000)
+            .unwrap();
+    }
+    assert_eq!(
+        saved_curve_factory(&env).settlement_stage,
+        factory_core::SettlementStage::Withdrawn {
+            unsold: 3_000,
+            collateral_due: 112
+        }
+    );
+    env.execute(lbp_manual_message(false, creator), 300_000)
+        .unwrap();
+    assert_eq!(
+        saved_curve_factory(&env).settlement_stage,
+        factory_core::SettlementStage::Complete
+    );
+    reject_factory(
+        &mut env,
+        lbp_manual_message(false, creator),
+        300_000,
+        "AlreadySettled",
+    );
+    assert_eq!(balance(&env.state, creator, env.launch), tokens + 3_000);
+    assert_eq!(balance(&env.state, creator, COLLATERAL), collateral + 112);
+    assert_eq!(token_supply(&env.state, env.launch), 4_200);
+}
+
+#[test]
+fn creator_cannot_bypass_the_factory_to_settle_the_pool() {
+    for weighted in [false, true] {
+        let mut env = lbp_manual_env(weighted, true);
+        let creator = env.creator();
+        for instruction in [
+            lbp_core::Message::Settle { creator },
+            lbp_core::Message::FinalizeSettlement {
+                receipt_hash: [0; 32],
+            },
+        ] {
+            let before = env.state.clone();
+            let result = fixed_execute_at(&mut env.state, env.pool, &env.key, instruction, 300_000);
+            assert!(
+                matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Unauthorized")),
+                "{result:?}"
+            );
+            assert!(env.state == before);
+        }
+    }
+}
+
+#[test]
+fn factory_rejects_a_pool_that_already_recorded_settlement() {
+    for weighted in [false, true] {
+        let mut env = lbp_manual_env(weighted, true);
+        let creator = env.creator();
+        let mut pool = fixed_pool(&env.state, env.pool);
+        pool.settlement_progress = lbp_core::SettlementProgress::ManualComplete;
+        pool.recorded_collateral = 0;
+        pool.accrued_fees = 0;
+        env.state = env.state.with_public_accounts([account(
+            Actor::new(env.pool, LBP),
+            borsh::to_vec(&pool).unwrap(),
+        )]);
+        reject_factory(
+            &mut env,
+            lbp_manual_message(weighted, creator),
+            300_000,
+            "InvalidState",
+        );
+    }
+}
+
+fn change_creator_role(
+    env: &mut FixedFactoryEnv,
+    key: &PublicAccountSecret,
+    instruction: lez_compat_core::authority::Message,
+) {
+    let signer = public_account_id(key);
+    let receiver = Actor::new(signer, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID);
+    let message = Message::try_new(
+        receiver,
+        declarations(env.actors.iter().copied(), &[receiver]),
+        BTreeMap::from([(signer, env.state.get_account_by_id(signer).nonce)]),
+        instruction,
+    )
+    .unwrap();
+    let witnesses = test_witnesses(&message, &[key]);
+    env.state
+        .transition_from_public_transaction(&PublicTransaction::new(message, witnesses), 1, 300_000)
+        .unwrap();
+}
+
+#[test]
+fn settlement_pays_the_current_creator_before_and_after_acceptance() {
+    use lez_compat_core::authority;
+    for engine in [
+        PricingEngineV1::FixedPrice,
+        PricingEngineV1::Weighted,
+        PricingEngineV1::Curve,
+    ] {
+        let weighted = engine == PricingEngineV1::Weighted;
+        let mut env = if engine == PricingEngineV1::Curve {
+            curve_factory_env_with_fee([24; 32], 0, curve_core::EarlyClosePolicy::Disabled)
+        } else {
+            lbp_manual_env(weighted, true)
+        };
+        let old_creator = env.creator();
+        let old_key = PublicAccountSecret::new([23; 32]);
+        let next_key = PublicAccountSecret::new([95; 32]);
+        let next_creator = public_account_id(&next_key);
+        let settle = lbp_manual_message(weighted, old_creator);
+        let (role, unsold, proceeds) = if engine == PricingEngineV1::Curve {
+            for _ in 0..2 {
+                env.execute(settle.clone(), 300_000).unwrap();
+            }
+            (saved_curve_factory(&env).creator_role_id, 3_000, 112)
+        } else {
+            let pool = fixed_pool(&env.state, env.pool);
+            (
+                lbp_launch(&env).creator_role_id,
+                pool.remaining_inventory,
+                pool.recorded_collateral,
+            )
+        };
+        env.actors.extend([
+            Actor::new(next_creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            Actor::new(next_creator, FACTORY),
+            ata_actor(next_creator),
+            holding(next_creator, COLLATERAL),
+            holding(next_creator, env.launch),
+        ]);
+        change_creator_role(
+            &mut env,
+            &old_key,
+            authority::Message::Nominate {
+                role,
+                next: next_creator,
+            },
+        );
+        let old_tokens = balance(&env.state, old_creator, env.launch);
+        let old_collateral = balance(&env.state, old_creator, COLLATERAL);
+        let pending = env.state.clone();
+        env.execute(settle.clone(), 300_000).unwrap();
+        assert_eq!(
+            balance(&env.state, old_creator, env.launch),
+            old_tokens + unsold
+        );
+        assert_eq!(
+            balance(&env.state, old_creator, COLLATERAL),
+            old_collateral + proceeds
+        );
+
+        env.state = pending;
+        change_creator_role(
+            &mut env,
+            &next_key,
+            authority::Message::Accept {
+                role,
+                pda_seed: None,
+            },
+        );
+        reject_factory(&mut env, settle, 300_000, "Unauthorized");
+        env.key = next_key;
+        env.execute(lbp_manual_message(weighted, next_creator), 300_000)
+            .unwrap();
+        assert_eq!(balance(&env.state, old_creator, env.launch), old_tokens);
+        assert_eq!(balance(&env.state, old_creator, COLLATERAL), old_collateral);
+        assert_eq!(balance(&env.state, next_creator, env.launch), unsold);
+        assert_eq!(balance(&env.state, next_creator, COLLATERAL), proceeds);
+    }
 }

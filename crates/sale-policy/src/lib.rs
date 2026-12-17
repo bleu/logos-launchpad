@@ -8,10 +8,7 @@ mod settlement;
 pub use controls::{
     EarlyCloseControl, EarlyCloseError, EarlyClosePolicy, PauseError, PausePolicy, TradeControl,
 };
-pub use settlement::{
-    GraduationPolicy, SettlementAmounts, SettlementError, SettlementPayouts, SettlementProgress,
-    SettlementRoute,
-};
+pub use settlement::{SettlementAmounts, SettlementError, SettlementProgress};
 mod terms;
 pub use terms::{
     EndingDecision, EndingError, EndingPolicy, EndingReason, InvalidTradeMode, TimeBounds,

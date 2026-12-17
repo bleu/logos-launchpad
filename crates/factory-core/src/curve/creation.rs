@@ -13,15 +13,11 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
         trade_mode,
         sell_fee_bps,
         per_block_token_limit,
-        graduation_hook_program_id,
-        graduation_hook_configuration,
         namespace,
         launch_salt,
         name,
         uri,
         sale_reserve,
-        graduation_reserve,
-        graduation_policy,
         creator_allocation,
         virtual_token_reserve,
         virtual_collateral_reserve,
@@ -47,16 +43,14 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
         || name.is_empty()
         || name.len() > fungible::MAX_NAME_LEN
         || uri.is_empty()
-        || graduation_hook_program_id.is_none() && !graduation_hook_configuration.is_empty()
     {
         return Err(Error::InvalidTerms);
     }
     SellFeeRate::new(sell_fee_bps).map_err(|_| Error::InvalidTerms)?;
     curve_core::BlockAllocation::new(per_block_token_limit).map_err(|_| Error::InvalidTerms)?;
     validate_curve_policies(ending_policy, end_timestamp)?;
-    graduation_policy.validate(graduation_hook_program_id.is_some())?;
-    let total_supply = total_supply(sale_reserve, graduation_reserve, creator_allocation)
-        .map_err(|_| Error::InvalidTerms)?;
+    let total_supply =
+        total_supply(sale_reserve, creator_allocation).map_err(|_| Error::InvalidTerms)?;
     validate_curve_parameters(
         sale_reserve,
         virtual_token_reserve,
@@ -76,10 +70,6 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
         trade_mode: TradeMode::try_from(trade_mode).map_err(|_| Error::InvalidTerms)?,
         sell_fee_bps,
         per_block_token_limit,
-        graduation_hook: graduation_hook_program_id.map(|program_id| GraduationHook {
-            program_id,
-            configuration: graduation_hook_configuration,
-        }),
         creation_stage: CreationStage::Minted,
         settlement_stage: SettlementStage::Unstarted,
         end_timestamp,
@@ -88,8 +78,6 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
         token_definition_id,
         collateral_definition_id,
         sale_reserve,
-        graduation_reserve,
-        graduation_policy,
         creator_allocation,
         total_supply,
         virtual_token_reserve,
@@ -142,10 +130,8 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
             creator_role: *state.creator_role_id.value(),
             token_definition: *state.token_definition_id.value(),
             collateral_definition: *state.collateral_definition_id.value(),
-            graduation_reserve: state.graduation_reserve,
             sale_inventory: state.sale_reserve,
             creator_allocation: state.creator_allocation,
-            graduation_policy: state.graduation_policy,
             collateral_seed: 0,
             start_timestamp: None,
             end_timestamp: state.end_timestamp,
@@ -308,7 +294,7 @@ pub(super) fn finish_stage(
     if matches!(
         state.creation_stage,
         CreationStage::Allocated | CreationStage::PoolPrepared
-    ) && (mint_balance != state.graduation_reserve
+    ) && (mint_balance != 0
         || inventory != state.sale_reserve
         || escrow != state.creator_allocation)
     {

@@ -311,12 +311,9 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
             trade_mode: launchpad_client::TradeMode::BuyAndSell,
             sell_fee_bps: 0,
             per_block_token_limit: None,
-            graduation_hook: None,
             name: "Sale".into(),
             uri: "ipfs://sale".into(),
-            graduation_reserve: 0,
             sale_reserve: 800,
-            graduation_policy: launchpad_client::GraduationPolicy::default(),
             creator_allocation: 0,
             virtual_token_reserve: 1_000,
             virtual_collateral_reserve: 100,
@@ -377,10 +374,10 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
         }
     ));
     let bytes = call.message_bytes().unwrap();
-    assert_eq!(bytes.len(), 298);
+    assert_eq!(bytes.len(), 273);
     assert_eq!(&bytes[..9], &[0, 0, 0, 0, 3, 1, 0, 0, 0]);
-    assert_eq!(&bytes[185..194], &[1, 0x10, 0xff, 0x53, 0x65, 0, 0, 0, 0]);
-    assert_eq!(&bytes[290..], &[0x00, 0xf1, 0x53, 0x65, 0, 0, 0, 0]);
+    assert_eq!(&bytes[160..169], &[1, 0x10, 0xff, 0x53, 0x65, 0, 0, 0, 0]);
+    assert_eq!(&bytes[265..], &[0x00, 0xf1, 0x53, 0x65, 0, 0, 0, 0]);
 }
 
 #[test]
