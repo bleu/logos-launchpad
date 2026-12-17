@@ -19,7 +19,8 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | `D` | Purchasable curve allocation, separate from `R` and creator allocation. |
 | `R` | Graduation reserve of launch tokens kept outside trading. It goes to the selected adapter, or to the current creator when no adapter is configured. See [reserve rules](adr/0020-settlement-and-graduation.md#graduation-reserve). |
 | Graduation policy | Immutable adapter shares of unsold inventory and recorded collateral. See [ADR 0020](adr/0020-settlement-and-graduation.md). |
-| Allocation / supply | Tokens assigned to a purpose in a sale, or the total tokens available for that purpose. |
+| Creator deposit | Sale inventory plus graduation reserve and separate creator allocation. |
+| Total supply | All units of a token in existence, including units outside the sale. |
 | Fixed-price sale | A sale with a fixed positive price, expressed in collateral and launch-token smallest units. Token decimals affect display only. |
 | Weighted sale | A sale priced from token balances and weights that change on a schedule. |
 | Weight / weight schedule | A pricing input that changes over time for a weighted sale. The schedule defines its start, end and progress. |

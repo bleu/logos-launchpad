@@ -14,7 +14,7 @@ sequenceDiagram
     Adapter->>Adapter: Bind configuration and identities
     Caller->>Factory: Execute graduation after close
     Factory->>Token: Pay creator and adapter shares
-    Factory->>Token: Pay recorded R from mint custody to adapter
+    Factory->>Token: Pay recorded R from reserve escrow to adapter
     Factory->>Adapter: Graduate with R, unsold share and combined total
     Adapter->>Token: Read full custody balances
     Adapter->>Token: Prepare and read recipient holdings

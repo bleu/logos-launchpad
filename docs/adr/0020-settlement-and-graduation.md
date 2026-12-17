@@ -34,13 +34,13 @@ If an adapter is configured, send all of `R` to that adapter through the require
 
 `R` is optional and can be zero, including when an adapter is configured. An adapter can require a positive reserve when its operation needs one.
 
-Creation takes separate amounts for purchasable sale inventory, `R` and creator allocation. Derive the exact initial token supply as their sum. Do not take a separate total-supply input. Reject arithmetic overflow before minting or funding. This keeps the entered sale inventory unchanged when the creator adds `R`.
+Creation takes separate amounts for purchasable sale inventory, `R` and creator allocation. Use their sum as the [creator deposit](0031-shared-launch-factory.md#launch-token-and-creator-deposit). Reject arithmetic overflow before funding. This keeps the entered sale inventory unchanged when the creator adds `R`.
 
 Use the existing ending rules to permit reserve settlement. Do not add a minimum fundraising target. A sale with no buyers can still send `R` through its configured adapter after ending. The adapter checks whether the available assets meet its needs. A rejection blocks settlement and permits retry; it does not permit manual fallback or return `R` to the creator while an adapter is configured.
 
 The authenticated graduation request must distinguish `R` from the adapter share of unsold sale tokens. Report both components and their combined launch-token amount. An adapter can apply different rules to each component or treat them alike. This distinction does not require separate token transfers.
 
-Hold `R` in factory-controlled mint custody outside the trading pool. Setup transfers only sale inventory and creator allocation out of that custody and keeps the exact reserve backed through activation. Exclude it from pricing, purchasable inventory, sell-output backing and depletion checks. Two sales with identical trading inputs and different `R` amounts must have identical trading behavior.
+Hold `R` in factory-controlled reserve escrow outside the trading pool. Setup transfers only sale inventory and creator allocation out of that custody and keeps the exact reserve backed through activation. Exclude it from pricing, purchasable inventory, sell-output backing and depletion checks. Two sales with identical trading inputs and different `R` amounts must have identical trading behavior.
 
 Pay only the saved `R` amount from reserve escrow. Extra direct deposits are surplus and do not increase `R` or its settlement entitlement. Preserve the existing factory surplus policy; do not add surplus recovery as part of reserve restoration.
 

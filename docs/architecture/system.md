@@ -28,7 +28,7 @@ flowchart TB
     LBP -->|Read namespace settings| Curve
     Factory -->|Create and check creator roles| Role
     Curve -->|Create and check admin roles| Role
-    Factory -->|Mint launch supply| Token
+    Factory -->|Fund sale| Token
     Launchpad -->|Create holdings or spend| ATA
     ATA -->|Forward holding operations| Token
     Launchpad -->|Read time or block ID| Clock
