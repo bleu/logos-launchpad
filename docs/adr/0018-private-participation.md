@@ -1,31 +1,30 @@
-# ADR 0018: One transaction for private trades
+# ADR 0018: Direct private payment and deferred collection
 
-Status: Accepted design; private-route platform, wallet and proof support pending.
+Status: Accepted internally. The change to the proposed public intermediary needs external approval. LEZ and wallet support remain unverified.
 
 ## Decision
 
-Provide public trades and an SDK-managed private route for exact-input and exact-output buys in bonding-curve, fixed-price and weighted sales. Include exact-input sells in all three sale types when `BuyAndSell` permits them. In one transaction, move private input and gas to public trading accounts, trade within explicit limits, then return received tokens, unused input and unused gas to participant-controlled private accounts. Exclude actual fees from returns.
+Use direct private Token payments to public pools for exact-input and exact-output buys and both permitted sell forms in all three sale types. Keep public trading available. Never switch a private request to public trading automatically.
 
-All steps must succeed or fail together. Do not report success with participant funds left public. Check control and asset/private-state support for each return account. Different assets can require different account types.
-
-The SDK owns quotes, limits, destinations, transaction construction and progress. CLI and QML use that logic. The wallet owns account access, approval, signing and submission. Keys stay outside the shared core. Proving stays in a protected participant-local wallet/proving boundary, without remote proving or key custody. [Wallet support](0029-wallet-integration.md) remains unverified.
-
-Both funding routes must prove membership and control of the actual approved public trader, bound to the purchase. Participants send only public-address batches to the creator, not keys or private funding/return IDs. There is no separate approval-only account. The wallet prefers an unused approved address per attempt; deliberate reuse requires a privacy warning. [ADR 0021](0021-modes-and-open-limits.md) owns fixed-list and repeated-purchase rules. Removing allowances does not remove signatures, nonces or native private-state nullifiers. Replay must not create another trade.
-
-## Recovery and privacy
-
-Save minimal participant-local progress before any operation that can send the transaction. A timeout, lost reply or app closure does not prove failure. Keep the attempt pending and reconcile its result; do not send a replacement while the result is unknown. Do not repeat a confirmed trade because wallet updates lag. After a known rejection, use current state, a fresh quote and explicit limits. Changed transaction contents need new approval.
-
-Do not store private-account IDs, keys, balances, membership secrets or proof secrets in core records, logs or events. Explain public effects before approval. The creator can link batch addresses; reuse links purchases. Fresh addresses do not guarantee unlinkability. The frequency of separate warning acknowledgement remains open.
+The pool checks the participant's limits at execution. Payment, pool changes and native LEZ deferred messages commit together. Only the participant can collect. Collection receives one trade's output and any change together. It has no deadline and does not depend on the sale remaining open. Do not add a Launchpad claim registry.
 
 ## Reason and limits
 
-Atomic returns prevent a successful trade from leaving funds public. Pool changes, amounts and timing remain public. These SDK rules do not guarantee privacy for other callers. Failed execution can still cost fees; no automatic refund or reversal is promised.
+A participant expects 100 tokens and accepts at least 95. Another buy changes the output to 98 while the wallet prepares the proof. A proof for immediate delivery of 100 can fail even though 98 meets the limit. Retrying with a new proof exposes the participant to the same problem again.
 
-Whole-route execution, complete returns, wallet recovery and private trade forms still need implementation and tests. Signed public allowlist execution does not prove private-funded buys or production readiness. See the [participation contract](../architecture/private-participation.md) and [public evidence](../architecture/allowlist-proof.md#public-execution-evidence).
+Deferring output alone does not fix exact-output buys. The debit can also change. Pay the approved maximum up front and defer the difference between that maximum and the actual cost. This fixes the private debit before proving without fixing the execution price.
+
+Direct payment removes the need to fund and empty a temporary public account. An [allowlisted buy](0021-modes-and-open-limits.md) still needs purchase-bound authorization from an approved public account. The account does not hold the participant's funds.
+
+## Recovery and privacy
+
+Collection needs another transaction and can cost another network fee. Tokens cannot be spent until collected. A failed collection must never cause a second purchase. The [participation contract](../architecture/private-participation.md) defines approval, recovery and the checks needed before support can be claimed.
+
+Keep proving and keys local to the participant. Amounts and timing remain visible. Removing the public intermediary does not guarantee unlinkability or shorter proving times. The [existing local check](../architecture/local-node-checks.md#private-bonding-curve-buy-check) exercises the earlier route in development mode. It does not verify direct payments or [wallet support](0029-wallet-integration.md).
 
 ## Sources
 
+- [Private buys when the price changes](https://github.com/bleu/logos-launchpad/issues/104)
+- [RFP-015 public intermediary](https://github.com/logos-co/rfp/blob/061df863b1af6c431a67753ea278e1e7950faddc/RFPs/RFP-015-bonding-curve-launchpad.md#L533-L541)
 - [Curve proposal](https://github.com/logos-co/rfp/issues/118)
 - [Fixed-price and weighted sale proposal](https://github.com/logos-co/rfp/issues/119)
-- [Earlier curve PoC decision](https://github.com/bleu/lez-bonding-curve-launchpad/blob/778f92169ac08edf3cff02bbf2e45d770f176283/docs/adr/0005-private-trade-boundary-and-verification.md)

@@ -38,11 +38,9 @@ Code review found two more gaps:
 
 The newer inspected LEZ revision, `c31a6bca60537ec08f595cf786f1ae6275ab7f43`, allows 11 total runs. That still does not fit 14 or prove compatibility with this client. [Newer call-limit test][new-limit].
 
-## What still needs testing
+## Limits of this comparison
 
-A smaller route with a separate, correctly owned gas source may fit. It must still return purchased tokens, unused input and unused gas. Removing checks or splitting the transaction would not meet the selected rules.
-
-Tests must show that the whole route succeeds, and that a failed final return leaves no partial purchase. They must also check wallet approval, fees, app restart and a lost submission response. See the [required test cases](../architecture/private-participation.md).
+Neither historical flow tests direct private payment to a public pool with separate collection. See the [current test requirements](../architecture/private-participation.md#acceptance-scenarios).
 
 A quote does not reserve a price. Changed public state can invalidate a private proof. A timeout does not prove failure, so the client must check the original result before sending a replacement trade. A confirmed purchase with delayed wallet updates must not be repeated. [State checks][state], [wallet submission and updates][wallet].
 

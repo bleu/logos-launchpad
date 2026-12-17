@@ -18,8 +18,8 @@ The admin app handles namespace administration. The configured-sales app handles
 | Emergency authority | Freeze or unfreeze swaps in a namespace | Separate from creator pause and namespace administration ([0028](../adr/0028-token-custody-and-freeze.md)) |
 | Creator | Configure and fund a sale | Immutable typed inputs and shared setup policies; separate pricing and custody ([0031](../adr/0031-shared-launch-factory.md)) |
 | Participant | Inspect, quote and trade | A fresh quote does not reserve a price. Use an explicit slippage limit; sell only when the trade mode permits ([0017](../adr/0017-quotes-and-slippage.md), [0021](../adr/0021-modes-and-open-limits.md)) |
-| Participant | Use a sale allowlist | Prove membership and control of an approved public trader. Wallet preparation and private execution remain pending ([allowlist design](../architecture/allowlist-proof.md)) |
-| Participant | Use and recover a private trade | Complete deshield, public trade and private returns in one transaction. An unknown outcome blocks replacement ([private participation](../architecture/private-participation.md)) |
+| Participant | Use a sale allowlist | Prove membership and control of the approved public account. For a private buy, the approved public account only authorizes the purchase ([allowlist design](../architecture/allowlist-proof.md)) |
+| Participant | Use and recover a private trade | Pay the public pool directly from a private Token holding. Collect one trade's output and any change together later, without expiry ([private participation](../architecture/private-participation.md)) |
 | Any caller | Collect namespace fees | Pay all accrued fees to the current treasury; the caller cannot redirect them ([0015](../adr/0015-fee-accounting.md)) |
 | Creator | Settle manually without an adapter | Receive unsold inventory, recorded collateral and `R` after the selected ending condition; allocation claims remain separate ([0020](../adr/0020-settlement-and-graduation.md)) |
 | Any caller | Execute or retry a configured graduation hook | Use the saved adapter and post-close settlement route. Callback success does not prove DEX liquidity ([0020](../adr/0020-settlement-and-graduation.md)) |
@@ -39,6 +39,8 @@ All three sale types support exact-input and exact-output buys. `BuyAndSell` als
 All sales use the current namespace fee on collateral. Anyone can collect accrued fees for the current treasury before settlement. Retained sell fees stay in reserves or recorded proceeds. See [fee accounting](../adr/0015-fee-accounting.md) and [ending rules](../adr/0025-sale-closing.md).
 
 See the [creation and private-purchase sequences](../architecture/sequence-diagrams/README.md) for flows.
+
+The planned private route uses the same sale limits for buys and permitted sells. It never switches to a public trade automatically. One approval covers the trade and one automatic CLI collection attempt in the same session. The wallet handles both network fees. After an interruption, use `claim <trade-id>` to resume collection without repeating the trade.
 
 ## Mini-app acceptance criteria
 

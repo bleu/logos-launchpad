@@ -14,7 +14,7 @@ The prize requires explicit approval before signing or submission, and before an
 
 ## Consequences
 
-The integration choice is settled; the final API and compatible release remain pending. Verify support for the combined deshield, trade and re-shield transaction against [ADR 0018](0018-private-participation.md) when the SDK is available. LP-0021 alone does not establish support for the full private route.
+The integration choice is settled; the final API and compatible release remain pending. Verify support for direct private payment and separate collection under [ADR 0018](0018-private-participation.md). The wallet must handle fees for both transactions. Automatic collection requires approval in the same session. LP-0021 alone does not establish support for the full private route.
 
 ## Sources
 

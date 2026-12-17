@@ -21,7 +21,7 @@ Read [CONTEXT.md](../../CONTEXT.md) for terms. See the [workspace guide](../arch
 | [0014](0014-weighted-math-evidence.md) | Weighted math evidence | Accepted; unaudited |
 | [0015](0015-fee-accounting.md) | Live namespace fees, retained fees and collection | RFP-016 departures; Logos review pending |
 | [0017](0017-quotes-and-slippage.md) | Quotes and slippage | Accepted |
-| [0018](0018-private-participation.md) | Atomic private route and recovery | Accepted design; private execution pending |
+| [0018](0018-private-participation.md) | Direct private payment and deferred collection | Accepted design; implementation and Logos review pending |
 | [0019](0019-product-packages.md) | Two QML apps and shared core | Accepted design; packaging unverified |
 | [0020](0020-settlement-and-graduation.md) | Shared payouts and adapter initialization | Implemented; live DEX deferred |
 | [0021](0021-modes-and-open-limits.md) | Trade modes, allowlists and allocation ceiling | Public admission and optional per-block ceilings implemented; wallet/private route pending; allowlist and curve ceiling departures need Logos review |
