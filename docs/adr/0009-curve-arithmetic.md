@@ -1,6 +1,6 @@
 # ADR 0009: Checked curve pricing and reserve solvency
 
-Status: Accepted as the reviewed PoC baseline
+Status: Accepted internally. The final buy rule changes the reviewed PoC baseline and needs Logos review.
 
 ## Decision
 
@@ -16,9 +16,17 @@ Curve pool quotes use current `k`. Retained sell collateral `r` increases it by 
 
 ### Pricing and rounding
 
-Let `V_in` and `V_out` be the virtual reserves in trade direction. Let `e` be the net pricing input and `q` the output before any sell fees. An exact-input trade pays `q = V_out - ceil(k / (V_in + e))`. An exact-output trade requires `e = ceil(k / (V_out - q)) - V_in`. For an exact-output buy, `q` is the requested launch-token amount. For an exact-output sell, find a gross `q` that pays the requested net collateral after both separately rounded [sell fees](0015-fee-accounting.md#retained-sell-fees). Round output down and required input up. Reject a quote if either input or output is zero. In both forms, ceiling division gives `(V_in + e) * (V_out - q) >= k` before the retained fee is added.
+Let `V_in` and `V_out` be the virtual reserves in trade direction. Let `e` be the net pricing input and `q` the output before any sell fees. An exact-input trade pays `q = V_out - ceil(k / (V_in + e))`. An exact-output trade requires `e = ceil(k / (V_out - q)) - V_in`. For an exact-output buy, `q` is the requested launch-token amount. For an exact-output sell, find a gross `q` that pays the requested net collateral after both separately rounded [sell fees](0015-fee-accounting.md#retained-sell-fees). Round output down and required input up. Reject zero outputs and zero payments. Apply the [final buy rule](#final-exact-output-buy) before checking payment. In both forms, ceiling division gives `(V_in + e) * (V_out - q) >= k` before the retained fee is added.
 
 On a sell, let `r` be retained collateral and `V_token'` the updated virtual launch-token reserve. Adding `r` to the virtual collateral reserve increases the virtual product by `V_token' * r`. The program adds the same amount to `k`, so the product still covers the new `k`. This inequality is a pricing check. Real reserves still limit every output independently.
+
+### Final exact-output buy
+
+If the formula gives zero for **all** remaining real token0, charge one smallest collateral unit before namespace fees. Apply the usual fee and maximum debit checks. Add that unit to the real and virtual collateral reserves. This increases the virtual product above `k` without changing `k`. Reject a zero-cost partial buy. Exact-input buys still reject excess output. Sells do not change.
+
+With virtual reserves of 1,000 launch tokens and 10 collateral units, buying 799 of 800 costs 40 units. Buying 800 at once also costs 40. If the participant chooses 799, another participant can buy the last token for 1. The sale then raises 41 before fees. Keep the inventory available because a zero quote can cover a large share of `D`. With `D = 150`, buying 100 for 2 leaves 50.
+
+For an exact-output buy, the SDK quotes the full remaining inventory against the same state. Offer it only if it fits the remaining block allowance and the total debit including fees is identical. Keep the requested amount unless the participant selects the larger amount. Submit a normal [exact-output buy](0017-quotes-and-slippage.md) with the approved limit.
 
 ### Real backing
 

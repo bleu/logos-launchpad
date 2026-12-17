@@ -46,7 +46,7 @@ The proposal's sale-scoped nullifier limited each enrolled member to one purchas
 
 ## Limits and open work
 
-All three sale types accept immutable `per_block_token_limit: Option<u128>`. `None` disables the ceiling; a configured limit must be positive. The pool counts actual launch-token output across exact-input and exact-output buys in the same inclusion block, regardless of trader or allowlist membership. Reject the whole buy when the aggregate would exceed the limit. Sells do not refill this allowance. Commit the counter with the trade so a failed transaction cannot consume allocation.
+All three sale types accept immutable `per_block_token_limit: Option<u128>`. `None` disables the ceiling; a configured limit must be positive. Bonding-curve sales also require the [reserve-based minimum](0008-curve-allocation-and-close.md#creation-checks). The pool counts actual launch-token output across exact-input and exact-output buys in the same inclusion block, regardless of trader or allowlist membership. Reject the whole buy when the aggregate would exceed the limit. Sells do not refill this allowance. Commit the counter with the trade so a failed transaction cannot consume allocation.
 
 Capped buys read `ReadBlockId { granularity: 1 }` from the canonical upstream clock. LEZ ticks last, so all user transactions in one block observe the preceding block ID. Use that value as the bucket and constrain inclusion to the following block. Reset only when the observed ID advances. Authenticate the reply and reject malformed data and backward IDs. A disabled ceiling adds no clock read; weighted pricing keeps its separate timestamp read.
 
