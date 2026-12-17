@@ -18,20 +18,20 @@ All private destinations must be controlled by the participant and compatible wi
 
 ## Mechanism rules
 
-Private and public routes use the same mechanism state, custody checks, price rules and protocol fees. Private participation does not bypass sale closing, pause controls, reserve checks or trade limits.
+Private and public routes use the same mechanism state, custody checks, price rules and trade fees. Private participation does not bypass sale closing, pause controls, reserve checks or trade limits.
 
-| Operation | Input | Received tokens | Protocol fee rule |
+| Operation | Input | Received tokens | Trade fee rule |
 | --- | --- | --- | --- |
 | Curve buy | Collateral | Launch tokens | Deducted from collateral input. |
 | Fixed-price sale buy | Collateral | Launch tokens | Deducted before pricing. Exact output grosses up required net collateral; the input limit caps gross payment ([ADR 0015](../adr/0015-fee-accounting.md)). |
 | Weighted sale buy | Collateral | Launch tokens | Deducted before pricing. Exact output grosses up required net collateral; the input limit caps gross payment ([ADR 0031](../adr/0031-shared-launch-factory.md)). |
-| Exact-input sell in any sale type | Launch tokens | Collateral | Deduct namespace and retained sell fees from gross collateral output. Apply the output limit to net collateral ([ADR 0015](../adr/0015-fee-accounting.md#retained-sell-fees)). |
+| Exact-input sell in any sale type | Launch tokens | Collateral | Deduct namespace and creator fees from gross collateral output. Apply the output limit to net collateral ([ADR 0015](../adr/0015-fee-accounting.md#creator-fees)). |
 
 Exact-input sells require `BuyAndSell` on both routes. Each sale type keeps its own pricing rules. All three engines use the selected ending policy. Selected depletion is final; `Scheduled` does not permit early payouts on empty inventory. Weighted `Either` retains the schedule end as a fallback. See [sale closing](../adr/0025-sale-closing.md) and [weighted sale clock](../adr/0026-lbp-clock-and-poke.md).
 
 The SDK obtains a fresh quote from current chain state and retains explicit participant-selected bounds. Apply the [quote and slippage decision](../adr/0017-quotes-and-slippage.md) to each supported operation. This specification does not add an on-chain instruction or change exact-input and exact-output meanings.
 
-Return accounting uses the actual trade input and output, including the mechanism's fee treatment. An input cap is not the amount necessarily spent. Do not re-shield the full original cap after part of it entered the pool. Fixed-price and weighted gross input spent includes the namespace fee; do not deduct it again from returns. Native gas funding and actual transaction charges are separate from collateral protocol fees.
+Return accounting uses the actual trade input and output, including the mechanism's fee treatment. An input cap is not the amount necessarily spent. Do not re-shield the full original cap after part of it entered the pool. Fixed-price and weighted gross input spent includes both fees; do not deduct them again from returns. Native gas funding and actual transaction charges are separate from collateral protocol fees.
 
 Public-state changes can invalidate a private proof even when the displayed price stays within the trade limit. Rebuilding requires fresh state, quote, funding checks and any required proof. Keep explicit limits unless the participant changes them. Never silently lower minimum output, raise maximum input or request an unrestricted trade. Changed transaction contents require renewed wallet approval.
 
@@ -88,7 +88,7 @@ Fresh accounts, signatures, nonces and nullifiers are not an application-level d
 
 ## Pre-trade disclosure
 
-Before wallet approval, show the sale and operation, quoted input/output, explicit limits, protocol fee treatment, and actual transaction fee estimate or its stated uncertainty. Identify the participant-controlled private return targets and state that output, unused input and unused gas are required to end private.
+Before wallet approval, show the sale and operation, quoted input/output, explicit limits, both trade fees, and actual transaction fee estimate or its stated uncertainty. Identify the participant-controlled private return targets and state that output, unused input and unused gas are required to end private.
 
 State that amounts, timing, public pool state and trade effects remain visible. Fresh public accounts do not hide those effects or prove that transactions cannot be linked. Explain that an unknown outcome blocks replacement until reconciliation and that wallet synchronization can remain pending after a confirmed trade.
 

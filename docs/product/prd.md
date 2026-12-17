@@ -20,7 +20,7 @@ The admin app handles namespace administration. The configured-sales app handles
 | Participant | Inspect, quote and trade | A fresh quote does not reserve a price. Use an explicit slippage limit; sell only when the trade mode permits ([0017](../adr/0017-quotes-and-slippage.md), [0021](../adr/0021-modes-and-open-limits.md)) |
 | Participant | Use a sale allowlist | Prove membership and control of an approved public trader. Wallet preparation and private execution remain pending ([allowlist design](../architecture/allowlist-proof.md)) |
 | Participant | Use and recover a private trade | Complete deshield, public trade and private returns in one transaction. An unknown outcome blocks replacement ([private participation](../architecture/private-participation.md)) |
-| Any caller | Collect namespace fees | Pay all accrued fees to the current treasury; the caller cannot redirect them ([0015](../adr/0015-fee-accounting.md)) |
+| Any caller | Collect fees | Pay namespace fees to the current treasury and creator fees to the saved recipient; the caller cannot redirect them ([0015](../adr/0015-fee-accounting.md)) |
 | Creator | Settle manually without an adapter | Receive unsold inventory, recorded collateral and `R` after the selected ending condition; allocation claims remain separate ([0020](../adr/0020-settlement-and-graduation.md)) |
 | Any caller | Execute or retry a configured graduation hook | Use the saved adapter and post-close settlement route. Callback success does not prove DEX liquidity ([0020](../adr/0020-settlement-and-graduation.md)) |
 | Participant or operator | Inspect listings and history | Read the existing indexer through a backend module API. Chain state governs execution ([0027](../adr/0027-events-and-history.md)) |
@@ -36,7 +36,7 @@ One [creator-signed transaction](../adr/0031-shared-launch-factory.md#shared-set
 
 All three sale types support exact-input and exact-output buys. `BuyAndSell` also enables both sell forms. Creators can set an optional [aggregate buy limit per block](../adr/0021-modes-and-open-limits.md#limits-and-open-work). Each capped buy is valid for one block only. This constrains the planned private route. See [trade modes](../adr/0021-modes-and-open-limits.md#sale-modes) and [slippage](../adr/0017-quotes-and-slippage.md).
 
-All sales use the current namespace fee on collateral. Anyone can collect accrued fees for the current treasury before settlement. Retained sell fees stay in reserves or recorded proceeds. See [fee accounting](../adr/0015-fee-accounting.md) and [ending rules](../adr/0025-sale-closing.md).
+All sales use the current namespace fee on collateral. Creators can set a separate fee on buys and sells. Anyone can collect both fees before settlement. See [fee accounting](../adr/0015-fee-accounting.md) and [ending rules](../adr/0025-sale-closing.md).
 
 See the [creation and private-purchase sequences](../architecture/sequence-diagrams/README.md) for flows.
 
@@ -56,7 +56,7 @@ These checks define the expected public flows for all three sale types in the sa
 | Configured sales: buy on an allowlisted sale | An approved public trading account can buy with its matching membership proof when the other trade checks pass. A missing proof or one for a different account or sale does not permit a buy. Before approval, the app shows that the trading address and its proof are public. |
 | Configured sales: close early | Early close is off by default and can only be enabled at creation. The app shows the saved policy to participants. Only the current creator of an enabled sale can close it early. After close, the app shows that trading has ended and offers the saved settlement route. See [ADR 0025](../adr/0025-sale-closing.md). |
 | Configured sales: manage and settle | The current creator can pause and resume trades if the sale permits pause and has not ended. Settlement is unavailable until the sale ends. The creator can then settle manually if there is no adapter. If there is an adapter, the app offers the saved graduation route without a manual bypass. |
-| Configured sales: inspect and collect fees | The app shows the accrued fees for each sale. Any caller can collect them for one sale or several sales in the configured namespace. The fees go to the current treasury. Collecting again with no new accrual makes no second payment. |
+| Configured sales: inspect and collect fees | The app shows the accrued fees for each sale. Any caller can collect them for one sale or several sales in the configured namespace. The fees go to their respective recipients. Collecting again with no new accrual makes no second payment. |
 | Configured sales: browse sales and history | The app shows its configured namespace and its fee rate and treasury. Listings and purchase history include only that namespace. Stale listings do not override current trade or settlement rules. |
 
 ## Scope limits
