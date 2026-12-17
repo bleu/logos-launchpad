@@ -29,7 +29,7 @@ use wallet::{
     FeeParams, Promotions, WalletCore, WalletSequencerClient, account::AccountIdWithPrivacy,
 };
 
-use super::super::{read, signed};
+use super::super::signed;
 use super::{Engine, Journey, Sale, actor_state, check_receipt, required};
 use crate::configure_namespace;
 
@@ -312,22 +312,29 @@ async fn prepare_holdings(
     let (collateral_return, _) = journey.wallet.create_new_account_private(None);
     let (launch_return, _) = journey.wallet.create_new_account_private(None);
     for (account, definition) in [(collateral_return, collateral), (launch_return, sale.token)] {
-        let hash = send_mixed(
+        let destination = account.to_string().parse()?;
+        let mut setup =
+            launchpad_client::prepare_private_holding(&journey.wallet, destination, definition)?
+                .ok_or_else(|| eyre!("new holding needs setup"))?;
+        setup.accounts.push(signed(payer, NATIVE_TOKEN_PROGRAM_ID));
+        let hash = send_mixed_message(
             &journey.wallet,
-            vec![
-                private_token(account),
-                read(definition, TOKEN),
-                signed(payer, NATIVE_TOKEN_PROGRAM_ID),
-            ],
-            &token::Message::InitializeHolding { definition },
+            setup.accounts,
+            setup.message,
             &programs.catalog,
             None,
             AsyncDelivery::default(),
         )
-        .await?;
+        .await
+        .map_err(redacted_send_error)?;
         check_receipt(&journey.wallet, hash, true).await?;
         sync(&mut journey.wallet).await?;
         ensure!(private_holding(&journey.wallet, account, definition)? == 0);
+        ensure!(
+            launchpad_client::prepare_private_holding(&journey.wallet, destination, definition)?
+                .is_none(),
+            "an existing holding must not require a second setup transaction"
+        );
     }
 
     let funder = journey.fixture.participant;

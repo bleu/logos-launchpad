@@ -62,6 +62,8 @@ pub enum ClientError {
     PrivateCollateralSourceUnavailable,
     #[error("wallet does not control private token destination")]
     PrivateTokenDestinationUnavailable,
+    #[error("private destination is not a holding for the selected token")]
+    InvalidPrivateHolding,
     #[error("serializing private buy instruction")]
     #[strum(serialize = "encode_private_buy")]
     EncodePrivateBuy(#[source] Box<lee::error::LeeError>),
