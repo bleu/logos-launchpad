@@ -4,6 +4,30 @@ use lee::AccountId;
 use lee_core::program::PdaSeed;
 
 #[test]
+fn create_token_encodes_a_separate_salt_name_and_supply() {
+    assert_wire(
+        factory_core::Message::CreateToken {
+            token_salt: [3; 32],
+            name: "BLUE".into(),
+            total_supply: 1_200,
+        },
+        &format!(
+            "10{}04000000424c5545b004{}",
+            "03".repeat(32),
+            "00".repeat(14)
+        ),
+    );
+    assert_eq!(
+        variant("factory", "Message", "CreateToken"),
+        json!({"tag":16,"name":"CreateToken","fields":[
+            {"name":"token_salt","type":"[u8;32]"},
+            {"name":"name","type":"String"},
+            {"name":"total_supply","type":"u128"}
+        ]})
+    );
+}
+
+#[test]
 fn initial_holding_grant_follows_the_upstream_token_messages() {
     assert_wire(token::Message::ReadState, "06");
     assert_wire(

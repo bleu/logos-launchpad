@@ -23,7 +23,7 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
         let input = setup.namespace_reply(&initial, namespace_state());
         let checked = handle(&input).unwrap();
         let ready = handle(&reply(&input, &checked, collateral())).unwrap();
-        let mint = setup.finish_mint(&ready);
+        let mint = setup.finish_deposit(&ready);
         for response in [&initial, &checked, &mint] {
             assert_eq!(
                 factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap())
@@ -35,7 +35,7 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
         let (_, allocated) = continue_sale(
             &setup,
             &mint,
-            factory_core::LbpCreationStage::Minted,
+            factory_core::LbpCreationStage::Depositing,
             1000,
             0,
             0,

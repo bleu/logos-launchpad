@@ -20,8 +20,8 @@ fn creation_arguments(file: &Path) -> Vec<String> {
         "bonding-curve",
         "--trade-mode",
         "buy-only",
-        "--name",
-        "Launch",
+        "--token-definition",
+        &lee::AccountId::new([13; 32]).to_string(),
         "--uri",
         "https://example.invalid/token",
         "--sale-reserve",
@@ -77,7 +77,7 @@ fn configuration(destination: lee::AccountId) -> launchpad_client::distribution:
 }
 
 #[tokio::test]
-async fn reserve_input_is_saved_and_supply_overflow_fails_before_io() {
+async fn reserve_input_is_saved_and_deposit_overflow_fails_before_io() {
     let mut arguments = creation_arguments(Path::new("missing-rules.json"));
     arguments.extend(["--graduation-reserve".into(), "200".into()]);
     let Command::CreateSale(args) = Cli::try_parse_from(&arguments).unwrap().command else {
@@ -85,7 +85,7 @@ async fn reserve_input_is_saved_and_supply_overflow_fails_before_io() {
     };
     let request = args.sale_request();
     assert_eq!(request.graduation_reserve, 200);
-    assert_eq!(request.total_supply().unwrap(), 1100);
+    assert_eq!(request.deposit().unwrap(), 1100);
     *arguments.last_mut().unwrap() = u128::MAX.to_string();
     let Command::CreateSale(args) = Cli::try_parse_from(arguments).unwrap().command else {
         panic!("create sale")
@@ -155,7 +155,10 @@ fn creation_saves_valid_rules_and_requires_one_configuration_source() {
     let Command::CreateSale(args) = cli.command else {
         panic!("create sale")
     };
-    let sale = args.sale_selection(lee::AccountId::new([40; 32])).unwrap();
+    let sale = args
+        .identity
+        .selection(lee::AccountId::new([40; 32]))
+        .unwrap();
     let launchpad_client::SaleSelection::BondingCurve(sale) = sale else {
         panic!("expected bonding-curve selection");
     };

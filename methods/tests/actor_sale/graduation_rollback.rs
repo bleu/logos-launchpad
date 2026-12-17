@@ -197,7 +197,7 @@ fn lbp_nested_adapter_calls_cannot_reenter_pending_factory_or_pool_and_retry_pay
     for weighted in [false, true] {
         let salt = [24; 32];
         let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-        let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+        let launch = LAUNCH;
         let pool = lbp_core::compute_pool_pda(NAMESPACE, LBP, launch, COLLATERAL, factory);
         let creator = public_account_id(&PublicAccountSecret::new([23; 32]));
         let mut attempts = vec![];
@@ -429,5 +429,5 @@ fn signed_curve_failed_callback_restores_both_payouts_and_retry_uses_the_current
         balance(&env.state, lbp_adapter(&env).account_id, COLLATERAL),
         67
     );
-    assert_eq!(token_supply(&env.state, env.launch), 4_200);
+    assert_eq!(token_supply(&env.state, env.launch), LAUNCH_SUPPLY);
 }

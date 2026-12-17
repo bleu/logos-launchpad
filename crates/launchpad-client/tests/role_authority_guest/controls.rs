@@ -101,7 +101,7 @@ fn create_controls_sale(
                 graduation_hook_configuration: vec![],
                 namespace: fixture.namespace,
                 launch_salt: SALT,
-                name: "Controls sale".into(),
+                token_definition_id: fixture.definition,
                 uri: "ipfs://controls".into(),
                 graduation_reserve: 0,
                 sale_reserve: 400,

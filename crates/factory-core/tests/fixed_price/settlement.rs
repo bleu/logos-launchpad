@@ -212,7 +212,7 @@ fn manual_pending(
     use factory_core::{SettlementProgress, SettlementReceipt, SettlementRoute};
     let (mut input, mut state) = completed();
     state.graduation_reserve = reserve;
-    state.total_supply += reserve;
+    state.deposit += reserve;
     let mut pool = active_pool(&state, input.receiver);
     pool.recorded_collateral = pool_proceeds;
     input.pre_state = borsh::to_vec(&state).unwrap().into();

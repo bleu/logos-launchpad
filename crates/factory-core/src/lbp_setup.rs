@@ -9,9 +9,9 @@ mod post_close;
 pub(super) use fees::begin_fee_collection;
 pub(super) use post_close::{begin_hook, begin_payout};
 
-const MINT_COMMIT: [u8; 8] = *b"LZLBMINT";
+const DEPOSIT_COMMIT: [u8; 8] = *b"LZLBDEPO";
 const FUNDING_COMMIT: [u8; 8] = *b"LZLBFUND";
-const LAUNCH_STATE_VERSION: u16 = 9;
+const LAUNCH_STATE_VERSION: u16 = 10;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize,
@@ -33,7 +33,7 @@ pub struct FixedPriceInputs {
     pub graduation_policy: GraduationPolicy,
     pub namespace: AccountId,
     pub launch_salt: [u8; 32],
-    pub name: String,
+    pub token_definition_id: AccountId,
     pub uri: String,
     pub sale_inventory: u128,
     pub graduation_reserve: u128,
@@ -61,7 +61,7 @@ pub struct WeightedInputs {
     pub graduation_policy: GraduationPolicy,
     pub namespace: AccountId,
     pub launch_salt: [u8; 32],
-    pub name: String,
+    pub token_definition_id: AccountId,
     pub uri: String,
     pub sale_inventory: u128,
     pub graduation_reserve: u128,
@@ -111,7 +111,7 @@ impl LbpSetupMode {
     Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize,
 )]
 pub enum LbpCreationStage {
-    Minted,
+    Depositing,
     Allocated,
     PoolPrepared,
     Complete,
@@ -144,7 +144,9 @@ pub struct LbpLaunchState {
     pub sale_inventory: u128,
     pub graduation_reserve: u128,
     pub creator_allocation: u128,
+    pub deposit: u128,
     pub total_supply: u128,
+    pub mint_authority: Option<AccountId>,
     pub price: FixedPrice,
     pub start_timestamp: u64,
     pub end_timestamp: Option<u64>,
@@ -192,7 +194,7 @@ struct SetupInputs {
     graduation_policy: GraduationPolicy,
     namespace: AccountId,
     launch_salt: [u8; 32],
-    name: String,
+    token_definition_id: AccountId,
     uri: String,
     sale_inventory: u128,
     graduation_reserve: u128,
@@ -229,7 +231,7 @@ pub(super) fn create_fixed(
             graduation_policy: inputs.graduation_policy,
             namespace: inputs.namespace,
             launch_salt: inputs.launch_salt,
-            name: inputs.name,
+            token_definition_id: inputs.token_definition_id,
             uri: inputs.uri,
             sale_inventory: inputs.sale_inventory,
             graduation_reserve: inputs.graduation_reserve,
@@ -247,7 +249,7 @@ pub(super) fn create_fixed(
         command,
     )?;
     for expected_stage in [
-        LbpCreationStage::Minted,
+        LbpCreationStage::Depositing,
         LbpCreationStage::Allocated,
         LbpCreationStage::PoolPrepared,
     ] {
@@ -297,7 +299,7 @@ pub(super) fn create_weighted(
             graduation_policy: inputs.graduation_policy,
             namespace: inputs.namespace,
             launch_salt: inputs.launch_salt,
-            name: inputs.name,
+            token_definition_id: inputs.token_definition_id,
             uri: inputs.uri,
             sale_inventory: inputs.sale_inventory,
             graduation_reserve: inputs.graduation_reserve,
@@ -324,7 +326,7 @@ pub(super) fn create_weighted(
         command,
     )?;
     for expected_stage in [
-        LbpCreationStage::Minted,
+        LbpCreationStage::Depositing,
         LbpCreationStage::Allocated,
         LbpCreationStage::PoolPrepared,
     ] {
@@ -377,14 +379,14 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
         return Err(Error::AlreadyInitialized);
     }
     let program = input.receiver.program_account_id;
-    let token_definition_id = compute_definition_pda(inputs.namespace, program, inputs.launch_salt);
+    let token_definition_id = inputs.token_definition_id;
     let start_timestamp = match inputs.start {
         SaleStart::Now { timestamp } | SaleStart::At { timestamp } => timestamp,
     };
     if inputs.namespace == AccountId::default()
         || inputs.creator == AccountId::default()
         || inputs.sale_inventory == 0
-        || !(1..=fungible::MAX_NAME_LEN).contains(&inputs.name.len())
+        || token_definition_id == AccountId::default()
         || inputs.uri.is_empty()
         || (matches!(inputs.mode, LbpSetupMode::FixedPrice)
             && (inputs.price.collateral_units == 0 || inputs.price.token_units == 0))
@@ -444,7 +446,7 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
         version: LAUNCH_STATE_VERSION,
         creator_role_id: compute_creator_role_pda(inputs.namespace, program, inputs.launch_salt),
         mode: inputs.mode,
-        creation_stage: LbpCreationStage::Minted,
+        creation_stage: LbpCreationStage::Depositing,
         settlement_progress: SettlementProgress::Unselected,
         settlement_pending: None,
         namespace: inputs.namespace,
@@ -458,17 +460,20 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
         sale_inventory: inputs.sale_inventory,
         graduation_reserve: inputs.graduation_reserve,
         creator_allocation: inputs.creator_allocation,
-        total_supply: inputs
-            .sale_inventory
-            .checked_add(inputs.graduation_reserve)
-            .and_then(|amount| amount.checked_add(inputs.creator_allocation))
-            .ok_or(Error::Overflow)?,
+        total_supply: 0,
+        mint_authority: None,
+        deposit: required_deposit(
+            inputs.sale_inventory,
+            inputs.graduation_reserve,
+            inputs.creator_allocation,
+        )
+        .map_err(|_| Error::Overflow)?,
         price: inputs.price,
         start_timestamp,
         end_timestamp: inputs.end_timestamp,
         allocation_release: inputs.allocation_release,
         creator_allocation_released: false,
-        name: inputs.name.clone(),
+        name: String::new(),
         uri: inputs.uri.clone(),
         pending: Some(Pending {
             command,
@@ -519,14 +524,7 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
                 },
             },
         ))
-        .send(
-            SyncMessage::new(input.receiver, &MINT_COMMIT).with_grants(
-                input
-                    .grants
-                    .get(&Actor::new(inputs.creator, AUTHORITY_PROGRAM_ACCOUNT_ID))
-                    .copied(),
-            ),
-        ))
+        .send(deposit_call(input, inputs.creator, DEPOSIT_COMMIT)?))
 }
 pub(super) fn begin(
     input: &ReceiveInput,
@@ -578,9 +576,6 @@ pub(super) fn begin(
         ],
         values: vec![],
     });
-    if expected_stage == LbpCreationStage::Minted {
-        state.pending.as_mut().unwrap().reads.push(token_read(mint));
-    }
     if expected_stage == LbpCreationStage::PoolPrepared {
         let pending = state.pending.as_mut().unwrap();
         pending.reads.extend([
@@ -681,14 +676,14 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         if pending.values.len() == pending.reads.len() {
             let (marker, creator) = match &pending.command {
                 Message::CreateFixedPriceLbp { inputs }
-                    if state.creation_stage == LbpCreationStage::Minted =>
+                    if state.creation_stage == LbpCreationStage::Depositing =>
                 {
-                    (MINT_COMMIT, inputs.creator)
+                    (DEPOSIT_COMMIT, inputs.creator)
                 }
                 Message::CreateWeightedLbp { inputs }
-                    if state.creation_stage == LbpCreationStage::Minted =>
+                    if state.creation_stage == LbpCreationStage::Depositing =>
                 {
-                    (MINT_COMMIT, inputs.creator)
+                    (DEPOSIT_COMMIT, inputs.creator)
                 }
                 Message::ContinueWeightedCreation {
                     expected_stage: LbpCreationStage::PoolPrepared,
@@ -704,8 +699,8 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             if input.message != marker {
                 return Err(Error::InvalidMessage);
             }
-            return if marker == MINT_COMMIT {
-                Ok(funding::request_mint(input, state, creator, pending))
+            return if marker == DEPOSIT_COMMIT {
+                Ok(funding::collect_deposit(input, state, creator))
             } else {
                 funding::complete(input, state, creator)
             };
@@ -716,22 +711,6 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             .ok_or(Error::InvalidState)?;
         if input.from != Some(expected.actor) {
             return Err(Error::Unauthorized);
-        }
-        if state.creation_stage == LbpCreationStage::Minted
-            && pending.values.len() == 2
-            && matches!(
-                pending.command,
-                Message::CreateFixedPriceLbp { .. } | Message::CreateWeightedLbp { .. }
-            )
-        {
-            return mint::issue(
-                input,
-                state.response(),
-                state.namespace,
-                state.launch_salt,
-                state.name,
-                state.total_supply,
-            );
         }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
@@ -778,7 +757,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         {
             return finish_stage(input, state, expected_stage, creator, pending);
         }
-        funding::prepare_mint(input.receiver, state, pending)
+        funding::prepare_deposit(input.receiver, state, pending)
     })())
 }
 
@@ -790,14 +769,14 @@ fn finish_stage(
     pending: Pending,
 ) -> Result<Response, Error> {
     let values = &pending.values;
-    if borsh::from_slice::<fungible::TokenState>(&values[0]).ok()
-        != Some(fungible::TokenState::Definition(
-            fungible::TokenDefinition {
-                name: state.name.clone(),
-                total_supply: state.total_supply,
-                authority: None,
-            },
-        ))
+    let saved = launch_definition(&values[0], state.deposit)?;
+    if state.creation_stage == LbpCreationStage::Depositing {
+        state.name = saved.name;
+        state.total_supply = saved.total_supply;
+        state.mint_authority = saved.authority;
+    } else if saved.name != state.name
+        || saved.total_supply != state.total_supply
+        || saved.authority != state.mint_authority
     {
         return Err(Error::InvalidDefinition);
     }
@@ -817,13 +796,12 @@ fn finish_stage(
     if expected_stage == LbpCreationStage::Allocated {
         return funding::prepare(input.receiver, state, values);
     }
-    if expected_stage != LbpCreationStage::Minted {
+    if expected_stage != LbpCreationStage::Depositing {
         return Err(Error::StaleStage);
     }
-    if ata_balance(&values[1], state.token_definition_id)? != state.total_supply
+    if ata_balance(&values[1], state.token_definition_id)? != state.deposit
         || ata_balance(&values[2], state.token_definition_id)? != 0
         || ata_balance(&values[3], state.token_definition_id)? != 0
-        || ata_balance(&values[4], state.token_definition_id)? != 0
     {
         return Err(Error::InvalidCustody);
     }
@@ -883,13 +861,13 @@ impl LbpLaunchState {
         ))
     }
     fn validate_terms(&self) -> Result<(), Error> {
-        if total_supply(
+        if required_deposit(
             self.sale_inventory,
             self.graduation_reserve,
             self.creator_allocation,
         )
         .map_err(|_| Error::InvalidState)?
-            != self.total_supply
+            != self.deposit
         {
             return Err(Error::InvalidState);
         }

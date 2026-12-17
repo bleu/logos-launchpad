@@ -30,6 +30,7 @@ async fn demonstrate_sale_journeys_on_standalone_lez() -> Result<()> {
     assert_eq!(seeded.creator_collateral, 100_000);
 
     journey.update_namespace_fee(NAMESPACE_FEE_BPS).await?;
+    journey.check_shared_token_sales().await?;
     // Guest simulation and CLI startup can take longer on shared runners.
     let end = journey.now().await? + 360;
     let weighted = journey.create(Engine::Weighted, end).await?;

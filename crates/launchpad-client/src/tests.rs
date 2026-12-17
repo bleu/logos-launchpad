@@ -20,3 +20,4 @@ mod lbp_trade_journey;
 mod public_write;
 mod sale_reads;
 mod settlement;
+mod token_creation;

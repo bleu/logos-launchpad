@@ -74,7 +74,7 @@ fn closed_sale(
                 graduation_hook_configuration: configuration,
                 namespace: fixture.namespace,
                 launch_salt: SALT,
-                name: "Settlement".into(),
+                token_definition_id: fixture.definition,
                 uri: "ipfs://settlement".into(),
                 graduation_reserve: 0,
                 sale_reserve: 400,

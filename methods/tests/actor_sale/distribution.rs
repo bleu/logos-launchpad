@@ -505,7 +505,7 @@ fn graduation_reserve_stays_outside_trading_and_pays_only_recorded_amount_all_en
             );
         }
         let supply = token_supply(&reserved.state, reserved.launch);
-        assert_eq!(supply, token_supply(&baseline.state, baseline.launch) + 120);
+        assert_eq!(supply, token_supply(&baseline.state, baseline.launch));
         // Curve fixtures buy launch tokens. Release the separate allocation in the
         // other engines before donating.
         if kind != factory_core::GraduationIntentKind::Curve {

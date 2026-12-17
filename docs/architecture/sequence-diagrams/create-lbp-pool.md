@@ -1,6 +1,6 @@
 # Create a fixed-price or weighted sale pool
 
-This diagram shows the planned deposit flow in one creator-signed transaction for a fresh public fixed-price or weighted sale. See the [workspace guide](../workspace-guide.md#execution-and-evidence-limits) for execution evidence.
+This diagram shows the deposit flow in one creator-signed transaction for a fresh public fixed-price or weighted sale. See the [workspace guide](../workspace-guide.md#execution-and-evidence-limits) for execution evidence.
 
 The namespace must exist. The creator supplies typed immutable terms, inventory and optional creator allocation. Fixed-price terms require a positive exact price in smallest units. Weighted terms require a collateral seed and a valid normalized weight schedule. See [fixed-price setup](../../adr/0032-fixed-price-lbp-setup.md), [weighted setup](../../adr/0031-shared-launch-factory.md#shared-setup) and [time and weight bounds](../../adr/0026-lbp-clock-and-poke.md).
 

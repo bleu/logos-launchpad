@@ -19,7 +19,7 @@ pub(super) fn inputs() -> WeightedInputs {
         graduation_policy: factory_core::GraduationPolicy::default(),
         namespace: id(40),
         launch_salt: [3; 32],
-        name: "Weighted".into(),
+        token_definition_id: id(51),
         uri: "https://example.test/weighted".into(),
         graduation_reserve: 0,
         sale_inventory: 800,
@@ -88,7 +88,7 @@ pub(super) fn holding(definition: AccountId, balance: u128) -> Vec<u8> {
 
 fn definition() -> Vec<u8> {
     TokenState::Definition(TokenDefinition {
-        name: inputs().name,
+        name: "Weighted".into(),
         total_supply: 1000,
         authority: None,
     })
@@ -132,13 +132,13 @@ fn finish_clock(input: &ReceiveInput, mut response: Response) -> Result<Response
     Ok(response)
 }
 
-pub(super) fn minted(release: CreatorAllocationRelease) -> (ReceiveInput, Response, Creation) {
+pub(super) fn deposited(release: CreatorAllocationRelease) -> (ReceiveInput, Response, Creation) {
     let mut value = inputs();
     value.allocation_release = release;
-    minted_with_terms(value)
+    deposited_with_terms(value)
 }
 
-fn minted_with_terms(value: WeightedInputs) -> (ReceiveInput, Response, Creation) {
+fn deposited_with_terms(value: WeightedInputs) -> (ReceiveInput, Response, Creation) {
     let input = creation(value);
     let response = handle(&input).unwrap();
     let setup = Creation::new(&input, &response);
@@ -146,7 +146,7 @@ fn minted_with_terms(value: WeightedInputs) -> (ReceiveInput, Response, Creation
     let response = handle(&input).unwrap();
     let input = reply(&input, &response, definition());
     let ready = finish_clock(&input, handle(&input).unwrap()).unwrap();
-    (input, setup.finish_mint(&ready), setup)
+    (input, setup.finish_deposit(&ready), setup)
 }
 
 pub(super) fn advance(
@@ -179,16 +179,13 @@ pub(super) fn advance(
     };
     input = weighted_authorized(&input, &response);
     let mut response = handle(&input)?;
-    let first = state.creation_stage == LbpCreationStage::Minted;
+    let first = state.creation_stage == LbpCreationStage::Depositing;
     let mut values = vec![
         definition(),
         holding(state.token_definition_id, if first { 1000 } else { 0 }),
         holding(state.token_definition_id, if first { 0 } else { 800 }),
         holding(state.token_definition_id, if first { 0 } else { 200 }),
     ];
-    if first {
-        values.push(holding(state.token_definition_id, 0));
-    }
     values.extend(extra);
     for value in values {
         assert!(
@@ -223,7 +220,7 @@ pub(super) fn prepared_with_terms(
     let policies = terms.ending_policy;
     let trade_mode = terms.trade_mode;
     let sell_fee_bps = terms.sell_fee_bps;
-    let (input, response, setup) = minted_with_terms(terms);
+    let (input, response, setup) = deposited_with_terms(terms);
     assert_eq!(
         LbpLaunchState::decode(response.post_state.as_ref().unwrap())
             .unwrap()

@@ -3,7 +3,7 @@ use std::io::{self, Write};
 use common::HashType;
 use launchpad_client::{
     AdminHandover, FeeCollectionReceipt, GraduationReceipt, GraduationStage, LifecycleReceipt,
-    NamespaceReceipt,
+    NamespaceReceipt, TokenCreationReceipt,
 };
 use lee::AccountId;
 use serde_json::json;
@@ -11,6 +11,7 @@ use serde_json::json;
 #[derive(Debug)]
 pub(super) struct WriteSuccess {
     hashes: Vec<HashType>,
+    token_definition: Option<AccountId>,
     launch_salt: Option<[u8; 32]>,
     authority_holders: Vec<AccountId>,
     admin_handover: Option<AdminHandover>,
@@ -30,6 +31,7 @@ impl WriteSuccess {
         Self {
             hashes,
             launch_salt: None,
+            token_definition: None,
             authority_holders: Vec::new(),
             admin_handover: None,
             creation: None,
@@ -42,6 +44,13 @@ impl WriteSuccess {
         Self {
             launch_salt,
             ..Self::new(vec![hash])
+        }
+    }
+
+    pub(super) fn token(receipt: TokenCreationReceipt) -> Self {
+        Self {
+            token_definition: Some(receipt.token_definition_id),
+            ..Self::single(receipt.transaction_hash, None)
         }
     }
 
@@ -119,6 +128,9 @@ impl WriteSuccess {
                 "launch_salt": salt,
                 "authority_holders": holders,
             });
+            if let Some(id) = self.token_definition {
+                view["token_definition"] = json!(id.to_string());
+            }
             if let Some(Creation { stage, pool }) = self.creation {
                 view["setup_stage"] = json!(stage);
                 view["funded"] = json!(true);
@@ -142,6 +154,9 @@ impl WriteSuccess {
             return writeln!(output, "{view}");
         }
         write!(output, "{status}: submission={submission}")?;
+        if let Some(id) = self.token_definition {
+            write!(output, " token_definition={id}")?;
+        }
         if let Some(salt) = salt {
             write!(output, " launch_salt={salt}")?;
         }

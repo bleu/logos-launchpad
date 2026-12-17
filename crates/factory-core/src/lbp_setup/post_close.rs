@@ -199,16 +199,12 @@ fn payout_mode_matches(saved: LbpSetupMode, pool: lbp_core::PoolMode) -> bool {
 }
 
 impl LbpLaunchState {
-    pub(in crate::lbp_setup) fn validate_factory(&self, factory: Actor) -> Result<(), Error> {
+    pub fn validate_factory(&self, factory: Actor) -> Result<(), Error> {
         self.validate_terms()?;
         if factory.account_id
             != compute_factory_pda(self.namespace, factory.program_account_id, self.launch_salt)
-            || self.token_definition_id
-                != compute_definition_pda(
-                    self.namespace,
-                    factory.program_account_id,
-                    self.launch_salt,
-                )
+            || self.token_definition_id == AccountId::default()
+            || self.token_definition_id == self.collateral_definition_id
             || self.creator_role_id
                 != compute_creator_role_pda(
                     self.namespace,

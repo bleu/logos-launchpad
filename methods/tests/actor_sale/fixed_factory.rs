@@ -213,7 +213,7 @@ pub(super) fn fixed_factory_env_with_reserve(
     let creator = public_account_id(&key);
     let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-    let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+    let launch = LAUNCH;
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
     let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     let role = factory_core::compute_creator_role_pda(NAMESPACE, FACTORY, salt);
@@ -247,6 +247,7 @@ pub(super) fn fixed_factory_env_with_reserve(
                     ]
                     .map(|(address, program)| (address, program, true)),
                 )
+                .with_public_accounts(creator_inventory(creator, 1_000 + graduation_reserve))
                 .with_public_accounts([
                     token_definition(COLLATERAL, "Collateral", 10_000),
                     token_holding(creator, COLLATERAL, 1_000),
@@ -263,13 +264,12 @@ pub(super) fn fixed_factory_env_with_reserve(
         Actor::new(role, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        token_actor(mint),
         ata_actor(ATA_PROGRAM_ACCOUNT_ID),
         token_actor(launch),
         token_actor(COLLATERAL),
         clock_core::clock_actor(),
     ];
-    for owner in [factory, mint, escrow, pool, creator, role, launch] {
+    for owner in [factory, mint, escrow, pool, creator, role] {
         actors.extend([
             Actor::new(owner, FACTORY),
             Actor::new(owner, LBP),
@@ -299,7 +299,7 @@ pub(super) fn fixed_factory_env_with_reserve(
                 graduation_hook,
                 namespace: NAMESPACE,
                 launch_salt: salt,
-                name: "Fixed".into(),
+                token_definition_id: launch,
                 uri: "https://example.test/fixed".into(),
                 graduation_reserve,
                 sale_inventory: 800,
@@ -338,6 +338,9 @@ pub(super) fn fixed_factory_env_with_reserve(
         factory_core::LbpCreationStage::Complete
     );
     assert_eq!(stored.buy_policy, policy);
+    assert_eq!(stored.token_definition_id, LAUNCH);
+    assert_eq!(stored.deposit, 1_000 + graduation_reserve);
+    assert_eq!(stored.total_supply, LAUNCH_SUPPLY);
     assert_eq!(stored.ending_policy, ending_policy);
     assert_eq!(stored.early_close_policy, early_close_policy);
     assert_eq!(stored.sell_fee_bps, sell_fee_bps);
@@ -363,13 +366,7 @@ pub(super) fn fixed_factory_env_with_reserve(
     if released {
         assert_eq!(balance(&state, creator, launch), 200);
     } else {
-        assert!(
-            state
-                .get_account_by_id(holding(creator, launch).account_id)
-                .data
-                .actor_state(TOKEN_PROGRAM_ACCOUNT_ID)
-                .is_empty()
-        );
+        assert_eq!(balance(&state, creator, launch), 0);
     }
     assert_eq!(
         balance(&state, escrow, launch),

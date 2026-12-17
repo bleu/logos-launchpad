@@ -199,7 +199,7 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
                 graduation_hook_configuration: vec![],
                 namespace: fixture.namespace,
                 launch_salt: SALT,
-                name: "Sale".into(),
+                token_definition_id: fixture.definition,
                 uri: "ipfs://sale".into(),
                 graduation_reserve: 0,
                 sale_reserve: 400,

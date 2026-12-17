@@ -119,7 +119,7 @@ fn settlement_manual_credit_failure_is_atomic_and_retry_keeps_surplus() {
 #[test]
 #[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
-    let mut fixture = factory_fixture();
+    let mut fixture = crate::fixture::factory_fixture_with_supply(475);
     let collateral = fixture.collateral;
     let creator = key(48);
     let create = factory_core::Message::CreateFactoryPool {
@@ -134,7 +134,7 @@ fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
         graduation_hook_configuration: vec![],
         namespace: fixture.namespace,
         launch_salt: SALT,
-        name: "Recovery".into(),
+        token_definition_id: fixture.definition,
         uri: "ipfs://recovery".into(),
         graduation_reserve: 25,
         sale_reserve: 400,
@@ -171,8 +171,10 @@ fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
         "Unauthorized",
     );
 
+    assert_eq!(balance(&fixture.state, id(&creator), definition), 475);
     set_holding(&mut fixture, pool, definition, definition, 0);
     fixture.call(&creator, create).unwrap();
+    assert_eq!(balance(&fixture.state, id(&creator), definition), 0);
     let sale = saved(&fixture);
     assert_eq!(sale.creation_stage, factory_core::CreationStage::Active);
     assert!(pool_state(&fixture).funded);

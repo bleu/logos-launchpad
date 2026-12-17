@@ -596,7 +596,7 @@ fn permissionless_curve_graduation_splits_unsold_and_collateral_without_minting_
     }
     let tokens = balance(&env.state, creator, env.launch);
     let collateral = balance(&env.state, creator, COLLATERAL);
-    assert_eq!(token_supply(&env.state, env.launch), 4_200);
+    assert_eq!(token_supply(&env.state, env.launch), LAUNCH_SUPPLY);
     assert_eq!(
         saved_curve_factory(&env).graduation_policy,
         test_graduation_policy(true)
@@ -621,7 +621,7 @@ fn permissionless_curve_graduation_splits_unsold_and_collateral_without_minting_
     assert_eq!(balance(&env.state, adapter, COLLATERAL), 67);
     assert_eq!(balance(&env.state, creator, env.launch), tokens + 2_250);
     assert_eq!(balance(&env.state, creator, COLLATERAL), collateral + 45);
-    assert_eq!(token_supply(&env.state, env.launch), 4_200);
+    assert_eq!(token_supply(&env.state, env.launch), LAUNCH_SUPPLY);
     assert_eq!(balance(&env.state, env.escrow, env.launch), 200);
     assert_eq!(balance(&env.state, env.pool, env.launch), 7);
     assert_eq!(balance(&env.state, env.pool, COLLATERAL), 41);
@@ -673,7 +673,7 @@ fn signed_curve_manual_settlement_pays_both_assets_and_keeps_the_unsold_snapshot
     );
     assert_eq!(balance(&env.state, creator, env.launch), tokens + 3_000);
     assert_eq!(balance(&env.state, creator, COLLATERAL), collateral + 112);
-    assert_eq!(token_supply(&env.state, env.launch), 4_200);
+    assert_eq!(token_supply(&env.state, env.launch), LAUNCH_SUPPLY);
 }
 
 #[test]
@@ -699,16 +699,19 @@ fn signed_lbp_independent_zero_and_single_asset_policies_still_require_the_adapt
             );
             env.state = fixed_config(env.state, 100, NEXT_TREASURY, true);
             env.execute(lbp_hook_message(creator), 300_000).unwrap();
-            assert_lbp_graduated(&env, weighted, &initial, collateral, 1_000, false, false);
+            assert_lbp_graduated(
+                &env,
+                weighted,
+                &initial,
+                collateral,
+                LAUNCH_SUPPLY,
+                false,
+                false,
+            );
             if launch_bps == 0 {
                 assert_eq!(balance(&env.state, creator, env.launch), 800);
             } else {
-                let creator_holding = holding(creator, env.launch);
-                assert!(
-                    env.state
-                        .get_account_by_id_ref(creator_holding.account_id)
-                        .is_none()
-                );
+                assert_eq!(balance(&env.state, creator, env.launch), 0);
             }
             reject_lbp_factory(
                 &mut env,
@@ -753,7 +756,7 @@ fn signed_fixed_depletion_graduates_zero_unsold_with_a_full_launch_share() {
     );
     assert_eq!(balance(&env.state, creator, env.launch), tokens);
     assert_eq!(balance(&env.state, creator, COLLATERAL), collateral + 900);
-    assert_eq!(token_supply(&env.state, env.launch), 1_000);
+    assert_eq!(token_supply(&env.state, env.launch), LAUNCH_SUPPLY);
     assert_eq!(
         lbp_launch(&env).settlement_progress,
         lbp_core::SettlementProgress::Graduated

@@ -36,7 +36,7 @@ flowchart TB
     Distribution -->|Pay recipients| ATA
 ```
 
-Curve and LBP each price trades and keep custody for their own pools. Factory, Curve and LBP read balances from Token and use ATA to authorize spending. The [vendored Token copy](../../third-party/lez-programs/README.md) has a patch for Factory minting. Role Authority uses the [third-party Admin Authority library](../../third-party/lez-authority/README.md), which has no separate deployment.
+Curve and LBP each price trades and keep custody for their own pools. Factory, Curve and LBP read balances from Token and use ATA to authorize spending. The [vendored Token copy](../../third-party/lez-programs/README.md) has a patch for the separate `create-token` transaction. Role Authority uses the [third-party Admin Authority library](../../third-party/lez-authority/README.md), which has no separate deployment.
 
 Namespace settings, fee treasuries and the emergency authority are state or accounts, with no separate program to install. The LEZ Program Loader is already on the network and installs the six programs. Weighted pricing uses the [LEZ Clock](workspace-guide.md#weighted-pricing-clock); its math is unaudited. The optional Distribution Adapter does not create DEX liquidity.
 

@@ -37,7 +37,7 @@ impl Cli {
             {
                 eyre::bail!("nonzero graduation percentages require --graduation-hook-program-id");
             }
-            let start = match args.engine {
+            let start = match args.identity.engine {
                 Engine::BondingCurve => None,
                 Engine::Weighted => args.start_at,
                 Engine::FixedPrice => Some(args.start_now.or(args.start_at).ok_or_else(|| {
@@ -47,22 +47,19 @@ impl Cli {
             args.ending_policy().validate(start, args.end_timestamp)?;
         }
         let creator = match &self.command {
+            Command::CreateToken(args) => Some(args.creator),
             Command::CreateSale(args) => Some(args.creator),
             _ => None,
         };
         if creator.is_some_and(AccountLocation::is_private) {
             return Err(launchpad_client::ClientError::UnsupportedPrivateAuthority.into());
         }
-        let collateral = match &self.command {
-            Command::CreateSale(args) => Some(args.collateral_definition),
-            _ => None,
-        };
         let participant = match &self.command {
             Command::Buy(args) => args.trade.participant,
             Command::Sell(args) => args.trade.participant,
             _ => None,
         };
-        if [self.namespace, collateral, participant]
+        if [self.namespace, participant]
             .into_iter()
             .flatten()
             .any(AccountLocation::is_private)
@@ -75,7 +72,9 @@ impl Cli {
 
 #[derive(Debug, Subcommand)]
 pub(super) enum Command {
-    /// Create and fund a factory sale.
+    /// Create a fixed supply in the creator's token account without opening a sale.
+    CreateToken(CreateTokenArgs),
+    /// Fund one sale with existing tokens from the creator's associated token account.
     #[command(alias = "launch")]
     CreateSale(Box<CreateSaleArgs>),
     /// Pause trades on one factory sale.
@@ -108,7 +107,8 @@ pub(super) enum Command {
     #[command(override_usage = concat!(
         "launchpad sale-info --pool <POOL> [OPTIONS]\n       ",
         "launchpad sale-info --namespace <NAMESPACE> --engine <ENGINE> --launch-salt <LAUNCH_SALT> ",
-        "--collateral-definition <COLLATERAL_DEFINITION> --factory-program-account <FACTORY_PROGRAM_ACCOUNT> ",
+        "--token-definition <TOKEN_DEFINITION> --collateral-definition <COLLATERAL_DEFINITION>",
+        " --factory-program-account <FACTORY_PROGRAM_ACCOUNT> ",
         "--engine-program-account <ENGINE_PROGRAM_ACCOUNT> [OPTIONS]"
     ))]
     SaleInfo(sale_info::SaleInfoArgs),
@@ -342,9 +342,28 @@ impl From<AllocationReleaseArg> for CreatorAllocationRelease {
 }
 
 #[derive(Debug, Args)]
+pub(super) struct CreateTokenArgs {
+    /// Public account that receives the full supply.
+    #[arg(long, value_parser = parse_account_location)]
+    pub(super) creator: AccountLocation,
+    /// Unique 32-byte hexadecimal token salt for this creator. Independent of sale salts.
+    #[arg(long, value_parser = parse_salt)]
+    pub(super) token_salt: [u8; 32],
+    #[arg(long)]
+    pub(super) name: String,
+    /// Fixed supply in the smallest token units. The token has no mint authority.
+    #[arg(long)]
+    pub(super) total_supply: u128,
+    #[arg(long)]
+    pub(super) factory_program_path: PathBuf,
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) factory_program_account: lee::AccountId,
+}
+
+#[derive(Debug, Args)]
 pub(super) struct CreateSaleArgs {
-    #[arg(long, value_enum)]
-    pub(super) engine: Engine,
+    #[command(flatten)]
+    pub(super) identity: sale_info::SaleIdentityArgs,
     #[arg(long, value_enum)]
     trade_mode: TradeModeArg,
     /// Optional sale allowlist root (64 hexadecimal characters).
@@ -378,10 +397,6 @@ pub(super) struct CreateSaleArgs {
         conflicts_with = "graduation_hook_configuration"
     )]
     pub(super) distribution_configuration: Option<PathBuf>,
-    #[command(flatten)]
-    pub(super) launch: LaunchArgs,
-    #[arg(long)]
-    name: String,
     #[arg(long)]
     uri: String,
     #[arg(long = "sale-reserve", alias = "d")]
@@ -441,8 +456,6 @@ pub(super) struct CreateSaleArgs {
     /// Sale end time in Unix seconds; required for scheduled or either ending.
     #[arg(long = "end-timestamp", required_if_eq_any = [("engine", "weighted"), ("ending_policy", "scheduled"), ("ending_policy", "either")])]
     end_timestamp: Option<u64>,
-    #[arg(long = "collateral-definition", value_parser = parse_account_location)]
-    pub(super) collateral_definition: AccountLocation,
     /// Account that authorizes the factory launch.
     #[arg(long, value_parser = parse_account_location)]
     pub(super) creator: AccountLocation,
@@ -452,21 +465,13 @@ pub(super) struct CreateSaleArgs {
     /// Compiled factory guest binary deployed for this walkthrough.
     #[arg(long = "factory-program-path")]
     pub(super) factory_program_path: PathBuf,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) factory_program_account: lee::AccountId,
-    /// Deployed curve or LBP program account, for the selected engine.
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) engine_program_account: lee::AccountId,
-    /// Deployed namespace program account for LBP sales.
-    #[arg(long, value_parser = parse_public_account_id, required_if_eq_any([("engine", "fixed-price"), ("engine", "weighted")]))]
-    pub(super) namespace_program_account: Option<lee::AccountId>,
 }
 
 impl CreateSaleArgs {
     fn validate_engine_flags(&self) -> Result<()> {
-        let curve = matches!(self.engine, Engine::BondingCurve);
-        let fixed = matches!(self.engine, Engine::FixedPrice);
-        let weighted = matches!(self.engine, Engine::Weighted);
+        let curve = matches!(self.identity.engine, Engine::BondingCurve);
+        let fixed = matches!(self.identity.engine, Engine::FixedPrice);
+        let weighted = matches!(self.identity.engine, Engine::Weighted);
         for (flag, present, allowed) in [
             (
                 "--virtual-token-reserve",
@@ -481,7 +486,7 @@ impl CreateSaleArgs {
             ("--now", self.now.is_some(), curve),
             (
                 "--namespace-program-account",
-                self.namespace_program_account.is_some(),
+                self.identity.namespace_program_account.is_some(),
                 !curve,
             ),
             (
@@ -547,7 +552,7 @@ impl CreateSaleArgs {
             graduation_policy: self.graduation_policy(),
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
-            name: self.name.clone(),
+            token_definition_id: sale.token_definition,
             uri: self.uri.clone(),
             sale_inventory: self.sale_reserve,
             graduation_reserve: self.graduation_reserve,
@@ -587,7 +592,7 @@ impl CreateSaleArgs {
             graduation_policy: self.graduation_policy(),
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
-            name: self.name.clone(),
+            token_definition_id: sale.token_definition,
             uri: self.uri.clone(),
             sale_inventory: self.sale_reserve,
             graduation_reserve: self.graduation_reserve,
@@ -665,7 +670,6 @@ impl CreateSaleArgs {
             sell_fee_bps: self.sell_fee_bps,
             per_block_token_limit: self.per_block_token_limit,
             graduation_hook: self.raw_graduation_hook(),
-            name: self.name.clone(),
             uri: self.uri.clone(),
             sale_reserve: self.sale_reserve,
             graduation_reserve: self.graduation_reserve,
@@ -686,7 +690,7 @@ impl CreateSaleArgs {
 #[derive(Debug, Clone, Args)]
 pub(super) struct LaunchArgs {
     /// Explicit 32-byte hexadecimal sale salt within the selected namespace.
-    #[arg(long, value_parser = parse_launch_salt)]
+    #[arg(long, value_parser = parse_salt)]
     pub(super) launch_salt: [u8; 32],
 }
 
@@ -944,9 +948,9 @@ fn parse_nominee(raw: &str) -> Result<lee::AccountId, String> {
     Ok(account)
 }
 
-pub(super) fn parse_launch_salt(raw: &str) -> Result<[u8; 32], String> {
-    let bytes = hex::decode(raw).map_err(|_| "launch salt must be hexadecimal".to_owned())?;
+pub(super) fn parse_salt(raw: &str) -> Result<[u8; 32], String> {
+    let bytes = hex::decode(raw).map_err(|_| "salt must be hexadecimal".to_owned())?;
     bytes
         .try_into()
-        .map_err(|_| "launch salt must contain exactly 32 bytes (64 hex characters)".to_owned())
+        .map_err(|_| "salt must contain exactly 32 bytes (64 hex characters)".to_owned())
 }

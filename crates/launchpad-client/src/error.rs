@@ -121,6 +121,14 @@ pub enum ClientError {
     QuoteBuyWithCollateral(#[source] pool::SwapError),
     #[error("cannot quote LBP trade: {0}")]
     QuoteLbpTrade(#[source] lbp_core::Error),
+    #[error("reading the launch token definition {definition}")]
+    ReadTokenDefinition {
+        definition: AccountId,
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+    #[error("invalid launch token definition {0}")]
+    InvalidTokenDefinition(AccountId),
     #[error("reading the pool holding {holding}")]
     ReadTradeHolding {
         holding: AccountId,

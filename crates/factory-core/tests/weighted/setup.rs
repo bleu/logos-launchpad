@@ -4,6 +4,14 @@ use curve_core::token_custody::{
 };
 
 #[test]
+fn weighted_setup_rejects_another_accounts_spending_grant() {
+    let mut input = creation(inputs());
+    input.grants.remove(&ata_actor(id(42)));
+    input.grants.insert(ata_actor(id(99)));
+    assert_eq!(handle(&input).err(), Some(Error::Unauthorized));
+}
+
+#[test]
 fn weighted_creation_validates_terms_and_keeps_a_separate_mode() {
     for case in 0..9 {
         let mut value = inputs();
@@ -13,13 +21,10 @@ fn weighted_creation_validates_terms_and_keeps_a_separate_mode() {
             2 => value.token_weight_end = lbp_core::WEIGHT_TOTAL - lbp_core::MIN_WEIGHT + 1,
             3 => value.end_timestamp = value.start_timestamp,
             4 => value.creator = AccountId::default(),
-            5 => value.name.clear(),
+            5 => value.token_definition_id = AccountId::default(),
             6 => value.uri.clear(),
             7 => value.creator_allocation = u128::MAX,
-            _ => {
-                value.collateral_definition_id =
-                    factory_core::compute_definition_pda(value.namespace, id(7), value.launch_salt)
-            }
+            _ => value.collateral_definition_id = value.token_definition_id,
         }
         assert_eq!(
             handle(&creation(value)).err(),
@@ -30,7 +35,7 @@ fn weighted_creation_validates_terms_and_keeps_a_separate_mode() {
             })
         );
     }
-    let (_, response, setup) = minted(CreatorAllocationRelease::AfterEnd);
+    let (_, response, setup) = deposited(CreatorAllocationRelease::AfterEnd);
     let state = LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert!(matches!(
         state.mode,
@@ -39,13 +44,13 @@ fn weighted_creation_validates_terms_and_keeps_a_separate_mode() {
             ..
         }
     ));
-    assert_eq!(state.total_supply, 1000);
+    assert_eq!(state.deposit, 1000);
     setup.assert_rejects_external_continuation(&response);
     let stale = setup.continuation(&response, LbpCreationStage::Allocated);
     assert_eq!(handle(&stale).err(), Some(Error::StaleStage));
-    let mut request = setup.continuation(&response, LbpCreationStage::Minted);
+    let mut request = setup.continuation(&response, LbpCreationStage::Depositing);
     request.message = borsh::to_vec(&Message::ContinueFixedPriceCreation {
-        expected_stage: LbpCreationStage::Minted,
+        expected_stage: LbpCreationStage::Depositing,
         creator: id(42),
         now: 100,
     })
@@ -186,7 +191,7 @@ fn allowlisted_inputs() -> WeightedInputs {
     let pool = lbp_core::compute_pool_pda(
         terms.namespace,
         terms.lbp_program_id,
-        factory_core::compute_definition_pda(terms.namespace, id(7), terms.launch_salt),
+        terms.token_definition_id,
         terms.collateral_definition_id,
         factory,
     );
@@ -399,10 +404,10 @@ fn weighted_created_event_names_the_launch_and_original_seed_once() {
             }
         )]
     );
-    let (_, minted, _) = minted(CreatorAllocationRelease::AfterEnd);
-    assert!(minted.events.is_empty());
+    let (_, deposited, _) = deposited(CreatorAllocationRelease::AfterEnd);
+    assert!(deposited.events.is_empty());
     let mut replay = input;
-    replay.pre_state = minted.post_state.unwrap();
+    replay.pre_state = deposited.post_state.unwrap();
     assert_eq!(handle(&replay).err(), Some(Error::AlreadyInitialized));
 }
 

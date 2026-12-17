@@ -791,6 +791,7 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
             factory_program_id: factory.program_account_id,
             lbp_program_id: launch.lbp_program_id,
             namespace_program_id: id(5),
+            token_definition: launch.token_definition_id,
             collateral_definition: launch.collateral_definition_id,
             launch_salt: launch.launch_salt,
         };

@@ -3,8 +3,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use curve_core::token_custody::{create_holding, holding_address, token, token_actor, transfer};
 use factory_core::{
     AdapterState, FactoryState, GraduationIntentKind, GraduationRequest, GraduationResult,
-    LbpLaunchState, LbpSetupMode, compute_definition_pda, compute_factory_pda,
-    compute_graduation_pda, compute_graduation_seed,
+    LbpLaunchState, LbpSetupMode, compute_factory_pda, compute_graduation_pda,
+    compute_graduation_seed,
 };
 use lee_core::{
     account::{AccountId, Actor},
@@ -320,6 +320,7 @@ pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
             let view = AdapterState::public_view(
                 state.factory,
                 state.accepted_intent,
+                state.definitions[0],
                 state.receipt.clone(),
             );
             Ok(Response::keep_state().send_sync(
@@ -387,6 +388,9 @@ fn finish_initialization(
     let reply: StateReply = borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
     let (saved_namespace, salt, launch, collateral, hook, actual_kind) =
         if let Ok(value) = LbpLaunchState::decode(&reply.state) {
+            value
+                .validate_factory(factory)
+                .map_err(|_| Error::WrongAccount)?;
             (
                 value.namespace,
                 value.launch_salt,
@@ -415,7 +419,7 @@ fn finish_initialization(
         || salt != launch_salt
         || factory.account_id
             != compute_factory_pda(namespace, factory.program_account_id, launch_salt)
-        || launch != compute_definition_pda(namespace, factory.program_account_id, launch_salt)
+        || launch == AccountId::default()
         || launch == collateral
         || hook.program_id != input.receiver.program_account_id
     {

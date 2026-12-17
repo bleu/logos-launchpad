@@ -61,7 +61,7 @@ fn weighted_controls_bind_initial_policies_through_setup() {
 
 #[test]
 fn shared_controls_require_the_sale_creator_on_every_call_before_pool_forwarding() {
-    let (input, response, _) = minted(CreatorAllocationRelease::AfterEnd);
+    let (input, response, _) = deposited(CreatorAllocationRelease::AfterEnd);
     let mut state = LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = LbpCreationStage::Complete;
     state.pause_policy = curve_core::PausePolicy::AuthorityControlled;
@@ -75,7 +75,7 @@ fn shared_controls_require_the_sale_creator_on_every_call_before_pool_forwarding
 
 #[test]
 fn legacy_weighted_pause_keeps_its_weighted_pool_alias() {
-    let (mut input, response, _) = minted(CreatorAllocationRelease::AfterEnd);
+    let (mut input, response, _) = deposited(CreatorAllocationRelease::AfterEnd);
     let mut state = LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = LbpCreationStage::Complete;
     input.pre_state = borsh::to_vec(&state).unwrap().into();

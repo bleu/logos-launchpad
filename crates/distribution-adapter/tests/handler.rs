@@ -1,6 +1,6 @@
 use curve_core::token_custody::{
     ata_actor, holding_address,
-    token::{InitialHoldingGrant, TokenDefinition, TokenHolding, TokenState},
+    token::{TokenDefinition, TokenHolding, TokenState},
     token_actor,
 };
 use distribution_adapter::{Configuration, Rule, State, VERSION};
@@ -76,7 +76,7 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
             graduation_hook_configuration: borsh::to_vec(&configuration()).unwrap(),
             namespace: id(40),
             launch_salt: [3; 32],
-            name: "Launch".into(),
+            token_definition_id: id(51),
             uri: "uri".into(),
             graduation_reserve: 0,
             sale_reserve: 800,
@@ -103,7 +103,7 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
                 graduation_policy: GraduationPolicy::default(),
                 namespace: id(40),
                 launch_salt: [3; 32],
-                name: "Launch".into(),
+                token_definition_id: id(51),
                 uri: "uri".into(),
                 graduation_reserve: 0,
                 sale_inventory: 800,
@@ -135,7 +135,7 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
                 graduation_policy: GraduationPolicy::default(),
                 namespace: id(40),
                 launch_salt: [3; 32],
-                name: "Launch".into(),
+                token_definition_id: id(51),
                 uri: "uri".into(),
                 graduation_reserve: 0,
                 sale_inventory: 800,
@@ -223,20 +223,7 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
         message: mint.message,
     })
     .unwrap();
-    let raw = prepared.sync_messages.last().unwrap().to;
-    let state = handle(&ReceiveInput {
-        receiver: input.receiver,
-        from: Some(raw),
-        grants: [raw].into(),
-        pre_state: prepared.post_state.unwrap(),
-        message: borsh::to_vec(&InitialHoldingGrant {
-            holding: raw.account_id,
-        })
-        .unwrap(),
-    })
-    .unwrap()
-    .post_state
-    .unwrap();
+    let state = prepared.post_state.unwrap();
     let read = handle(&ReceiveInput {
         receiver: input.receiver,
         from: Some(initialization(kind).receiver),
@@ -288,10 +275,7 @@ fn initialization_binds_each_sale_kind_configuration_assets_and_public_projectio
         assert_eq!(state.configuration, configuration());
         assert_eq!(state.configuration.hash(), state.configuration_hash);
         assert_eq!(state.accepted_intent, kind);
-        assert_eq!(
-            state.definitions,
-            [compute_definition_pda(id(40), id(7), [3; 32]), id(41)]
-        );
+        assert_eq!(state.definitions, [id(51), id(41)]);
         assert!(state.is_idle());
         input.from = Some(state.factory);
         input.message = borsh::to_vec(&AdapterMessage::ReadState).unwrap();

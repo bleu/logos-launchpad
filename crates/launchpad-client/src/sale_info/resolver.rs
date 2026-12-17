@@ -64,15 +64,22 @@ pub(crate) enum PoolSnapshot {
 }
 
 impl ResolvedPool {
-    /// Report saved terms and setup progress without another account read.
-    pub fn into_sale_info(self) -> Result<SaleInfo> {
+    /// Read the current token definition alongside the saved sale terms.
+    pub async fn into_sale_info(self, client: &impl WalletSequencerClient) -> Result<SaleInfo> {
+        let definition = match self.selection {
+            SaleSelection::BondingCurve(sale) => sale.token_definition,
+            SaleSelection::FixedPrice(sale) | SaleSelection::Weighted(sale) => {
+                sale.token_definition
+            }
+        };
+        let current = super::read_definition(client, definition).await?;
         match self.snapshot {
             PoolSnapshot::BondingCurve { factory, pool } => {
                 let address = pool.owner;
-                curve_info(address, *factory, Some(*pool))
+                curve_info(address, *factory, Some(*pool), current)
             }
             PoolSnapshot::Lbp { factory, pool } => {
-                Ok(lbp_info(pool.factory_owner, *factory, Some(&pool)))
+                Ok(lbp_info(pool.factory_owner, *factory, Some(&pool), current))
             }
         }
     }
@@ -86,7 +93,8 @@ pub async fn load_sale_info_by_pool(
 ) -> Result<SaleInfo> {
     resolve_pool(client, pool, deployments)
         .await?
-        .into_sale_info()
+        .into_sale_info(client)
+        .await
 }
 
 /// Resolve a pool against the supplied trusted program accounts.
@@ -188,6 +196,7 @@ async fn resolve_curve_pool(
         factory_program_id: deployment.factory,
         curve_program_id: actor.program_account_id,
         launch_salt: factory.launch_salt,
+        token_definition: factory.token_definition_id,
         collateral_definition: pool.token1_definition_id,
     };
     if factory.pool_id != actor.account_id
@@ -233,6 +242,7 @@ async fn resolve_lbp_pool(
         factory_program_id: deployment.factory,
         lbp_program_id: actor.program_account_id,
         launch_salt: factory.launch_salt,
+        token_definition: factory.token_definition_id,
         collateral_definition: pool.collateral_definition_id,
     };
     if factory.pool_id != actor.account_id

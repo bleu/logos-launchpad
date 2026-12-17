@@ -37,6 +37,7 @@ pub(super) fn curve_sale() -> FactorySale {
         factory_program_id: id(2),
         curve_program_id: id(3),
         launch_salt: SALT,
+        token_definition: id(51),
         collateral_definition: id(4),
     }
 }
@@ -47,10 +48,10 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
         factory_program_id: factory_program,
         curve_program_id: curve_program,
         launch_salt,
+        token_definition: definition,
         collateral_definition: collateral,
     } = sale;
     let factory = factory_core::compute_factory_pda(namespace, factory_program, launch_salt);
-    let definition = factory_core::compute_definition_pda(namespace, factory_program, launch_salt);
     let bytes = borsh::to_vec(&(
         (
             BuyPolicy::Open,
@@ -61,7 +62,7 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
             0_u16,
             None::<u128>,
             None::<factory_core::GraduationHook>,
-            CreationStage::Minted,
+            CreationStage::Depositing,
             SettlementStage::Unstarted,
             None::<u64>,
         ),
@@ -75,6 +76,8 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
             GraduationPolicy::default(),
             50_u128,
             850_u128,
+            10_000_u128,
+            Some(id(53)),
             2_000_u128,
             100_u128,
         ),
@@ -97,6 +100,7 @@ pub(super) fn curve_transport() -> FixtureTransport {
     let sale = curve_sale();
     let factory = factory_core::compute_factory_pda(sale.namespace, sale.factory_program_id, SALT);
     let mut transport = FixtureTransport::default();
+    super::save_definition(&mut transport);
     transport.save(
         Actor::new(factory, sale.factory_program_id),
         borsh::to_vec(&curve_state(sale)).unwrap(),

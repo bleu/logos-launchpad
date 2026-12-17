@@ -61,14 +61,24 @@ Run upstream private-route probes by hand in a separate checkout when you evalua
 
 Run `launchpad <command> --help` for flags. See the ADRs for [role handover](../adr/0006-namespaces-and-authority.md), [ending rules](../adr/0025-sale-closing.md) and [payouts](../adr/0020-settlement-and-graduation.md). Creator pause and namespace freeze are separate controls. Use `graduate` when a sale has a saved adapter, even when its shares are zero. Check the saved stage before repeating a successful graduation call.
 
-This example uses a disposable local namespace, deployed programs, funded test accounts and a trusted Factory binary. Set the variables to values from that environment. Use a fresh 32-byte hex sale salt.
+This example uses a disposable local namespace, deployed programs, funded test accounts and a trusted Factory binary. Set the variables to values from that environment. Set `TOKEN` to the launch token definition ID. The creator needs 850 tokens in their ATA for this [deposit](../adr/0031-shared-launch-factory.md#launch-token-and-creator-deposit).
+
+If you need a new token, use a fresh 32-byte hex `TOKEN_SALT`. Set `TOKEN` to `token_definition` in the result. Skip this step for an existing token.
+
+```sh
+launchpad --json create-token --creator "$CREATOR" --token-salt "$TOKEN_SALT" \
+  --factory-program-account "$FACTORY_ACCOUNT" --factory-program-path "$FACTORY_ELF" \
+  --name "Example" --total-supply 2000
+```
+
+Use a fresh 32-byte hex sale salt for each sale.
 
 ```sh
 launchpad --json create-sale --engine bonding-curve --trade-mode buy-and-sell \
   --namespace "$NAMESPACE" --launch-salt "$SALT" --creator "$CREATOR" \
   --factory-program-account "$FACTORY_ACCOUNT" --factory-program-path "$FACTORY_ELF" \
   --engine-program-account "$CURVE_PROGRAM_ACCOUNT" --collateral-definition "$COLLATERAL" \
-  --name "Example" --uri ipfs://example --sale-reserve 800 --creator-allocation 50 \
+  --token-definition "$TOKEN" --uri ipfs://example --sale-reserve 800 --creator-allocation 50 \
   --virtual-token-reserve 2000 --virtual-collateral-reserve 100
 ```
 

@@ -56,7 +56,7 @@ fn fixed_price_setup_rejects_policy_downgrades_and_replacements() {
 
 #[test]
 fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
-    let (_, response, setup) = minted();
+    let (_, response, setup) = deposited();
     let state =
         factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     for case in 0..4 {
@@ -67,7 +67,7 @@ fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
             2 => changed.end_timestamp = Some(u64::MAX),
             _ => changed.start_timestamp = u64::MAX,
         }
-        let mut request = setup.continuation(&response, factory_core::LbpCreationStage::Minted);
+        let mut request = setup.continuation(&response, factory_core::LbpCreationStage::Depositing);
         request.pre_state = borsh::to_vec(&changed).unwrap().into();
         assert_eq!(
             factory_core::LbpLaunchState::decode(&request.pre_state).err(),
@@ -92,9 +92,9 @@ fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
         + 8;
     assert_eq!(
         &bytes[version_offset..version_offset + 2],
-        &9_u16.to_le_bytes()
+        &10_u16.to_le_bytes()
     );
-    for old_version in [2_u16, 5, 6, 8] {
+    for old_version in [2_u16, 5, 6, 8, 9] {
         bytes[version_offset..version_offset + 2].copy_from_slice(&old_version.to_le_bytes());
         assert_eq!(
             factory_core::LbpLaunchState::decode(&bytes).err(),
@@ -183,7 +183,7 @@ fn fixed_price_hook_terms_survive_pool_preparation_and_reject_adapter_substituti
     let (_, allocated) = continue_sale(
         &setup,
         &response,
-        factory_core::LbpCreationStage::Minted,
+        factory_core::LbpCreationStage::Depositing,
         1000,
         0,
         0,
@@ -242,7 +242,7 @@ fn fixed_price_trade_mode_survives_every_setup_stage_and_rejects_substitution() 
         let input = setup.namespace_reply(&initial, namespace_state());
         let checked = handle(&input).unwrap();
         let ready = handle(&reply(&input, &checked, collateral())).unwrap();
-        let mint = setup.finish_mint(&ready);
+        let mint = setup.finish_deposit(&ready);
         for response in [&initial, &checked, &mint] {
             assert_eq!(
                 factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap())
@@ -254,7 +254,7 @@ fn fixed_price_trade_mode_survives_every_setup_stage_and_rejects_substitution() 
         let (_, allocated) = continue_sale(
             &setup,
             &mint,
-            factory_core::LbpCreationStage::Minted,
+            factory_core::LbpCreationStage::Depositing,
             1000,
             0,
             0,
@@ -342,7 +342,7 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
         let input = setup.namespace_reply(&initial, namespace_state());
         let checked = handle(&input).unwrap();
         let ready = handle(&reply(&input, &checked, collateral())).unwrap();
-        let mint = setup.finish_mint(&ready);
+        let mint = setup.finish_deposit(&ready);
         for response in [&initial, &checked, &mint] {
             assert_eq!(
                 factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap())
@@ -354,7 +354,7 @@ fn fixed_price_sell_fee_survives_every_setup_stage_and_rejects_substitution() {
         let (_, allocated) = continue_sale(
             &setup,
             &mint,
-            factory_core::LbpCreationStage::Minted,
+            factory_core::LbpCreationStage::Depositing,
             1000,
             0,
             0,

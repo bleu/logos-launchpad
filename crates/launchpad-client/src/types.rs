@@ -125,6 +125,8 @@ pub struct FactorySale {
     pub curve_program_id: AccountId,
     pub launch_salt: [u8; 32],
     #[serde(deserialize_with = "deserialize_base58_account_id")]
+    pub token_definition: AccountId,
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub collateral_definition: AccountId,
 }
 
@@ -140,6 +142,8 @@ pub struct LbpSale {
     #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub lbp_program_id: AccountId,
     pub launch_salt: [u8; 32],
+    #[serde(deserialize_with = "deserialize_base58_account_id")]
+    pub token_definition: AccountId,
     #[serde(deserialize_with = "deserialize_base58_account_id")]
     pub collateral_definition: AccountId,
 }

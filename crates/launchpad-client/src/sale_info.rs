@@ -1,3 +1,7 @@
+use curve_core::token_custody::{
+    token::{TokenDefinition, TokenState},
+    token_actor,
+};
 use factory_core::{
     FactoryState, LbpCreationStage, LbpLaunchState, LbpSetupMode, compute_factory_pda,
 };
@@ -49,7 +53,12 @@ pub struct SavedSaleTerms {
     pub sale_inventory: u128,
     pub graduation_reserve: u128,
     pub creator_allocation: u128,
+    pub deposit: u128,
+    /// Total supply and authority at sale creation.
     pub total_supply: u128,
+    pub mint_authority: Option<AccountId>,
+    pub current_total_supply: u128,
+    pub current_mint_authority: Option<AccountId>,
     pub buy_policy: BuyPolicy,
     pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
@@ -142,7 +151,8 @@ pub async fn load_sale_info(
             } else {
                 None
             };
-            Ok(lbp_info(factory, state, pool.as_ref()))
+            let current = read_definition(transport, state.token_definition_id).await?;
+            Ok(lbp_info(factory, state, pool.as_ref(), current))
         }
     }
 }
@@ -160,7 +170,21 @@ async fn curve_sale_info(
     } else {
         None
     };
-    curve_info(factory, state, pool)
+    let current = read_definition(transport, state.token_definition_id).await?;
+    curve_info(factory, state, pool, current)
+}
+
+async fn read_definition(
+    client: &impl WalletSequencerClient,
+    definition: AccountId,
+) -> Result<TokenDefinition> {
+    let bytes = crate::wallet_ops::read_actor_with_client(client, token_actor(definition))
+        .await
+        .map_err(|source| ClientError::ReadTokenDefinition { definition, source })?;
+    match borsh::from_slice(&bytes) {
+        Ok(TokenState::Definition(current)) => Ok(current),
+        _ => Err(ClientError::InvalidTokenDefinition(definition)),
+    }
 }
 
 pub(super) enum SavedFactorySale {
@@ -214,6 +238,7 @@ pub(super) async fn read_saved_factory_sale(
             factory_program_id: deployment,
             lbp_program_id: state.lbp_program_id,
             launch_salt: salt,
+            token_definition: state.token_definition_id,
             collateral_definition: state.collateral_definition_id,
         };
         validate_lbp_factory_state(sale, &state)?;
@@ -225,6 +250,7 @@ pub(super) async fn read_saved_factory_sale(
         factory_program_id: deployment,
         curve_program_id: state.curve_program_id,
         launch_salt: salt,
+        token_definition: state.token_definition_id,
         collateral_definition: state.collateral_definition_id,
     };
     validate_factory_state(sale, &state)?;
@@ -258,6 +284,7 @@ fn curve_info(
     factory: AccountId,
     state: FactoryState,
     pool: Option<curve_core::PoolAccount>,
+    current: TokenDefinition,
 ) -> Result<SaleInfo> {
     let pool = pool
         .map(|saved| -> Result<_> {
@@ -294,7 +321,11 @@ fn curve_info(
             sale_inventory: state.sale_reserve,
             graduation_reserve: state.graduation_reserve,
             creator_allocation: state.creator_allocation,
+            deposit: state.deposit,
             total_supply: state.total_supply,
+            mint_authority: state.mint_authority,
+            current_total_supply: current.total_supply,
+            current_mint_authority: current.authority,
             buy_policy: state.buy_policy,
             pause_policy: state.pause_policy,
             early_close_policy: state.early_close_policy,
@@ -451,6 +482,7 @@ fn lbp_info(
     factory: AccountId,
     state: LbpLaunchState,
     pool: Option<&lbp_core::PoolAccount>,
+    current: TokenDefinition,
 ) -> SaleInfo {
     let pool = pool.map(|state| LbpPoolObservation {
         funded: state.funded,
@@ -462,14 +494,14 @@ fn lbp_info(
     match state.mode {
         LbpSetupMode::FixedPrice => SaleInfo::FixedPrice(FixedPriceSaleInfo {
             price: state.price,
-            sale: lbp_sale_info(factory, state, pool),
+            sale: lbp_sale_info(factory, state, pool, current),
         }),
         LbpSetupMode::Weighted {
             collateral_seed,
             token_weight_start,
             token_weight_end,
         } => SaleInfo::Weighted(WeightedSaleInfo {
-            sale: lbp_sale_info(factory, state, pool),
+            sale: lbp_sale_info(factory, state, pool, current),
             collateral_seed,
             token_weight_start,
             token_weight_end,
@@ -481,6 +513,7 @@ fn lbp_sale_info(
     factory: AccountId,
     state: LbpLaunchState,
     pool: Option<LbpPoolObservation>,
+    current: TokenDefinition,
 ) -> LbpSaleInfo {
     LbpSaleInfo {
         terms: SavedSaleTerms {
@@ -496,7 +529,11 @@ fn lbp_sale_info(
             sale_inventory: state.sale_inventory,
             graduation_reserve: state.graduation_reserve,
             creator_allocation: state.creator_allocation,
+            deposit: state.deposit,
             total_supply: state.total_supply,
+            mint_authority: state.mint_authority,
+            current_total_supply: current.total_supply,
+            current_mint_authority: current.authority,
             buy_policy: state.buy_policy,
             pause_policy: state.pause_policy,
             early_close_policy: state.early_close_policy,

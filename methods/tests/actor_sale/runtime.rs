@@ -33,9 +33,9 @@ pub(super) fn test_witnesses(message: &Message, keys: &[&PublicAccountSecret]) -
     WitnessSet::sign(message, &TEST_ZONE, &signers)
 }
 
-pub(super) fn creator_grants(creator: AccountId, factory: AccountId) -> [Actor; 2] {
+pub(super) fn creation_grants(creator: AccountId) -> [Actor; 2] {
     [
-        Actor::new(creator, factory),
+        ata_actor(creator),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
     ]
 }
@@ -94,7 +94,6 @@ pub(super) fn factory_pda_evidence(salt: [u8; 32], curve: bool) -> Vec<lee::Publ
     [
         factory_core::compute_factory_seed(NAMESPACE, salt),
         factory_core::compute_mint_seed(NAMESPACE, salt),
-        factory_core::compute_definition_seed(NAMESPACE, salt),
         factory_core::compute_escrow_seed(NAMESPACE, salt),
         role_seed,
     ]
@@ -334,10 +333,15 @@ pub(super) fn factory_transaction(
         instruction,
         factory_core::Message::ExecuteGraduationHook { .. }
     );
-    let mut grants = creator_grants(creator, FACTORY).to_vec();
-    if matches!(instruction, factory_core::Message::CreateWeightedLbp { .. }) {
-        grants.push(ata_actor(creator));
-    }
+    let grants = match instruction {
+        factory_core::Message::CreateFactoryPool { .. }
+        | factory_core::Message::CreateFixedPriceLbp { .. }
+        | factory_core::Message::CreateWeightedLbp { .. } => creation_grants(creator),
+        _ => [
+            Actor::new(creator, FACTORY),
+            Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+        ],
+    };
     let nonces = if graduation {
         BTreeMap::new()
     } else {
@@ -433,6 +437,15 @@ pub(super) fn tick_clock(state: &mut V03State, timestamp: u64) {
         (updated.block_id, updated.timestamp),
         (old.block_id + 1, timestamp)
     );
+}
+
+pub(super) const LAUNCH_SUPPLY: u128 = 12_000;
+
+pub(super) fn creator_inventory(creator: AccountId, amount: u128) -> [(AccountId, Account); 2] {
+    [
+        token_definition(LAUNCH, "Launch", LAUNCH_SUPPLY),
+        token_holding(creator, LAUNCH, amount),
+    ]
 }
 
 pub(super) fn token_definition(

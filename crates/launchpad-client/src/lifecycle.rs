@@ -142,7 +142,7 @@ fn verify_lbp_creation(info: SaleInfo, request: &LbpCreateRequest) -> Result<Acc
     macro_rules! common_terms_match {
         ($sale:expr, $inputs:expr) => {{
             let terms = &$sale.terms;
-            terms.name == $inputs.name
+            terms.launch_token == $inputs.token_definition_id
                 && terms.uri == $inputs.uri
                 && terms.sale_inventory == $inputs.sale_inventory
                 && terms.graduation_reserve == $inputs.graduation_reserve
@@ -604,7 +604,6 @@ fn validate_completed_creation(
         && state.virtual_token_reserve == request.virtual_token_reserve
         && state.virtual_collateral_reserve == request.virtual_collateral_reserve
         && state.end_timestamp == request.end_timestamp
-        && state.name == request.name
         && state.uri == request.uri)
     {
         return Err(ClientError::LaunchParametersMismatch);

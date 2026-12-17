@@ -424,7 +424,7 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
         graduation_policy: launchpad_client::GraduationPolicy::default(),
         namespace: creator,
         launch_salt: [6; 32],
-        name: "W".into(),
+        token_definition_id: AccountId::new([7; 32]),
         uri: "u".into(),
         graduation_reserve: 0,
         sale_inventory: 800,
@@ -446,7 +446,8 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
     let mut expected = vec![8, 0, 0, 1, 1, 1, 0, 2, 1, 0, 0, 0, 0, 0];
     expected.extend_from_slice(creator.value());
     expected.extend_from_slice(&[6; 32]);
-    expected.extend_from_slice(&[1, 0, 0, 0, b'W', 1, 0, 0, 0, b'u']);
+    expected.extend_from_slice(&[7; 32]);
+    expected.extend_from_slice(&[1, 0, 0, 0, b'u']);
     for value in [
         800u128,
         0,

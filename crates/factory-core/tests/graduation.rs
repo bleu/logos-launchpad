@@ -1,6 +1,6 @@
 use curve_core::token_custody::{
     ata_actor, holding_address,
-    token::{InitialHoldingGrant, TokenDefinition, TokenHolding, TokenState},
+    token::{TokenDefinition, TokenHolding, TokenState},
     token_actor,
 };
 use factory_core::*;
@@ -52,7 +52,7 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
             graduation_hook_configuration: vec![],
             namespace: id(40),
             launch_salt: [3; 32],
-            name: "Launch".into(),
+            token_definition_id: id(51),
             uri: "uri".into(),
             graduation_reserve: 0,
             sale_reserve: 800,
@@ -79,7 +79,7 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
                 graduation_policy: GraduationPolicy::default(),
                 namespace: id(40),
                 launch_salt: [3; 32],
-                name: "Launch".into(),
+                token_definition_id: id(51),
                 uri: "uri".into(),
                 graduation_reserve: 0,
                 sale_inventory: 800,
@@ -111,7 +111,7 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
                 graduation_policy: GraduationPolicy::default(),
                 namespace: id(40),
                 launch_salt: [3; 32],
-                name: "Launch".into(),
+                token_definition_id: id(51),
                 uri: "uri".into(),
                 graduation_reserve: 0,
                 sale_inventory: 800,
@@ -199,20 +199,7 @@ fn factory_state(kind: GraduationIntentKind) -> Vec<u8> {
         message: mint.message,
     })
     .unwrap();
-    let raw = prepared.sync_messages.last().unwrap().to;
-    let state = handle(&ReceiveInput {
-        receiver: input.receiver,
-        from: Some(raw),
-        grants: [raw].into(),
-        pre_state: prepared.post_state.unwrap(),
-        message: borsh::to_vec(&InitialHoldingGrant {
-            holding: raw.account_id,
-        })
-        .unwrap(),
-    })
-    .unwrap()
-    .post_state
-    .unwrap();
+    let state = prepared.post_state.unwrap();
     let read = handle(&ReceiveInput {
         receiver: input.receiver,
         from: Some(initialization(kind).receiver),
@@ -251,7 +238,7 @@ fn request() -> GraduationRequest {
         factory_program_id: id(7),
         namespace: id(40),
         launch_salt: [3; 32],
-        token_definition_id: compute_definition_pda(id(40), id(7), [3; 32]),
+        token_definition_id: id(51),
         collateral_definition_id: id(41),
         intent: GraduationIntent::Curve {
             launch_tokens: 100,

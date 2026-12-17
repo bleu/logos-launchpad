@@ -96,6 +96,7 @@ pub enum AdapterMessage {
 pub struct AdapterState {
     pub factory: Actor,
     pub accepted_intent: GraduationIntentKind,
+    pub token_definition_id: AccountId,
     pub receipt: Option<GraduationRequest>,
     pending: Option<(GraduationRequest, u8)>,
 }
@@ -109,11 +110,13 @@ impl AdapterState {
     pub fn public_view(
         factory: Actor,
         accepted_intent: GraduationIntentKind,
+        token_definition_id: AccountId,
         receipt: Option<GraduationRequest>,
     ) -> Self {
         Self {
             factory,
             accepted_intent,
+            token_definition_id,
             receipt,
             pending: None,
         }
@@ -153,6 +156,7 @@ impl AdapterInitialization {
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
         let (namespace, launch_salt, definition, hook, kind) =
             if let Ok(state) = LbpLaunchState::decode(&reply.state) {
+                state.validate_factory(self.factory)?;
                 (
                     state.namespace,
                     state.launch_salt,
@@ -176,8 +180,7 @@ impl AdapterInitialization {
             };
         if namespace != self.namespace
             || launch_salt != self.launch_salt
-            || definition
-                != compute_definition_pda(namespace, self.factory.program_account_id, launch_salt)
+            || definition == AccountId::default()
             || hook.as_ref().map(|hook| hook.program_id) != Some(input.receiver.program_account_id)
         {
             return Err(Error::WrongAccount);
@@ -189,6 +192,7 @@ impl AdapterInitialization {
             borsh::to_vec(&AdapterState {
                 factory: self.factory,
                 accepted_intent: self.accepted_intent,
+                token_definition_id: definition,
                 receipt: None,
                 pending: None,
             })
@@ -348,12 +352,7 @@ fn validate_request(
                 ),
                 request.factory_program_id,
             )
-        || request.token_definition_id
-            != compute_definition_pda(
-                request.namespace,
-                request.factory_program_id,
-                request.launch_salt,
-            )
+        || request.token_definition_id != state.token_definition_id
         || request.token_definition_id == request.collateral_definition_id
     {
         return Err(Error::WrongAccount);
