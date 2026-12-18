@@ -17,7 +17,7 @@ Use the same pricing, custody, [fees](../adr/0015-fee-accounting.md) and sale co
 | Exact-input sell in `BuyAndSell` | Specified launch tokens | Net collateral after fees, at least the minimum |
 | Exact-output sell in `BuyAndSell` | Maximum launch tokens | Requested net collateral and any launch tokens above the actual debit |
 
-For example, if the maximum is 10 and the gross cost is 9, return 1 to the private input holding. Do not deduct the protocol fee twice. Reject a cost above 10. Payment, pool updates and native LEZ deferred messages must all commit or all roll back. Pending amounts are no longer available for trading, fee collection, settlement or graduation.
+For example, if the maximum is 10 and the gross cost is 9, return 1 to the private input holding. Do not deduct either trade fee twice. Reject a cost above 10. Payment, pool updates and native LEZ deferred messages must all commit or all roll back. Pending amounts are no longer available for trading, fee collection, settlement or graduation.
 
 ## Collection
 
@@ -25,7 +25,7 @@ Only the participant can collect. With the current wallet, a trade and its outpu
 
 Confirm each claim before starting the next. Stop on failure or an unknown outcome. If the output claim succeeds and the change claim fails, only the change remains due. Keep separate trades independent, even when several are pending for the same wallet. LEZ tracks the deferred messages. There is no Launchpad claim registry.
 
-Collection does not trade again. It does not check price, slippage, admission or the sale's current trading state. A pause, freeze, close, settlement or graduation must not prevent collection. There is no expiry. The participant cannot spend the output until collection succeeds.
+Collection does not trade again. It does not check price, slippage, admission or the sale's current trading state. A pause, freeze, close or settlement must not prevent collection. There is no expiry. The participant cannot spend the output until collection succeeds.
 
 ## Allowlist policy
 
@@ -35,7 +35,7 @@ Prefer an unused approved account per attempt. Keep the account reserved while t
 
 ## Approval and fees
 
-Before approval, show the quote, limits, destinations, protocol fee, public effects and the cost or uncertainty of each network fee, including setup if needed. Explain that collection is separate. Each transaction requires funds only for its own fee. Use the LEZ wallet's fee controls, pay privately and return unused fee reserves privately. Warn if funds may be insufficient for collection. A rejected transaction can still cost a fee.
+Before approval, show the quote, limits, destinations, both trade fees, public effects and the cost or uncertainty of each network fee, including setup if needed. Explain that collection is separate. Each transaction requires funds only for its own fee. Use the LEZ wallet's fee controls, pay privately and return unused fee reserves privately. Warn if funds may be insufficient for collection. A rejected transaction can still cost a fee.
 
 One approval covers any required setup, the trade and one automatic attempt per claim in the same CLI session, subject to wallet authorization. If the wallet cannot authorize collection on those terms, leave it pending. Do not store approval for later use. A changed trade needs fresh approval. The [wallet integration](../adr/0029-wallet-integration.md) must enforce these boundaries.
 
@@ -65,7 +65,7 @@ Omit trader identity from private trade events. Preserve public trader identity 
 - Move the price in both directions after preparation. Check the execution amounts and reject trades outside the approved bounds. Check exact-output change and an exact spend with no change.
 - Reject unauthorized payment, incorrect vault credit, changed destinations and mismatched allowlist authorization. Check replay protection and public trading separately.
 - Force a late trade failure. Check that payment, pool state and deferred messages roll back together. Check network fees separately.
-- Interrupt collection after the output claim. Recover only the change after graduation. Reject duplicate collection. Keep another pending trade intact.
+- Interrupt collection after the output claim. Recover only the change after settlement. Reject duplicate collection. Keep another pending trade intact.
 - Test missing output holdings, private fee payment and refunds, insufficient collection funds, lost replies and interrupted wallet sync. Check that the CLI never repeats a confirmed buy or automatically retries collection.
 
 Record unsupported LEZ or wallet behavior as a blocker. Development-mode execution does not measure proof time or establish production readiness. See [verification boundaries](../adr/0022-verification-boundaries.md).
