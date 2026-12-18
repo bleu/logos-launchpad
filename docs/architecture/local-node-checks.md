@@ -34,7 +34,7 @@ The deferred check uses another exact-output buy. The SDK prepares missing priva
 
 The rollback check uses a separate sale and a fresh public trader. The final Token transfer asks for one unit more than the public collateral holding contains. The check matches that call to a failed receipt in the inclusion block and verifies that the sale, pool, vaults, and public and private Token holdings stay unchanged. The runner keeps raw node traces and private wallet data out of its logs.
 
-The lost-reply check drops the submission reply after the node accepts the buy. A fresh process opens the disposable wallet and the SDK's local attempt record. It finds the original receipt and syncs both private Token returns without a second buy.
+The lost-reply check tests an earlier SDK recovery design. It drops the submission reply after the node accepts the buy. A fresh process opens the disposable wallet and the SDK's local attempt record. It finds the original receipt and syncs both private Token returns without a second buy. This check does not verify recovery through the LEZ wallet alone.
 
 The check uses `RISC0_DEV_MODE=1` and a public fee payer. It checks local execution, inclusion, and recovery. It does not check real proof verification, base-chain finality, private gas refunds, or Wallet Provider approval. The product route remains disabled.
 

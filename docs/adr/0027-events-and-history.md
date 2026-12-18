@@ -8,7 +8,7 @@ Publish versioned public program events for successful sale changes. `SaleEventV
 
 Use existing `lez-indexer-module` and block-explorer tooling; do not build a separate indexer. QML requests indexed listings, history and monitoring through a backend module read API, not direct indexer HTTP calls. The derived analytics view is excluded; history and monitoring remain in scope.
 
-Keep private account IDs and participant-local trade IDs out of events. Preserve the public trader on public trades. Omit trader identity on planned private trades. Pool state and trade effects remain public. Failed or reverted transactions commit no sale events. Discarding pre-failure events departs from LP-0012 retention and has status `To be reviewed by Logos team`.
+Keep private account IDs and wallet recovery references out of events. Preserve the public trader on public trades. Omit trader identity on planned private trades. Pool state and trade effects remain public. Failed or reverted transactions commit no sale events. Discarding pre-failure events departs from LP-0012 retention and has status `To be reviewed by Logos team`.
 
 ## Reason and limits
 
