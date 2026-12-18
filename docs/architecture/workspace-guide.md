@@ -59,7 +59,7 @@ Run upstream private-route probes by hand in a separate checkout when you evalua
 
 ## CLI sale creation, reads and public write results
 
-Run `launchpad <command> --help` for flags. See the ADRs for [role handover](../adr/0006-namespaces-and-authority.md), [ending rules](../adr/0025-sale-closing.md) and [payouts](../adr/0020-settlement-and-graduation.md). Creator pause and namespace freeze are separate controls. Use `graduate` when a sale has a saved adapter, even when its shares are zero. Check the saved stage before repeating a successful graduation call.
+Run `launchpad <command> --help` for flags. See the ADRs for [role handover](../adr/0006-namespaces-and-authority.md), [ending rules](../adr/0025-sale-closing.md) and [payouts](../adr/0020-settlement-and-graduation.md). Creator pause and namespace freeze are separate controls. The current creator withdraws proceeds after the sale ends.
 
 This example uses a disposable local namespace, deployed programs, funded test accounts and a trusted Factory binary. Set the variables to values from that environment. Use a fresh 32-byte hex sale salt.
 
@@ -127,11 +127,11 @@ Add `--execution` to `check-builds.sh` to run the contract and signed SDK guest 
 
 The [sale tests](../../methods/tests/actor_sale.rs) and [signed SDK tests](../../crates/launchpad-client/tests/role_authority_guest.rs) load the vendored Token and ATA guests at the local program accounts. The SDK tests issue fresh collateral in disposable state. They check [single-transaction creation](../adr/0031-shared-launch-factory.md#shared-setup) for all three sale types, a first buy into an absent ATA, and weighted funding with surplus. A failed buyer credit leaves balances and sale state unchanged. A retry succeeds after the fault is removed.
 
-The contract tests cover trades, fee collection, settlement, graduation, distribution and [allowlisted buys](../../methods/tests/actor_sale/allowlist.rs). The [creator early-close tests](../../methods/tests/actor_sale/early_close.rs) check the exclusive deadline and weighted settlement before the scheduled end. The tests also check payouts to first-use treasury and distribution ATAs. The old Token guest and its state format are not used. Replacing a guest to inject a test fault does not establish live adapter replacement.
+The contract tests cover trades, fee collection, settlement and [allowlisted buys](../../methods/tests/actor_sale/allowlist.rs). The [creator early-close tests](../../methods/tests/actor_sale/early_close.rs) check the exclusive deadline and weighted settlement before the scheduled end. The tests also check payouts to first-use treasury ATAs. The old Token guest and its state format are not used.
 
 The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) check that the current administrator signs the nomination and the nominee signs acceptance. They also check that the SDK stops before submission if the nominee's key is missing or the Role Authority image does not match. These tests use a scripted transport.
 
-Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. The sale tests check nested calls during pending graduation. They do not cover an adapter that never sends its graduation reply. Adapter size and cost remain unverified. Private routes remain unsupported. See the [private route requirements](private-participation.md#transaction-contract) and [package requirements](../../packages/launchpad/README.md).
+Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. Private routes remain unsupported. See the [private route requirements](private-participation.md#transaction-contract) and [package requirements](../../packages/launchpad/README.md).
 
 The standalone suite checks public creation, trades, and post-close settlement against a disposable sequencer. Its receipts do not prove base-chain finality. The separate delayed-settlement scope item remains unresolved.
 
@@ -160,20 +160,3 @@ Each replacement must switch client/program interfaces together, remove supersed
 - [ ] <a id="upstream-framework"></a> Replace temporary conversion/generation helpers where supported LEZ/SPEL helpers fit. Keep useful repository build, pin, IDL and verification commands; a full framework is not required.
 - [ ] <a id="upstream-wallet"></a> Integrate compatible wallet/provider and module interfaces under [ADR 0029](../adr/0029-wallet-integration.md). Use platform network-fee handling; missing support is a platform dependency, not grounds for a replacement wallet or fee mechanism. Finish package loading and backend smoke checks without replacing the existing shells.
 - [ ] <a id="deferred-evidence"></a> Complete deferred service integration, real proofs, live verification and focused guest gaps listed above. Use host tests for routine work; do not require a full network. Full private-route completion remains separate work under [ADR 0018](../adr/0018-private-participation.md).
-
-## Distribution adapter checks
-
-Do not deploy `distribution_fault_adapter` or `distribution_fault_token`. They are test guests. See [ADR 0036](../adr/0036-graduation-adapter-delivery.md) for the adapter rules and `launchpad distribution --help` for commands.
-
-After you select the [local build settings](#build-contexts), run:
-
-```sh
-cargo +1.98.1 test -p distribution-adapter --locked
-cargo +1.98.1 test -p launchpad-client --test distribution --locked
-```
-
-The [full execution check](#manual-full-checks) covers distribution against the Factory, pool, Role Authority, Token, and ATA guests. Its fault fixtures do not verify live adapter replacement.
-
-## Graduation reserve checks
-
-The distribution execution tests also cover reserve setup, sellout, manual payouts, surplus, pricing isolation and callback rollback. See [ADR 0020](../adr/0020-settlement-and-graduation.md#graduation-reserve) for the reserve and [ADR 0021](../adr/0021-modes-and-open-limits.md#limits-and-open-work) for the optional per-block buy limit.

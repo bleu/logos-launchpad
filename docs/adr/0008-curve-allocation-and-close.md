@@ -4,7 +4,7 @@ Status: Accepted internally; To be reviewed by Logos team
 
 ## Decision
 
-The [creator deposit](0031-shared-launch-factory.md#launch-token-and-creator-deposit) covers purchasable curve allocation `D`, optional graduation reserve `R` and the separate creator allocation. Fund only `D` into the pool; keep `R` in reserve escrow and creator allocation in its separate escrow. `R` cannot affect trading or depletion. Post-close payouts follow the shared [graduation policy](0020-settlement-and-graduation.md).
+Use `D` as sale inventory in the [creator deposit](0031-shared-launch-factory.md#launch-token-and-creator-deposit). Fund only `D` into the pool. Keep any creator allocation in separate escrow. It cannot affect trading or depletion.
 
 ## Reason and limits
 
