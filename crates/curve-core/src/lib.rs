@@ -17,6 +17,7 @@ pub use sale_policy::{
 pub mod token_custody;
 
 include!(concat!(env!("OUT_DIR"), "/authority_accounts.rs"));
+include!(concat!(env!("OUT_DIR"), "/private_payment.rs"));
 
 pub const MAX_FEE_BPS: u16 = 10_000;
 pub const TOKEN_PROGRAM_ACCOUNT_ID: AccountId = AccountId::new([
@@ -129,6 +130,14 @@ pub enum Message {
         now: u64,
     },
     CloseEarly,
+    PrivateBuy {
+        collateral: AccountId,
+        payment: u128,
+        min_tokens: u128,
+        exact_tokens: Option<u128>,
+        output: AccountId,
+        change: AccountId,
+    },
 }
 pub type Instruction = Message;
 
@@ -273,6 +282,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
         | Message::CloseEarly => pool_lifecycle::begin(input, message, factory_program_account),
         Message::SwapExactInput { .. }
         | Message::SwapExactOutput { .. }
+        | Message::PrivateBuy { .. }
         | Message::SellExactOutput { .. } => pool_swap::begin(input, message),
         Message::ActivatePool { .. } => pool_create::activate(input, message),
         Message::CreatePool { .. } => pool_create::begin(input, message, factory_program_account),

@@ -246,6 +246,38 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
             "CreatorFeesCollected",
             format!("{a}{b}{}", n(11)),
         ),
+        (
+            SaleEventKindV1::PrivateTrade {
+                form: TradeFormV1::ExactOutput,
+                token_in: [2; 32],
+                token_out: [3; 32],
+                amount_in: 5,
+                pricing_input: 6,
+                gross_output: 7,
+                amount_out: 8,
+                fee_definition: [4; 32],
+                fee_amount: 9,
+                fee_bps: 0x0102,
+                creator_fee: 11,
+                creator_fee_bps: 0x0304,
+                pricing_time: None,
+                payment: 12,
+                change: 7,
+            },
+            10,
+            "PrivateTrade",
+            format!(
+                "01{b}{c}{}{}{}{}{d}{}0201{}040300{}{}",
+                n(5),
+                n(6),
+                n(7),
+                n(8),
+                n(9),
+                n(11),
+                n(12),
+                n(7)
+            ),
+        ),
     ] {
         assert_wire(kind, &format!("{tag:02x}{payload}"));
         assert_eq!(variant("events", "SaleEventKindV1", name)["tag"], tag);

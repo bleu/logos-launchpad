@@ -25,6 +25,10 @@ private-buy-check = []
 name = "private_curve_buy_check"
 required-features = ["private-buy-check"]
 
+[[bin]]
+name = "direct_curve_buy"
+required-features = ["private-buy-check"]
+
 [dependencies]
 borsh = "1.8"
 lee_core = { git = "https://github.com/logos-blockchain/logos-execution-zone.git", rev = "347821138182b9daf09b5a8472ef003d959f51b2", default-features = false }

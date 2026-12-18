@@ -540,6 +540,36 @@
             "fields": [],
             "name": "CloseEarly",
             "tag": 17
+          },
+          {
+            "fields": [
+              {
+                "name": "collateral",
+                "type": "AccountId"
+              },
+              {
+                "name": "payment",
+                "type": "u128"
+              },
+              {
+                "name": "min_tokens",
+                "type": "u128"
+              },
+              {
+                "name": "exact_tokens",
+                "type": "Option<u128>"
+              },
+              {
+                "name": "output",
+                "type": "AccountId"
+              },
+              {
+                "name": "change",
+                "type": "AccountId"
+              }
+            ],
+            "name": "PrivateBuy",
+            "tag": 18
           }
         ]
       },
@@ -1060,6 +1090,72 @@
             ],
             "name": "CreatorFeesCollected",
             "tag": 9
+          },
+          {
+            "fields": [
+              {
+                "name": "form",
+                "type": "TradeFormV1"
+              },
+              {
+                "name": "token_in",
+                "type": "[u8;32]"
+              },
+              {
+                "name": "token_out",
+                "type": "[u8;32]"
+              },
+              {
+                "name": "amount_in",
+                "type": "u128"
+              },
+              {
+                "name": "pricing_input",
+                "type": "u128"
+              },
+              {
+                "name": "gross_output",
+                "type": "u128"
+              },
+              {
+                "name": "amount_out",
+                "type": "u128"
+              },
+              {
+                "name": "fee_definition",
+                "type": "[u8;32]"
+              },
+              {
+                "name": "fee_amount",
+                "type": "u128"
+              },
+              {
+                "name": "fee_bps",
+                "type": "u16"
+              },
+              {
+                "name": "creator_fee",
+                "type": "u128"
+              },
+              {
+                "name": "creator_fee_bps",
+                "type": "u16"
+              },
+              {
+                "name": "pricing_time",
+                "type": "Option<u64>"
+              },
+              {
+                "name": "payment",
+                "type": "u128"
+              },
+              {
+                "name": "change",
+                "type": "u128"
+              }
+            ],
+            "name": "PrivateTrade",
+            "tag": 10
           }
         ]
       },

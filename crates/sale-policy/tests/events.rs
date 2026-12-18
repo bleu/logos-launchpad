@@ -99,6 +99,35 @@ fn creator_fee_fields_have_distinct_wire_slots() {
 }
 
 #[test]
+fn private_trade_has_no_trader_or_destination_slots() {
+    let trade = SaleEventKindV1::PrivateTrade {
+        form: TradeFormV1::ExactOutput,
+        token_in: [2; 32],
+        token_out: [3; 32],
+        amount_in: 103,
+        pricing_input: 100,
+        gross_output: 500,
+        amount_out: 500,
+        fee_definition: [2; 32],
+        fee_amount: 1,
+        fee_bps: 100,
+        creator_fee: 2,
+        creator_fee_bps: 200,
+        pricing_time: None,
+        payment: 110,
+        change: 7,
+    };
+    let mut expected = vec![10, 1];
+    expected.extend(borsh::to_vec(&([2u8; 32], [3u8; 32])).unwrap());
+    expected.extend(borsh::to_vec(&(103u128, 100u128, 500u128, 500u128)).unwrap());
+    expected
+        .extend(borsh::to_vec(&([2u8; 32], 1u128, 100u16, 2u128, 200u16, None::<u64>)).unwrap());
+    expected.extend(borsh::to_vec(&(110u128, 7u128)).unwrap());
+    assert_eq!(borsh::to_vec(&trade).unwrap(), expected);
+    roundtrip(&trade);
+}
+
+#[test]
 fn time_bounds_encode_seconds_and_optional_end() {
     let bounds = EventTimeBoundsV1 {
         at_least: Some(200),

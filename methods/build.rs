@@ -7,6 +7,7 @@ fn main() {
     println!("cargo:rerun-if-env-changed=LAUNCHPAD_ATA_PROGRAM_ACCOUNT");
     if cfg!(feature = "standalone-test") {
         println!("cargo:rerun-if-env-changed=LAUNCHPAD_AUTHORITY_PROGRAM_ACCOUNT");
+        println!("cargo:rerun-if-env-changed=LAUNCHPAD_PRIVATE_PAYMENT_PROGRAM_ACCOUNT");
         let mut guest = risc0_build::GuestOptions::default();
         guest.features.push("standalone-test".into());
         if cfg!(feature = "private-buy-check") {

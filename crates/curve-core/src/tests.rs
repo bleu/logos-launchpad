@@ -8,4 +8,5 @@ mod creation;
 mod events;
 mod fixture;
 mod lifecycle;
+mod private_buy;
 mod swaps;

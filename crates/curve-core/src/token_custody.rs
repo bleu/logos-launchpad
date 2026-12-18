@@ -42,12 +42,26 @@ pub fn transfer(
     recipient: AccountId,
     amount: u128,
 ) -> SyncMessage {
+    transfer_to_holding(
+        owner,
+        definition,
+        holding_address(recipient, definition),
+        amount,
+    )
+}
+
+pub(crate) fn transfer_to_holding(
+    owner: AccountId,
+    definition: AccountId,
+    to: AccountId,
+    amount: u128,
+) -> SyncMessage {
     SyncMessage::new(
         ata_actor(owner),
         &ata::Message::Transfer {
             token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition,
-            to: holding_address(recipient, definition),
+            to,
             amount,
         },
     )
