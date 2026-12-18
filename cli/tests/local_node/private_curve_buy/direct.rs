@@ -204,7 +204,7 @@ impl DirectOrder {
                 accounts: trade.accounts,
                 message: Program::serialize_message(&trade.instruction)?,
                 delivery: trade.delivery,
-                predictions: None,
+                predictions: Some(trade.predictions),
             },
             holdings,
             payment: trade.instruction.payment,
@@ -217,7 +217,7 @@ impl DirectOrder {
     }
 
     async fn reject(
-        mut self,
+        self,
         journey: &mut Journey,
         sale: &Sale,
         programs: &PrivateBuyPrograms,
@@ -227,8 +227,6 @@ impl DirectOrder {
         let before = actor_state(journey.wallet.client(), pool).await?;
         let launch = journey.holding(sale.pool, sale.token).await?;
         let vault = journey.holding(sale.pool, collateral).await?;
-        // Neither public call sends anything back into the proof. Check the limit on the node.
-        self.prepared.predictions = Some(vec![vec![], vec![]]);
         stage("rollback-send")?;
         let hash = self
             .prepared
@@ -276,7 +274,11 @@ impl DirectOrder {
         expected: TradeAmounts,
     ) -> Result<()> {
         let before = Balances::read(journey, sale).await?;
-        stage("direct-send")?;
+        stage(match sale.engine {
+            Engine::Curve => "direct-send",
+            Engine::FixedPrice => "direct-fixed",
+            Engine::Weighted => "direct-weighted",
+        })?;
         let hash = self
             .prepared
             .send(&journey.wallet, programs)

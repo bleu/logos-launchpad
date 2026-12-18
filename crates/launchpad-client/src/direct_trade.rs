@@ -5,7 +5,7 @@ use curve_core::{
         holding_balance, holding_seed,
     },
 };
-use lee::{AccountId, Actor};
+use lee::{AccountId, Actor, PredictedCrossMessages};
 use wallet::{AccountIdentity, AccountMention, AsyncDelivery, WalletCore, WalletSequencerClient};
 
 use crate::{
@@ -17,6 +17,7 @@ pub struct DirectTrade {
     pub instruction: DirectPayment,
     pub accounts: Vec<AccountMention>,
     pub delivery: AsyncDelivery,
+    pub predictions: PredictedCrossMessages,
 }
 
 /// The wallet selects the fee payer and collects pending Token messages separately.
@@ -118,5 +119,7 @@ pub fn prepare_direct_trade(
         instruction,
         accounts,
         delivery,
+        // The vault credit and pool trade run on the sequencer. Neither replies into the proof.
+        predictions: vec![vec![], vec![]],
     })
 }

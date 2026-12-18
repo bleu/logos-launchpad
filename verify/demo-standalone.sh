@@ -228,6 +228,7 @@ if $private_buy; then
   run_test --no-run
   if ! run_test "$test_name" -- --exact --ignored --test-threads=1 > /dev/null 2>&1; then
     stage='start' result='private bonding-curve buy failed'
+    if $direct_buy; then result='direct private trade failed'; fi
     if [ -f "$scratch/private-stage" ]; then
       label="$(< "$scratch/private-stage")"
       if [[ "$label" == rollback-* ]]; then result='private bonding-curve buy rollback unverified'; fi
@@ -255,7 +256,7 @@ if $private_buy; then
       label="$(< "$scratch/private-error")"
       case "$label" in
         'Unauthorized'|'InvalidMessage'|'InvalidState'|'InvalidPool'|'InvalidToken'|'Underfunded'|'WrongAccount'|\
-        'expected a buy'|'expected a private buy'|'insufficient balance'|'curve operation failed'|'ATA owner must authorize'|\
+        'expected a direct payment'|'expected a buy'|'expected a private buy'|'insufficient balance'|'curve operation failed'|'ATA owner must authorize'|\
         'assertion failed: input.from.is_none()'|'assertion failed: input.grants.contains'|'sender holding must authorize'|\
         'invalid mixed input'|'execution rules rejected a guest call'|'execution budget exceeded'|\
         'unknown guest program'|'guest execution failed'|'proof build failed'|'mixed transaction build failed'|\
