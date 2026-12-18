@@ -1,148 +1,71 @@
 # Private participation and recovery
 
-Status: Product and recovery requirements accepted.
-
-This specification defines the private trade contract for exact-input and exact-output buys and permitted exact-input sells in bonding-curve, fixed-price and weighted sales. See [ADR 0018](../adr/0018-private-participation.md), [migration limits](../adr/0034-lez-v04-migration.md) and [allowlist policy](../adr/0021-modes-and-open-limits.md).
+This is the planned [private route](../adr/0018-private-participation.md). The [local bonding-curve check](local-node-checks.md#private-bonding-curve-buy-check) covers an earlier design. It does not establish support for this route.
 
 ## Transaction contract
 
-A private route uses one transaction: deshield funding, execute the public trade, then shield received tokens, unused input and unused gas into participant-controlled private accounts. The wallet prefers fresh public trading accounts; an allowlisted buy selects a pre-approved public trader as described below. Actual fees are excluded from the return. Funding, trade and returns must commit together. There is no separately committed trade followed by a re-shield retry, and no separate-transaction fallback.
+Before the trade, initialize a missing private output holding in a separate transaction. Wait for confirmation and refresh the quote before submission. Never change the approved limits. The trade pays the public pool directly from one funded private Token holding. Collection delivers the trade's output and any change to the participant. Do not use temporary public trading accounts or fall back to a public trade.
 
-A route cannot report compliant success while user funds remain public. If a platform account rule or call limit prevents complete returns, record a compatibility blocker. Do not silently retain a public balance or weaken the return rule. Actual transaction fees may still be charged after a rejected execution; the selected platform's fee behavior needs verification. Application-state rollback does not promise a fee refund.
+The wallet must control the input holding and the private output destination. Check the asset definitions and account types before approval. Bind the payment, pool, terms and destinations to the authorized trade. Verify that the correct pool vault receives the payment. Existing vault surplus is not evidence of payment.
 
-Native gas and custom tokens may require different sources and private destinations. Each source must permit the executing program to spend that balance. The transaction must prove the required account and program authority. A guest's authorization flag alone is insufficient. Funding assets and gas through separate calls inside one transaction is permitted; funding them through separate transactions is not.
+Use the same pricing, custody, [fees](../adr/0015-fee-accounting.md) and sale controls as public trading. The pool applies the [participant's limits](../adr/0017-quotes-and-slippage.md) to the execution price. Never relax those limits on retry.
 
-For an allowlisted buy, the wallet selects an unused approved public trader from the participant's precomputed batch and reserves it for the attempt. For other private trades, it prepares fresh public accounts. The provider must verify control and usability before approval and retain protected account derivation, membership and attempt associations for recovery. One-address-per-attempt is a privacy preference, not an on-chain restriction. If no unused approved address remains, report that limit; do not silently reuse an address or select an unapproved one. Intentional approved-address reuse needs a privacy warning and normal current-state authorization. Keep an unresolved attempt's accounts reserved and reconcile it before preparing a replacement with another address. Exact provider APIs remain unverified.
+| Trade | Pay up front | Defer at execution |
+| --- | --- | --- |
+| Exact-input buy | Specified collateral | All launch tokens, at least the minimum |
+| Exact-output buy | Maximum collateral | Requested launch tokens and any collateral above the actual gross cost |
+| Exact-input sell in `BuyAndSell` | Specified launch tokens | Net collateral after fees, at least the minimum |
+| Exact-output sell in `BuyAndSell` | Maximum launch tokens | Requested net collateral and any launch tokens above the actual debit |
 
-All private destinations must be controlled by the participant and compatible with the asset's account rules. The SDK validates private-account type, token definition, current state where required, and control through the provider before approval. Unknown, foreign or incompatible destinations are rejected. A bare account identifier is not proof of control. Exact validation APIs and private-state access remain wallet integration requirements.
+For example, if the maximum is 10 and the gross cost is 9, return 1 to the private input holding. Do not deduct either trade fee twice. Reject a cost above 10. Payment, pool updates and native LEZ deferred messages must all commit or all roll back. Pending amounts are no longer available for trading, fee collection, settlement or graduation.
 
-## Mechanism rules
+## Collection
 
-Private and public routes use the same mechanism state, custody checks, price rules and trade fees. Private participation does not bypass sale closing, pause controls, reserve checks or trade limits.
+Only the participant can collect. With the current wallet, a trade and its output claim take two transactions after holding setup. If an exact-output trade has change, claim it in a third transaction. Skip the change claim when the trade spends the full maximum. See [ADR 0018](../adr/0018-private-participation.md) for the wallet limit.
 
-| Operation | Input | Received tokens | Trade fee rule |
-| --- | --- | --- | --- |
-| Curve buy | Collateral | Launch tokens | Deducted from collateral input. |
-| Fixed-price sale buy | Collateral | Launch tokens | Deducted before pricing. Exact output grosses up required net collateral; the input limit caps gross payment ([ADR 0015](../adr/0015-fee-accounting.md)). |
-| Weighted sale buy | Collateral | Launch tokens | Deducted before pricing. Exact output grosses up required net collateral; the input limit caps gross payment ([ADR 0031](../adr/0031-shared-launch-factory.md)). |
-| Exact-input sell in any sale type | Launch tokens | Collateral | Deduct namespace and creator fees from gross collateral output. Apply the output limit to net collateral ([ADR 0015](../adr/0015-fee-accounting.md#creator-fees)). |
+Confirm each claim before starting the next. Stop on failure or an unknown outcome. If the output claim succeeds and the change claim fails, only the change remains due. Keep separate trades independent, even when several are pending for the same wallet. LEZ tracks the deferred messages. There is no Launchpad claim registry.
 
-Exact-input sells require `BuyAndSell` on both routes. Each sale type keeps its own pricing rules. All three engines use the selected ending policy. Selected depletion is final; `Scheduled` does not permit early payouts on empty inventory. Weighted `Either` retains the schedule end as a fallback. See [sale closing](../adr/0025-sale-closing.md) and [weighted sale clock](../adr/0026-lbp-clock-and-poke.md).
-
-The SDK obtains a fresh quote from current chain state and retains explicit participant-selected bounds. Apply the [quote and slippage decision](../adr/0017-quotes-and-slippage.md) to each supported operation. This specification does not add an on-chain instruction or change exact-input and exact-output meanings.
-
-Return accounting uses the actual trade input and output, including the mechanism's fee treatment. An input cap is not the amount necessarily spent. Do not re-shield the full original cap after part of it entered the pool. Fixed-price and weighted gross input spent includes both fees; do not deduct them again from returns. Native gas funding and actual transaction charges are separate from collateral protocol fees.
-
-Public-state changes can invalidate a private proof even when the displayed price stays within the trade limit. Rebuilding requires fresh state, quote, funding checks and any required proof. Keep explicit limits unless the participant changes them. Never silently lower minimum output, raise maximum input or request an unrestricted trade. Changed transaction contents require renewed wallet approval.
+Collection does not trade again. It does not check price, slippage, admission or the sale's current trading state. A pause, freeze, close or settlement must not prevent collection. There is no expiry. The participant cannot spend the output until collection succeeds.
 
 ## Allowlist policy
 
-The [allowlist design](allowlist-proof.md) owns the public-account enrollment, membership format and privacy limits. [Signed public evidence](allowlist-proof.md#public-execution-evidence) covers admission and native `Execute` authority, not private execution. The policy gates buys only and adds no sells.
+For an [allowlisted buy](allowlist-proof.md), prove membership and control of an approved public account for this purchase. A membership path alone is insufficient. Do not send funds through that account. Sells do not require membership.
 
-Private funding must preserve membership and purchase-bound control of the actual approved public trader. It must not introduce a private checking account, allowance or one-buy nullifier. Normal signatures, nonces and native private-state spend/replay checks still apply. The wallet's address-selection and recovery duties are in the transaction contract above. Required private acceptance scenarios are below.
+Prefer an unused approved account per attempt. Keep the account reserved while the outcome is unknown. Warn before intentional reuse and never switch accounts silently. Reuse still requires fresh authorization. Do not introduce an allowance, a one-buy restriction or a private checking account.
 
-## Responsibilities
+## Approval and fees
 
-| Component | Required responsibility |
-| --- | --- |
-| Configured-sales app | Show the quote, explicit limits, public effects and progress. Present unresolved outcomes without calling them failures. |
-| SDK and shared core | Validate requests and targets, obtain fresh state, build the combined transaction and track its intent and outcome. CLI and QML use the same rules. |
-| Wallet provider | Select accounts, approve private balance access, obtain transaction approval, sign, submit and provide outcome and private-state synchronization support. |
-| On-chain programs and platform | Enforce custody, mechanism and allowlist rules; validate the complete transaction; commit or reject its application changes. |
+Before approval, show the quote, limits, destinations, both trade fees, public effects and the cost or uncertainty of each network fee, including setup if needed. Explain that collection is separate. Each transaction requires funds only for its own fee. Use the LEZ wallet's fee controls, pay privately and return unused fee reserves privately. Warn if funds may be insufficient for collection. A rejected transaction can still cost a fee.
 
-User keys stay outside the shared core. Wallet state, private witnesses and proving data need a protected participant-local wallet/proving boundary. Proving must run locally, without a remote prover or remote key custody. The final provider interface remains an integration question. Do not assume that LP-0021 supplies all required methods. See [ADR 0029](../adr/0029-wallet-integration.md).
-
-## Progress states
-
-A trade intent records what the participant wants to do. An attempt is one proposed transaction for that intent. Rebuilding after a known rejection creates a new attempt; it must not erase the original attempt's identity or result.
-
-| State | Meaning and allowed next step |
-| --- | --- |
-| Draft | No transaction is ready or submitted. The participant may edit or discard the request. |
-| Preparing | Validate accounts, read current sale state, quote, construct the calls and prepare the required proof through compatible wallet tooling. A proven pre-submission failure may return to preparation. |
-| Awaiting approval | Present the current transaction and disclosures. User rejection cancels this attempt only if submission has not started. Changed contents require a new approval. |
-| Submitting | Persist this boundary before invoking an operation that can broadcast. From this point, a missing result cannot be treated as a pre-submission failure. |
-| Pending | A submission exists but its final outcome is unresolved. An RPC acknowledgement or transaction hash is not confirmation. Query the original attempt; do not submit a replacement. |
-| Outcome unknown | Submission may have happened, but the result or hash is missing. Use the original provider reference and wallet synchronization to reconcile. Keep this state until evidence establishes the outcome. |
-| Confirmed | The tested provider/platform confirmation rule establishes success. Never retry this intent as recovery. If private wallet synchronization is incomplete, show that separately and finish synchronization. |
-| Known rejected | Authoritative evidence establishes a terminal failure, or proves that submission never occurred and cannot still occur. Refresh state and obtain approval before a new attempt. |
-| Cancelled before submission | No operation that can broadcast has started. Discard preparation without claiming that an on-chain transaction was cancelled. |
-
-A crash after persisting Submitting is treated as Outcome unknown unless the provider proves a stronger result. Closing the app, rejecting a later prompt, losing connectivity or waiting longer does not establish that an already started submission was cancelled or rejected.
-
-Never infer rejection from a generic RPC error or a missing explorer result. Confirmation, terminal rejection, finality and identical-message resubmission rules must be verified against the selected platform and provider. Until then, unresolved outcomes remain pending. There is no automatic replacement, refund or reversal guarantee.
+One approval covers any required setup, the trade and one automatic attempt per claim in the same CLI session, subject to wallet authorization. If the wallet cannot authorize collection on those terms, leave it pending. Do not store approval for later use. A changed trade needs fresh approval. The [wallet integration](../adr/0029-wallet-integration.md) must enforce these boundaries.
 
 ## Persisted progress and recovery
 
-Persist the minimum progress needed to recover the original attempt before submission starts. The logical record needs an intent identifier, attempt identifier, progress state, provider recovery reference when available, and the original transaction identifier when available. Bind provider updates to that attempt so a late callback cannot overwrite a newer attempt. Public sale references may be stored only where needed.
+Print a local trade ID before submission. Keep a participant-local record with separate attempts for setup, trade, output and change. Save each attempt's identity, state and provider recovery reference before any call that can broadcast. Add the transaction ID when known. Match replies to the original attempt. Keep only the references needed for recovery. The record cannot authorize spending.
 
-The journal is participant-local. Transaction hashes, sale references and their associations can reveal participation even without secret material. Restrict access; do not publish the journal or send it to general telemetry. Storage protection, retention and the provider's recovery-reference format remain integration details.
+| Result | Action |
+| --- | --- |
+| Submission may have started | Reconcile the original attempt before sending anything else. A timeout, missing hash, RPC acknowledgement or closed app does not establish the outcome. |
+| Trade rejected | Refresh wallet and sale state before building a replacement. Obtain new approval. |
+| Trade confirmed | Record the purchase before attempting collection. Never repeat it to fix collection or wallet sync. |
+| Collection interrupted, rejected or unfunded | Do not retry automatically. For a confirmed buy, exit with code `0`, show `buy: confirmed` and `collection: pending`, and print `claim <trade-id>`. Disclose any unresolved submission. |
+| Participant runs `claim <trade-id>` | Reconcile the original trade and each prior claim. After a confirmed trade, obtain fresh approval for only the outstanding claims. Never resubmit an unresolved transaction. |
+| Individual claim confirmed | Sync private balances. Report delayed sync separately. Never repeat this claim. |
 
-Do not put account keys, private-account identifiers, private balances, membership secrets, Merkle paths, raw private witnesses or proving inputs in the core journal, app logs, error messages or indexer events. Keep the protected material needed for recovery in the wallet/proving boundary. A readable status record must not be sufficient to spend funds or generate membership proofs.
+Starting the CLI does not submit a transaction. Each command covers one trade. There is no claim list. A missing local record is not permission to repeat a trade.
 
-After restart, restore progress and request the provider access needed to reconcile. Check the original submission and synchronize private state. A missing transaction hash still requires recovery through the original attempt reference; it does not permit a new trade. If the provider cannot determine the outcome, show that limit and keep replacement blocked. Do not ask for user keys as a workaround.
+## Privacy and responsibilities
 
-A known rejected attempt can be replaced only after its result is established, private state is current, and state, quote, bounds, funding and proof are refreshed. Obtain new approval for the new transaction. A confirmed trade with delayed wallet synchronization remains a confirmed trade; synchronization failure must not create a second purchase.
+The SDK owns transaction construction and recovery. CLI and QML clients display progress and use SDK rules. The wallet controls keys, signing, private state and address rotation. Keep witnesses and proofs inside a protected participant-local proving boundary. Do not use remote proving or key custody.
 
-Fresh accounts, signatures, nonces and nullifiers are not an application-level duplicate-trade guarantee. A rebuilt transaction can spend newer private state and make another purchase. Recovery must distinguish checking the original attempt from intentionally creating a new trade.
-
-## Pre-trade disclosure
-
-Before wallet approval, show the sale and operation, quoted input/output, explicit limits, both trade fees, and actual transaction fee estimate or its stated uncertainty. Identify the participant-controlled private return targets and state that output, unused input and unused gas are required to end private.
-
-State that amounts, timing, public pool state and trade effects remain visible. Fresh public accounts do not hide those effects or prove that transactions cannot be linked. Explain that an unknown outcome blocks replacement until reconciliation and that wallet synchronization can remain pending after a confirmed trade.
-
-For an allowlisted sale, state that membership and approved-public-trader control must authorize each buy. Do not show an allowlist collateral cap, remaining allowance or purchase counter. The approved public address is visible even when the purchase uses private funds. Explain that the creator can link the submitted batch and that reusing an address links its purchases. A private roster and fresh addresses do not hide timing, amounts or all facts observers may infer. The creator does not need private funding/return IDs or account keys.
-
-The SDK applies its private-route account and return policies. Callers who construct other transactions can bypass those client policies and expose accounts or balances. They cannot bypass on-chain custody, sale or allowlist enforcement. Do not promise SDK-enforced privacy for such callers.
-
-Warning acknowledgement frequency is deferred. Disclosure must still be present before each transaction approval; this specification does not require an extra checkbox or decide how often it is acknowledged.
+Omit trader identity from private trade events. Preserve public trader identity on public trades and sale accounting on both routes. Check public messages, Token events, logs and indexer output for permanent private IDs. Do not put private IDs, balances, keys, membership secrets or proof inputs in the SDK journal or telemetry. Amounts, timing and pool changes remain visible. The creator can link approved addresses. Blinding and address rotation do not guarantee unlinkability.
 
 ## Acceptance scenarios
 
-The [local bonding-curve check](local-node-checks.md#private-bonding-curve-buy-check) covers the SDK and CLI scope for one exact-output buy without an allowlist. The LEZ node's receipts and balances show that both Token returns settle in the buy transaction, a failed return rolls the buy back, and recovery finds the original result without a second buy. These checks use a disposable node and wallet because they test Launchpad's trade and recovery logic. Wallet Provider integration is outside the SDK and CLI scope. The scenarios below define the full product route.
+- Move the price in both directions after preparation. Check the execution amounts and reject trades outside the approved bounds. Check exact-output change and an exact spend with no change.
+- Reject unauthorized payment, incorrect vault credit, changed destinations and mismatched allowlist authorization. Check replay protection and public trading separately.
+- Force a late trade failure. Check that payment, pool state and deferred messages roll back together. Check network fees separately.
+- Interrupt collection after the output claim. Recover only the change after settlement. Reject duplicate collection. Keep another pending trade intact.
+- Test missing output holdings, private fee payment and refunds, insufficient collection funds, lost replies and interrupted wallet sync. Check that the CLI never repeats a confirmed buy or automatically retries collection.
 
-| Scenario | Required result |
-| --- | --- |
-| Curve private buy succeeds | Pool and fee state change once. Received launch tokens, unused collateral and unused gas end in participant-controlled private accounts. |
-| Fixed-price sale private buy succeeds | Fixed-price sale execution follows current chain state. Pricing uses collateral after fees; exact output grosses up required net collateral. Returns use actual gross input spent without charging the fee twice. All user returns end private. |
-| Weighted sale private buy succeeds | Weighted sale execution follows current chain state. Pricing uses net collateral; exact output grosses up required net collateral. Returns use actual gross input spent without charging the fee twice. All user returns end private. |
-| Private exact-input sell succeeds in each sale type | Require `BuyAndSell` and apply the explicit minimum to net collateral output. The received collateral, any unused launch tokens and unused gas end in participant-controlled private accounts in the same transaction. |
-| Sale closes, pauses or rejects selling | Current mechanism checks reject the trade. No deshield or trade application changes commit. Account for any actual transaction charge separately. |
-| Collateral funding fails | No funding, trade or return application changes commit. Account for any actual transaction charge separately. |
-| Native funding fails or uses the wrong program owner | Reject the complete transaction. Do not treat successful collateral funding as a completed stage. |
-| Fresh-account setup or source authorization fails | Reject mismatched accounts, token definitions and unauthorized spending. No partial setup/funding is accepted as route success. |
-| Trade fails its limit or reserve checks | No deshield, trade or return application changes commit. Keep participant-selected limits. |
-| Output re-shield fails | The purchase/sale does not commit. There is no separately completed trade to retry shielding for. |
-| Unused-input return fails | Reject the complete transaction. Do not report success with public input residue. |
-| Unused-gas return fails | Reject the complete transaction. Do not silently keep public gas. Distinguish actual fees from unused funding. |
-| Private destination is foreign, public or incompatible | Reject preparation or execution as applicable. Account control and private-state compatibility cannot be inferred from an identifier alone. |
-| User cancels before submission | No broadcast occurs. Show cancellation of preparation, not rollback of a trade. |
-| App crashes before submission starts | Restore preparation or establish cancellation without submitting twice. Preserve provider control of prepared accounts. |
-| App crashes at the persisted submission boundary | Treat the outcome as unknown until provider evidence establishes whether broadcast occurred. |
-| Submission succeeds but its response or hash is lost | Reconcile the original attempt. Exactly one trade occurs; no replacement is submitted while the result is unknown. |
-| RPC error, explorer delay or elapsed time occurs | Do not convert uncertainty into rejection or a fresh trade. |
-| A callback arrives after restart or another attempt | Apply it only to its recorded attempt. Do not overwrite another outcome. |
-| Trade is confirmed but wallet synchronization fails | Show confirmed trade and pending wallet update. Recover private state without repeating the trade. |
-| Known terminal failure permits retry | Synchronize, refresh state, quote, bounds, funding and proof, then obtain approval for the new attempt. Report actual charges accurately. |
-| Quote or private proof becomes stale | Refresh after a known rejection. A pool-state mismatch may reject the proof even when the price bound would pass. Never weaken limits silently. |
-| Provider lacks required combined-transaction or recovery support | Report an integration blocker. No separate-transaction fallback and no key-custody workaround. |
-| Allowlisted public buy followed by private buy, or the reverse, for each pricing engine | Accept both genuine authorized purchases when normal sale and funding checks pass. Reusing the membership path does not consume permission. |
-| Independent concurrent buys using approved public traders | Both may commit when each has valid purchase-bound authorization, sufficient funding and compatible native and pool state. No one-buy guard rejects them. Reuse of a nonce or private spend still fails. |
-| Batch of public accounts is prepared before list lock | Verify local control and usability, enroll each address and deliver matching membership data. Send no keys or private funding/return IDs to the creator. |
-| Approved public trader buys with private funds | The actual public trader is the approved account. Deshield, buy and shield output, unused input and unused gas in one transaction. Require no private approved-account ID or separate checking account. |
-| A different address from the same wallet is used | Reject an unapproved trader even if another account in that wallet is approved. |
-| The wallet selects the next batch address | Prefer an unused approved address and retain the account/attempt association. If the original attempt is unresolved, block a replacement through another address. |
-| No unused approved addresses remain | Report the limit. Do not update the locked list, silently reuse an address or choose an unapproved one. Intentional reuse after a privacy warning can pass normal on-chain checks. |
-| The same approved public address makes another authorized buy | Accept when normal state and sale checks pass. Approval is not consumed; disclose that its purchases are linked. |
-| Membership information is shared without approved-account control | The other account cannot purchase using that information alone. |
-| Proof has the wrong approved account, sale, purchase or destination | Reject the purchase, including copied authorization for changed transaction contents. |
-| The same transaction is replayed | No second trade occurs. Signatures, nonces and native private-state replay protections remain effective. |
-| Creator service is unavailable after membership delivery | A new authorized purchase can use locally held membership data and local proving. No per-buy creator request, remote prover or remote key custody is required. |
-| Allowlisted buy has a different collateral amount or follows earlier buys | Apply normal balances, reserves, pricing, fees and trade limits without an allowlist cap or purchase counter. Show no remaining allowance. |
-| Logs, events and progress records are inspected | No full private roster, private funding/return IDs, account keys or private witness material is exposed. Used approved public addresses and their public effects remain visible. Verify the limited local journal separately. |
-| Caller bypasses SDK policies | On-chain sale and allowlist rules still hold. Do not claim client privacy policies were enforced for that caller. |
-
-For transaction failures, inspect the selected platform's pool state, public balances and private commitments/nullifiers. Verify rollback of application changes and separately report fees and replay-state effects. Include deliberate late-return failures; a proof-generation error before the trade is reached does not establish rollback of the full route.
-
-This specification does not authorize deployment, live funds, platform-limit changes or tool installation.
+Record unsupported LEZ or wallet behavior as a blocker. Development-mode execution does not measure proof time or establish production readiness. See [verification boundaries](../adr/0022-verification-boundaries.md).

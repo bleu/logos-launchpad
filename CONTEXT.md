@@ -37,7 +37,8 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Trade mode | Immutable factory sale rule. `BuyOnly` permits both buy forms. `BuyAndSell` also permits both sell forms. See [trade modes](docs/adr/0021-modes-and-open-limits.md#sale-modes). |
 | Exact-output sell | Trade that pays a specified net collateral amount and caps the launch-token debit. |
 | Sale event | Versioned public program output for a committed change. It identifies the namespace, pricing engine and pool or launch. It does not prove indexer delivery or stored history. |
-| Private route | Planned SDK-managed deshield, public trade and return of received tokens, unused input and unused gas to participant-controlled private accounts in one transaction. Actual fees are excluded. Public trade effects remain visible. |
+| Private route | Planned direct payment from a private Token holding to a public pool. The trade fixes the amounts at execution. The participant collects them separately. Public trade effects remain visible. |
+| Collection | The participant receives one trade's output and any change in private holdings. The CLI uses `claim <trade-id>` to resume pending transfers. |
 | Pricing engine | Bonding-curve, fixed-price or weighted calculation of trade amounts. Shared policies do not combine these calculations. |
 | Sale allowlist | Optional immutable buy policy. The actual trader must prove membership and control of an approved public trading account. Wallet address rotation is a privacy preference; approval permits repeat buys without a cap. |
 | Admin app | Separate Basecamp QML mini-app for namespace administration in `packages/launchpad/apps/admin/`. |

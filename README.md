@@ -16,7 +16,7 @@ See the [product guide](docs/product/prd.md) for user flows and the [ending deci
 
 This is a pre-production project. The public programs are installed on the LEZ v0.4.1 testnet. Namespace setup and a sale on testnet still need a check. There is no production deployment. Weighted math is unaudited.
 
-The planned product has an admin app for namespace settings and a configured-sales app for creators and participants. The QML apps, wallet integration and private trading route are not ready. See the [system view](docs/architecture/system.md) and [checks and evidence limits](docs/architecture/workspace-guide.md#execution-and-evidence-limits).
+The planned product has an admin app for namespace settings and a configured-sales app for creators and participants. The QML apps, wallet integration and [private trades with separate collection](docs/architecture/private-participation.md) are not ready. See the [system view](docs/architecture/system.md) and [checks and evidence limits](docs/architecture/workspace-guide.md#execution-and-evidence-limits).
 
 ## Development
 
