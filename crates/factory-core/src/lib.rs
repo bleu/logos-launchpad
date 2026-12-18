@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 mod curve;
 mod fee_collection;
 mod lbp_setup;
-mod mint;
+mod token_creation;
 pub use curve_core::{
     AUTHORITY_PROGRAM_ACCOUNT_ID, EarlyClosePolicy, EndingPolicy, PausePolicy, SettlementAmounts,
     SettlementError, SettlementProgress, TOKEN_PROGRAM_ACCOUNT_ID,
@@ -34,7 +34,7 @@ pub const MAX_FEE_COLLECTION_SALES: usize = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub enum CreationStage {
-    Minted,
+    Depositing,
     Allocated,
     PoolPrepared,
     Active,
@@ -77,7 +77,9 @@ pub struct FactoryState {
     pub collateral_definition_id: AccountId,
     pub sale_reserve: u128,
     pub creator_allocation: u128,
+    pub deposit: u128,
     pub total_supply: u128,
+    pub mint_authority: Option<AccountId>,
     pub virtual_token_reserve: u128,
     pub virtual_collateral_reserve: u128,
     pub curve_program_id: AccountId,
@@ -147,9 +149,9 @@ impl FactoryState {
         self.response().send(call)
     }
     fn validate_terms(&self) -> Result<(), Error> {
-        if total_supply(self.sale_reserve, self.creator_allocation)
+        if required_deposit(self.sale_reserve, self.creator_allocation)
             .map_err(|_| Error::InvalidState)?
-            != self.total_supply
+            != self.deposit
         {
             return Err(Error::InvalidState);
         }
@@ -164,12 +166,8 @@ impl FactoryState {
         self.validate_terms()?;
         if actor.account_id
             != compute_factory_pda(self.namespace, actor.program_account_id, self.launch_salt)
-            || self.token_definition_id
-                != compute_definition_pda(
-                    self.namespace,
-                    actor.program_account_id,
-                    self.launch_salt,
-                )
+            || self.token_definition_id == AccountId::default()
+            || self.token_definition_id == self.collateral_definition_id
             || self.creator_role_id
                 != compute_curve_creator_role_pda(
                     self.namespace,
@@ -209,7 +207,7 @@ pub enum Message {
         per_block_token_limit: Option<u128>,
         namespace: AccountId,
         launch_salt: [u8; 32],
-        name: String,
+        token_definition_id: AccountId,
         uri: String,
         sale_reserve: u128,
         creator_allocation: u128,
@@ -271,6 +269,11 @@ pub enum Message {
     CloseSale {
         creator: AccountId,
     },
+    CreateToken {
+        token_salt: [u8; 32],
+        name: String,
+        total_supply: u128,
+    },
 }
 pub type Instruction = Message;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -328,7 +331,7 @@ impl From<lez_compat_core::Error> for Error {
     }
 }
 
-pub fn total_supply(sale: u128, allocation: u128) -> Result<u128, CreateError> {
+pub fn required_deposit(sale: u128, allocation: u128) -> Result<u128, CreateError> {
     if sale == 0 {
         return Err(CreateError::SaleReserveZero);
     }
@@ -362,8 +365,11 @@ fn seed(namespace: AccountId, tag: &[u8], salt: [u8; 32]) -> PdaSeed {
 pub fn compute_factory_seed(namespace: AccountId, salt: [u8; 32]) -> PdaSeed {
     seed(namespace, b"factory", salt)
 }
-pub fn compute_definition_seed(namespace: AccountId, salt: [u8; 32]) -> PdaSeed {
-    seed(namespace, b"definition", salt)
+pub fn compute_definition_seed(creator: AccountId, token_salt: [u8; 32]) -> PdaSeed {
+    seed(creator, b"definition", token_salt)
+}
+pub fn compute_initial_holding_seed(creator: AccountId, token_salt: [u8; 32]) -> PdaSeed {
+    seed(creator, b"initial-holding", token_salt)
 }
 pub fn compute_mint_seed(namespace: AccountId, salt: [u8; 32]) -> PdaSeed {
     seed(namespace, b"mint", salt)
@@ -381,11 +387,11 @@ pub fn compute_factory_pda(namespace: AccountId, program: AccountId, salt: [u8; 
     AccountId::for_public_pda(&program, &compute_factory_seed(namespace, salt))
 }
 pub fn compute_definition_pda(
-    namespace: AccountId,
+    creator: AccountId,
     program: AccountId,
-    salt: [u8; 32],
+    token_salt: [u8; 32],
 ) -> AccountId {
-    AccountId::for_public_pda(&program, &compute_definition_seed(namespace, salt))
+    AccountId::for_public_pda(&program, &compute_definition_seed(creator, token_salt))
 }
 pub fn compute_mint_pda(namespace: AccountId, program: AccountId, salt: [u8; 32]) -> AccountId {
     AccountId::for_public_pda(&program, &compute_mint_seed(namespace, salt))
@@ -439,6 +445,32 @@ fn token_read(address: AccountId) -> Read {
     Read::new(token_actor(address), &token::Message::ReadState)
 }
 
+fn launch_definition(
+    bytes: &[u8],
+    deposit: u128,
+) -> Result<curve_core::token_custody::token::TokenDefinition, Error> {
+    use curve_core::token_custody::token::TokenState;
+    match borsh::from_slice(bytes) {
+        Ok(TokenState::Definition(token)) if token.total_supply >= deposit => Ok(token),
+        _ => Err(Error::InvalidDefinition),
+    }
+}
+
+fn deposit_call(
+    input: &ReceiveInput,
+    creator: AccountId,
+    marker: [u8; 8],
+) -> Result<SyncMessage, Error> {
+    let grants = [
+        Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID),
+        curve_core::token_custody::ata_actor(creator),
+    ];
+    if !grants.iter().all(|grant| input.grants.contains(grant)) {
+        return Err(Error::Unauthorized);
+    }
+    Ok(SyncMessage::new(input.receiver, &marker).with_grants(grants))
+}
+
 fn ata_read(owner: AccountId, definition: AccountId) -> Read {
     token_read(curve_core::token_custody::holding_address(
         owner, definition,
@@ -476,6 +508,9 @@ pub fn validate_curve_expiry(end: Option<u64>, now: u64) -> Result<(), Error> {
 }
 
 pub fn handle(input: &ReceiveInput) -> Result<Response, Error> {
+    if let Some(result) = token_creation::resume(input) {
+        return result;
+    }
     let saved = FactoryState::decode(&input.pre_state).ok();
     let command = saved
         .as_ref()
@@ -545,6 +580,11 @@ fn handle_inner(input: &ReceiveInput) -> Result<Response, Error> {
         return Err(Error::Unauthorized);
     }
     match message {
+        Message::CreateToken {
+            token_salt,
+            name,
+            total_supply,
+        } => token_creation::begin(input, token_salt, name, total_supply),
         Message::CollectFees {
             namespace,
             namespace_program,

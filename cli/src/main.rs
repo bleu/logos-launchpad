@@ -144,9 +144,18 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
         Command::CollectFees(args) => Some(args.sales.clone()),
         _ => None,
     };
+    let token_definition = match &cli.command {
+        Command::CreateToken(args) => Some(launchpad_client::token_definition_id(
+            args.factory_program_account,
+            args.creator.account_id(),
+            args.token_salt,
+        )),
+        _ => None,
+    };
     let show_pending_hint = matches!(
         cli.command,
-        Command::CollectFees(_)
+        Command::CreateToken(_)
+            | Command::CollectFees(_)
             | Command::FreezeNamespace(_)
             | Command::UnfreezeNamespace(_)
             | Command::PauseSale(_)
@@ -233,6 +242,7 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
             if let Some((status, submission, hash, code)) = write_failure {
                 let hash = hash.map(hex::encode);
                 let executed = executed.iter().map(hex::encode).collect::<Vec<_>>();
+                let token_definition = token_definition.filter(|_| status == "pending");
                 let sales = fee_collection_sales.filter(|_| hash.is_some());
                 if json {
                     let (category, message) = if executed.is_empty() {
@@ -248,6 +258,9 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
                         "executed_transaction_hashes": executed,
                         "error": { "category": category, "message": message },
                     });
+                    if let Some(id) = token_definition {
+                        view["token_definition"] = serde_json::json!(id.to_string());
+                    }
                     if let Some(sales) = &sales {
                         view["sales"] = serde_json::json!(write_result::sale_addresses(sales));
                     }
@@ -263,6 +276,9 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
                             " sales={}",
                             write_result::sale_addresses(sales).join(",")
                         )?;
+                    }
+                    if let Some(id) = token_definition {
+                        write!(errors, " token_definition={id}")?;
                     }
                     writeln!(errors, ": {error:#}")?;
                     for executed_hash in executed {
@@ -311,6 +327,21 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         })
     };
     let receipt = match cli.command {
+        Command::CreateToken(args) => {
+            let factory =
+                load_deployment(&args.factory_program_path, args.factory_program_account)?;
+            let wallet = open_wallet()?;
+            let receipt = launchpad_client::create_token(
+                &wallet,
+                &factory,
+                args.creator,
+                args.token_salt,
+                args.name,
+                args.total_supply,
+            )
+            .await?;
+            WriteSuccess::token(receipt)
+        }
         Command::CreateSale(args) => {
             lifecycle::create_sale(require_namespace()?, *args, open_wallet).await?
         }

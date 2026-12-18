@@ -48,7 +48,7 @@ impl LbpCreateRequest {
         let invalid = || ClientError::FactoryPolicy(factory_core::Error::InvalidTerms);
         let (ending, start, end, sale, buy_policy) = match self {
             Self::FixedPrice(inputs) => {
-                factory_core::total_supply(inputs.sale_inventory, inputs.creator_allocation)
+                factory_core::required_deposit(inputs.sale_inventory, inputs.creator_allocation)
                     .map_err(|_| invalid())?;
                 if inputs.price.collateral_units == 0
                     || inputs.price.token_units == 0
@@ -66,7 +66,7 @@ impl LbpCreateRequest {
                 )
             }
             Self::Weighted(inputs) => {
-                factory_core::total_supply(inputs.sale_inventory, inputs.creator_allocation)
+                factory_core::required_deposit(inputs.sale_inventory, inputs.creator_allocation)
                     .map_err(|_| invalid())?;
                 if inputs.collateral_seed == 0
                     || !lbp_core::valid_weight_endpoints(
@@ -146,7 +146,7 @@ fn verify_lbp_creation(info: SaleInfo, request: &LbpCreateRequest) -> Result<Acc
     macro_rules! common_terms_match {
         ($sale:expr, $inputs:expr) => {{
             let terms = &$sale.terms;
-            terms.name == $inputs.name
+            terms.launch_token == $inputs.token_definition_id
                 && terms.uri == $inputs.uri
                 && terms.sale_inventory == $inputs.sale_inventory
                 && terms.creator_allocation == $inputs.creator_allocation
@@ -592,7 +592,6 @@ fn validate_completed_creation(
         && state.virtual_token_reserve == request.virtual_token_reserve
         && state.virtual_collateral_reserve == request.virtual_collateral_reserve
         && state.end_timestamp == request.end_timestamp
-        && state.name == request.name
         && state.uri == request.uri)
     {
         return Err(ClientError::LaunchParametersMismatch);

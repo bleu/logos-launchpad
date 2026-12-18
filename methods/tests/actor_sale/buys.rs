@@ -152,7 +152,11 @@ fn fixed_price_first_buy_requires_a_declared_credit_destination() {
     let mut env = fixed_factory_env(Some(200), factory_core::CreatorAllocationRelease::AfterEnd);
     let buyer = env.creator();
     let output = holding(buyer, env.launch);
-    assert!(env.state.get_account_by_id_ref(output.account_id).is_none());
+    // The buyer also made the deposit. Clear the empty ATA to test first credit.
+    assert_eq!(balance(&env.state, buyer, env.launch), 0);
+    env.state = env
+        .state
+        .with_public_accounts([(output.account_id, Account::default())]);
     let transaction = fixed_transaction(
         &env.state,
         env.pool,

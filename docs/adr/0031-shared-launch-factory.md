@@ -1,6 +1,6 @@
 # ADR 0031: Shared launch setup and reusable pool policies
 
-Status: Accepted internally. Creator deposits are pending implementation. The current factory still creates a new token for each sale.
+Status: Accepted internally.
 
 ## Decision
 

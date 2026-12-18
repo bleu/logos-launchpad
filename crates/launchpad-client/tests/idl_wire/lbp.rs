@@ -422,7 +422,7 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
         sell_fee_bps: 0x0102,
         namespace: creator,
         launch_salt: [6; 32],
-        name: "W".into(),
+        token_definition_id: AccountId::new([7; 32]),
         uri: "u".into(),
         sale_inventory: 800,
         creator_allocation: 200,
@@ -443,7 +443,8 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
     let mut expected = vec![7, 0, 0, 1, 1, 1, 0, 2, 1];
     expected.extend_from_slice(creator.value());
     expected.extend_from_slice(&[6; 32]);
-    expected.extend_from_slice(&[1, 0, 0, 0, b'W', 1, 0, 0, 0, b'u']);
+    expected.extend_from_slice(&[7; 32]);
+    expected.extend_from_slice(&[1, 0, 0, 0, b'u']);
     for value in [
         800u128,
         200,

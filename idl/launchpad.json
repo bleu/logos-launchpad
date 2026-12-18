@@ -1202,7 +1202,7 @@
         "variants": [
           {
             "fields": [],
-            "name": "Minted",
+            "name": "Depositing",
             "tag": 0
           },
           {
@@ -1289,8 +1289,16 @@
             "type": "u128"
           },
           {
+            "name": "deposit",
+            "type": "u128"
+          },
+          {
             "name": "total_supply",
             "type": "u128"
+          },
+          {
+            "name": "mint_authority",
+            "type": "Option<AccountId>"
           },
           {
             "name": "virtual_token_reserve",
@@ -1375,8 +1383,8 @@
                 "type": "[u8;32]"
               },
               {
-                "name": "name",
-                "type": "String"
+                "name": "token_definition_id",
+                "type": "AccountId"
               },
               {
                 "name": "uri",
@@ -1596,6 +1604,24 @@
             ],
             "name": "CloseSale",
             "tag": 14
+          },
+          {
+            "fields": [
+              {
+                "name": "token_salt",
+                "type": "[u8;32]"
+              },
+              {
+                "name": "name",
+                "type": "String"
+              },
+              {
+                "name": "total_supply",
+                "type": "u128"
+              }
+            ],
+            "name": "CreateToken",
+            "tag": 15
           }
         ]
       },
@@ -2422,8 +2448,8 @@
             "type": "[u8;32]"
           },
           {
-            "name": "name",
-            "type": "String"
+            "name": "token_definition_id",
+            "type": "AccountId"
           },
           {
             "name": "uri",
@@ -2479,7 +2505,7 @@
         "variants": [
           {
             "fields": [],
-            "name": "Minted",
+            "name": "Depositing",
             "tag": 0
           },
           {
@@ -2594,8 +2620,16 @@
             "type": "u128"
           },
           {
+            "name": "deposit",
+            "type": "u128"
+          },
+          {
             "name": "total_supply",
             "type": "u128"
+          },
+          {
+            "name": "mint_authority",
+            "type": "Option<AccountId>"
           },
           {
             "name": "price",
@@ -2753,8 +2787,8 @@
             "type": "[u8;32]"
           },
           {
-            "name": "name",
-            "type": "String"
+            "name": "token_definition_id",
+            "type": "AccountId"
           },
           {
             "name": "uri",

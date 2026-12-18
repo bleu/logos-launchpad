@@ -824,7 +824,7 @@ fn signed_curve_manual_settlement_pays_both_assets_and_keeps_the_unsold_snapshot
     );
     assert_eq!(balance(&env.state, creator, env.launch), tokens + 3_000);
     assert_eq!(balance(&env.state, creator, COLLATERAL), collateral + 112);
-    assert_eq!(token_supply(&env.state, env.launch), 4_200);
+    assert_eq!(token_supply(&env.state, env.launch), LAUNCH_SUPPLY);
 }
 
 #[test]

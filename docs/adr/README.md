@@ -32,8 +32,8 @@ Read [CONTEXT.md](../../CONTEXT.md) for terms. See the [workspace guide](../arch
 | [0028](0028-token-custody-and-freeze.md) | Custody and emergency freeze | Accepted; sale pause differs from RFP-016 and needs Logos review; platform limits remain |
 | [0029](0029-wallet-integration.md) | Wallet Provider SDK | Accepted; LP-0021 integration pending |
 | [0030](0030-lbp-pricing-collateral.md) | Weighted pricing collateral invariant | Accepted; fee departures need Logos review |
-| [0031](0031-shared-launch-factory.md) | Shared factory and policy boundaries | Accepted; creator deposits pending implementation |
-| [0032](0032-fixed-price-lbp-setup.md) | Fixed-price setup and funding | Creator deposits pending implementation |
+| [0031](0031-shared-launch-factory.md) | Shared factory and policy boundaries | Accepted |
+| [0032](0032-fixed-price-lbp-setup.md) | Fixed-price setup and funding | Accepted |
 | [0033](0033-fixed-price-lbp-recorded-collateral.md) | Fixed-price recorded collateral invariant | Accepted; implemented |
 | [0034](0034-lez-v04-migration.md) | Actor target and temporary compatibility | Accepted; readiness gaps remain |
 

@@ -65,7 +65,7 @@ fn closed_sale(buy: bool) -> FactoryFixture {
                 per_block_token_limit: None,
                 namespace: fixture.namespace,
                 launch_salt: SALT,
-                name: "Settlement".into(),
+                token_definition_id: fixture.definition,
                 uri: "ipfs://settlement".into(),
                 sale_reserve: 400,
                 creator_allocation: 50,

@@ -197,7 +197,7 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
                 per_block_token_limit: None,
                 namespace: fixture.namespace,
                 launch_salt: SALT,
-                name: "Sale".into(),
+                token_definition_id: fixture.definition,
                 uri: "ipfs://sale".into(),
                 sale_reserve: 400,
                 creator_allocation: 50,

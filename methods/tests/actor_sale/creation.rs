@@ -28,7 +28,7 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
         let creator = public_account_id(&key);
         let salt = [24; 32];
         let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-        let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+        let launch = LAUNCH;
         let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
         let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
         let role = factory_core::compute_creator_role_pda(NAMESPACE, FACTORY, salt);
@@ -61,6 +61,7 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
                 ]
                 .map(|(address, program)| (address, program, true)),
             )
+            .with_public_accounts(creator_inventory(creator, 1_000))
             .with_public_accounts([
                 token_definition(COLLATERAL, "Collateral", 10_000),
                 token_holding(creator, COLLATERAL, 99),
@@ -71,14 +72,13 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
             Actor::new(pool, LBP),
             Actor::new(role, authority),
             Actor::new(creator, authority),
-            token_actor(mint),
             ata_actor(ATA_PROGRAM_ACCOUNT_ID),
             token_actor(launch),
             token_actor(COLLATERAL),
             Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
             clock_core::clock_actor(),
         ];
-        for owner in [factory, mint, escrow, pool, creator, role, launch] {
+        for owner in [factory, mint, escrow, pool, creator, role] {
             actors.push(Actor::new(owner, FACTORY));
             actors.push(ata_actor(owner));
             actors.push(holding(owner, launch));
@@ -111,7 +111,7 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
                 sell_fee_bps: 0,
                 namespace: NAMESPACE,
                 launch_salt: salt,
-                name: "Weighted".into(),
+                token_definition_id: launch,
                 uri: "https://example.test/weighted".into(),
                 sale_inventory: 800,
                 creator_allocation: 200,
@@ -192,18 +192,20 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
         assert!(donated == before);
 
         state = state.with_public_accounts([token_holding(creator, COLLATERAL, 100)]);
-        if release == CreatorAllocationRelease::AfterSetup {
-            let mut rejected =
-                state
-                    .clone()
-                    .with_public_accounts([token_holding(creator, launch, u128::MAX)]);
-            let unchanged = rejected.clone();
-            assert!(execute_at(&mut rejected, creation.clone(), 100_000).is_err());
-            assert!(
-                rejected == unchanged,
-                "failed allocation credit changed creation effects"
-            );
-        }
+        // Even an immediate allocation must be part of the full 1,000 token deposit.
+        let mut short = state
+            .clone()
+            .with_public_accounts([token_holding(creator, launch, 999)]);
+        let unchanged = short.clone();
+        let rejected = execute_at(&mut short, creation.clone(), 100_000);
+        assert!(
+            matches!(&rejected, Err(lee::error::LeeError::ProgramExecutionFailed(message)) if message.contains("insufficient balance")),
+            "expected insufficient creator deposit, got {rejected:?}"
+        );
+        assert!(
+            short == unchanged,
+            "failed deposit changed creation effects"
+        );
         // Setup must add the creator's whole seed to the preexisting collateral ATA.
         state =
             clock_state(state, 150_000).with_public_accounts([token_holding(pool, COLLATERAL, 41)]);
@@ -228,23 +230,20 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
                 .unwrap();
         assert_eq!(launch_state.creation_stage, LbpCreationStage::Complete);
         assert_eq!(launch_state.buy_policy, policy);
+        assert_eq!(launch_state.token_definition_id, LAUNCH);
+        assert_eq!(launch_state.deposit, 1_000);
+        assert_eq!(launch_state.total_supply, LAUNCH_SUPPLY);
         assert_eq!(launch_state.ending_policy, ending_policy);
         assert_eq!(launch_state.per_block_token_limit, Some(800));
         assert_eq!(balance(&state, pool, launch), 800);
         assert_eq!(balance(&state, pool, COLLATERAL), 141);
         assert_eq!(balance(&state, mint, launch), 0);
-        assert_eq!(token_supply(&state, launch), 1_000);
+        assert_eq!(token_supply(&state, launch), LAUNCH_SUPPLY);
         assert_eq!(balance(&state, creator, COLLATERAL), 0);
         if release == CreatorAllocationRelease::AfterSetup {
             assert_eq!(balance(&state, creator, launch), 200);
         } else {
-            assert!(
-                state
-                    .get_account_by_id(holding(creator, launch).account_id)
-                    .data
-                    .actor_state(TOKEN_PROGRAM_ACCOUNT_ID)
-                    .is_empty()
-            );
+            assert_eq!(balance(&state, creator, launch), 0);
         }
         assert_eq!(
             balance(&state, escrow, launch),
@@ -338,7 +337,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
     let creator = public_account_id(&key);
     let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-    let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+    let launch = LAUNCH;
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
     let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     let authority = factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID;
@@ -370,6 +369,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                     ]
                     .map(|(address, program)| (address, program, true)),
                 )
+                .with_public_accounts(creator_inventory(creator, 1_000))
                 .with_public_accounts([
                     token_definition(COLLATERAL, "Collateral", 1_000),
                     token_holding(creator, COLLATERAL, 1_000),
@@ -387,7 +387,6 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
             Actor::new(pool, engine),
             Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
             token_actor(COLLATERAL),
-            token_actor(mint),
             ata_actor(ATA_PROGRAM_ACCOUNT_ID),
             token_actor(launch),
             Actor::new(creator, authority),
@@ -401,7 +400,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
             ),
             clock_core::clock_actor(),
         ];
-        for owner in [factory, mint, escrow, pool, creator, launch] {
+        for owner in [factory, mint, escrow, pool, creator] {
             actors.extend([
                 Actor::new(owner, FACTORY),
                 Actor::new(owner, engine),
@@ -428,7 +427,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                     per_block_token_limit: None,
                     namespace: NAMESPACE,
                     launch_salt: salt,
-                    name: "Curve".into(),
+                    token_definition_id: launch,
                     uri: "https://example.test/curve".into(),
                     sale_reserve: 800,
                     creator_allocation: 200,
@@ -459,7 +458,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                         sell_fee_bps: 0,
                         namespace: NAMESPACE,
                         launch_salt: salt,
-                        name: "Fixed".into(),
+                        token_definition_id: launch,
                         uri: "https://example.test/fixed".into(),
                         sale_inventory: 800,
                         creator_allocation: 200,
@@ -490,7 +489,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                         sell_fee_bps: 0,
                         namespace: NAMESPACE,
                         launch_salt: salt,
-                        name: "Weighted".into(),
+                        token_definition_id: launch,
                         uri: "https://example.test/weighted".into(),
                         sale_inventory: 800,
                         creator_allocation: 200,
@@ -513,7 +512,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
             let nonce = state.get_account_by_id(creator).nonce;
             let mut message = Message::try_new(
                 Actor::new(factory, FACTORY),
-                declarations(actors.iter().copied(), &creator_grants(creator, FACTORY)),
+                declarations(actors.iter().copied(), &creation_grants(creator)),
                 BTreeMap::from([(creator, nonce)]),
                 command,
             )
@@ -546,7 +545,7 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
 #[test]
 fn curve_short_setup_is_atomic_and_enforces_exclusive_expiry() {
     let salt = [24; 32];
-    let mut env = curve_factory_fixture(salt);
+    let mut env = curve_factory_fixture(salt, 800);
     let (factory, pool, launch, creator) = (env.factory, env.pool, env.launch, env.creator());
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: curve_core::BuyPolicy::Open,
@@ -558,7 +557,7 @@ fn curve_short_setup_is_atomic_and_enforces_exclusive_expiry() {
         per_block_token_limit: None,
         namespace: NAMESPACE,
         launch_salt: salt,
-        name: "Curve".into(),
+        token_definition_id: launch,
         uri: "https://example.test/curve".into(),
         sale_reserve: 800,
         creator_allocation: 0,
@@ -627,7 +626,7 @@ fn curve_short_setup_is_atomic_and_enforces_exclusive_expiry() {
 
 #[test]
 fn standalone_signer_cannot_prepare_a_curve_pool() {
-    let mut env = curve_factory_fixture([24; 32]);
+    let mut env = curve_factory_fixture([24; 32], 800);
     let factory_seed = *factory_core::compute_factory_seed(NAMESPACE, env.salt).as_bytes();
     let pool_seed =
         curve_core::compute_pool_pda_seed(NAMESPACE, env.launch, COLLATERAL, env.factory);
@@ -667,7 +666,7 @@ fn standalone_signer_cannot_prepare_a_curve_pool() {
 
 #[test]
 fn standalone_signer_cannot_prepare_fixed_price_or_weighted_pools() {
-    let mut env = curve_factory_fixture([24; 32]);
+    let mut env = curve_factory_fixture([24; 32], 800);
     env.state = env.state.with_programs_at([(
         LBP,
         Program::new(Cow::Borrowed(launchpad_methods::LBP_ELF)).unwrap(),

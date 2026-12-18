@@ -10,7 +10,9 @@ Install the [pinned tools](workspace-guide.md#build-contexts), `curl`, `jq`, and
 LEZ_SRC=/path/to/lez bash verify/demo-standalone.sh
 ```
 
-The command uses a fresh standalone node and test wallet. It reuses builds in `target/standalone/` and removes the node data and wallet when it exits. The CLI runs bonding-curve, fixed-price, and weighted sales through funding, trades, and manual settlement. The suite checks competing buys and failed trades against execution receipts and on-node balances. It also checks role changes, fee collection and rollback, and recovery from a lost sale creation reply.
+The command uses a fresh standalone node and test wallet. It reuses builds in `target/standalone/` and removes the node data and wallet when it exits. The CLI creates one token and trades it in two concurrent sales. A failed deposit between the two sale creations must leave the creator's balance unchanged and create no sale or pool.
+
+The CLI also runs bonding-curve, fixed-price, and weighted sales through funding, trades, and manual settlement. The suite checks competing buys and failed trades against execution receipts and on-node balances. It also checks role changes, fee collection and rollback, and recovery from a lost sale creation reply.
 
 The [standalone job in Rust CI](../../.github/workflows/ci.yml) runs the same command. For individual wallet and namespace checks, use the manual steps below.
 

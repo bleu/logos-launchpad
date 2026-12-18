@@ -130,6 +130,7 @@ fn namespace_info_accepts_only_the_deployed_curve_account() {
 fn launchpad_exposes_creator_and_participant_commands() {
     let cli = Cli::command();
     for command in [
+        "create-token",
         "create-sale",
         "close-sale",
         "nominate-creator",
@@ -324,8 +325,8 @@ fn create_sale_accepts_the_factory_binary_and_creator_account() {
         "buy-and-sell",
         "--launch-salt",
         &"11".repeat(32),
-        "--name",
-        "E2E token",
+        "--token-definition",
+        PUBLIC,
         "--uri",
         "https://example.invalid/e2e-token.json",
         "--sale-reserve",
@@ -363,8 +364,8 @@ fn create_sale_validates_sell_fees_and_creator_controls() {
         "buy-only",
         "--launch-salt",
         &salt,
-        "--name",
-        "Launch",
+        "--token-definition",
+        PUBLIC,
         "--uri",
         "https://example.invalid/token",
         "--sale-reserve",
@@ -536,6 +537,8 @@ fn launch_salt_must_be_exactly_32_bytes() {
         "bonding-curve",
         "--launch-salt",
         "00",
+        "--token-definition",
+        account,
         "--collateral-definition",
         account,
         "--factory-program-account",

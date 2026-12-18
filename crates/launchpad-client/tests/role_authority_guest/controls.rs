@@ -99,7 +99,7 @@ fn create_controls_sale(
                 per_block_token_limit: None,
                 namespace: fixture.namespace,
                 launch_salt: SALT,
-                name: "Controls sale".into(),
+                token_definition_id: fixture.definition,
                 uri: "ipfs://controls".into(),
                 sale_reserve: 400,
                 creator_allocation: 50,

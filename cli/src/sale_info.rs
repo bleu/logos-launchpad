@@ -9,7 +9,7 @@ use launchpad_client::{
 use lee::AccountId;
 use serde_json::{Value, json};
 
-use super::args::{TradeModeArg, parse_launch_salt, parse_public_account_id};
+use super::args::{TradeModeArg, parse_public_account_id, parse_salt};
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub(super) enum Engine {
@@ -40,8 +40,11 @@ pub(crate) struct SaleIdentityArgs {
     #[arg(long, value_enum)]
     pub(super) engine: Engine,
     /// Explicit 32-byte hexadecimal sale salt within the selected namespace.
-    #[arg(long, value_parser = parse_launch_salt)]
+    #[arg(long, value_parser = parse_salt)]
     pub(super) launch_salt: [u8; 32],
+    /// Existing launch token definition ID, as returned by create-token.
+    #[arg(long, value_parser = parse_public_account_id)]
+    pub(super) token_definition: AccountId,
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) collateral_definition: AccountId,
     #[arg(long, value_parser = parse_public_account_id)]
@@ -56,14 +59,35 @@ pub(crate) struct SaleIdentityArgs {
 
 impl SaleIdentityArgs {
     pub(super) fn selection(&self, namespace: AccountId) -> Result<SaleSelection> {
-        self.engine.selection(
-            namespace,
-            self.launch_salt,
-            self.collateral_definition,
-            self.factory_program_account,
-            self.engine_program_account,
-            self.namespace_program_account,
-        )
+        let sale = match self.engine {
+            Engine::BondingCurve => SaleSelection::BondingCurve(FactorySale {
+                namespace,
+                factory_program_id: self.factory_program_account,
+                curve_program_id: self.engine_program_account,
+                launch_salt: self.launch_salt,
+                token_definition: self.token_definition,
+                collateral_definition: self.collateral_definition,
+            }),
+            Engine::FixedPrice | Engine::Weighted => {
+                let sale = LbpSale {
+                    namespace,
+                    factory_program_id: self.factory_program_account,
+                    namespace_program_id: self.namespace_program_account.ok_or_else(|| {
+                        eyre::eyre!("--namespace-program-account is required for LBP sales")
+                    })?,
+                    lbp_program_id: self.engine_program_account,
+                    launch_salt: self.launch_salt,
+                    token_definition: self.token_definition,
+                    collateral_definition: self.collateral_definition,
+                };
+                match self.engine {
+                    Engine::FixedPrice => SaleSelection::FixedPrice(sale),
+                    Engine::Weighted => SaleSelection::Weighted(sale),
+                    Engine::BondingCurve => unreachable!(),
+                }
+            }
+        };
+        Ok(sale)
     }
 }
 
@@ -74,44 +98,6 @@ impl Engine {
             Self::FixedPrice => "fixed-price",
             Self::Weighted => "weighted",
         }
-    }
-
-    pub(super) fn selection(
-        self,
-        namespace: AccountId,
-        launch_salt: [u8; 32],
-        collateral_definition: AccountId,
-        factory_program_id: AccountId,
-        engine_program_id: AccountId,
-        namespace_program_id: Option<AccountId>,
-    ) -> Result<SaleSelection> {
-        let sale = match self {
-            Engine::BondingCurve => SaleSelection::BondingCurve(FactorySale {
-                namespace,
-                factory_program_id,
-                curve_program_id: engine_program_id,
-                launch_salt,
-                collateral_definition,
-            }),
-            Engine::FixedPrice | Engine::Weighted => {
-                let sale = LbpSale {
-                    namespace,
-                    factory_program_id,
-                    namespace_program_id: namespace_program_id.ok_or_else(|| {
-                        eyre::eyre!("--namespace-program-account is required for LBP sales")
-                    })?,
-                    lbp_program_id: engine_program_id,
-                    launch_salt,
-                    collateral_definition,
-                };
-                match self {
-                    Engine::FixedPrice => SaleSelection::FixedPrice(sale),
-                    Engine::Weighted => SaleSelection::Weighted(sale),
-                    Engine::BondingCurve => unreachable!(),
-                }
-            }
-        };
-        Ok(sale)
     }
 }
 
@@ -141,7 +127,7 @@ pub(super) fn show(
         SaleInfo::BondingCurve(info) => json!({
             "engine": "bonding-curve",
             "setup_stage": match info.setup_stage {
-                CreationStage::Minted => "minted",
+                CreationStage::Depositing => "depositing",
                 CreationStage::Allocated => "allocated",
                 CreationStage::PoolPrepared => "pool_prepared",
                 CreationStage::Active => "active",
@@ -207,7 +193,11 @@ fn terms(terms: &SavedSaleTerms) -> Value {
         "creator_role": terms.creator_role.to_string(),
         "sale_inventory": terms.sale_inventory,
         "creator_allocation": terms.creator_allocation,
+        "deposit": terms.deposit,
         "total_supply": terms.total_supply,
+        "mint_authority": terms.mint_authority.map(|id| id.to_string()),
+        "current_total_supply": terms.current_total_supply,
+        "current_mint_authority": terms.current_mint_authority.map(|id| id.to_string()),
         "buy_policy": terms.buy_policy,
         "pause_policy": terms.pause_policy,
         "early_close_policy": terms.early_close_policy,
@@ -230,7 +220,7 @@ fn lbp_view(engine: &str, sale: &LbpSaleInfo) -> Value {
     json!({
         "engine": engine,
         "setup_stage": match sale.setup_stage {
-            LbpCreationStage::Minted => "minted",
+            LbpCreationStage::Depositing => "depositing",
             LbpCreationStage::Allocated => "allocated",
             LbpCreationStage::PoolPrepared => "pool_prepared",
             LbpCreationStage::Complete => "complete",

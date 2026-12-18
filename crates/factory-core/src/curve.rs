@@ -125,10 +125,10 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             if input.from != Some(input.receiver) {
                 return Err(Error::Unauthorized);
             }
-            if input.message != creation::MINT_COMMIT {
+            if input.message != creation::DEPOSIT_COMMIT {
                 return Err(Error::InvalidMessage);
             }
-            return creation::request_mint(input, state, creator, pending);
+            return creation::collect_deposit(input, state, creator, pending);
         }
         let expected = pending
             .reads
@@ -136,11 +136,6 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             .ok_or(Error::InvalidState)?;
         if input.from != Some(expected.actor) {
             return Err(Error::Unauthorized);
-        }
-        if matches!(pending.command, Message::CreateFactoryPool { .. })
-            && *expected == creation::holding_grant(input.receiver, &state)
-        {
-            return creation::issue_mint(input, state);
         }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;

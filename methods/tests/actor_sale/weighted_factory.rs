@@ -88,7 +88,7 @@ pub(super) fn weighted_factory_env_with_salt(
     let key = PublicAccountSecret::new([23; 32]);
     let creator = public_account_id(&key);
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-    let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+    let launch = LAUNCH;
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
     let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     let role = factory_core::compute_creator_role_pda(NAMESPACE, FACTORY, salt);
@@ -119,6 +119,7 @@ pub(super) fn weighted_factory_env_with_salt(
             ]
             .map(|(address, program)| (address, program, true)),
         )
+        .with_public_accounts(creator_inventory(creator, 1_000))
         .with_public_accounts([
             token_definition(COLLATERAL, "Collateral", 10_000),
             token_holding(creator, COLLATERAL, 1000),
@@ -131,7 +132,6 @@ pub(super) fn weighted_factory_env_with_salt(
         Actor::new(pool, LBP),
         Actor::new(role, authority),
         Actor::new(creator, authority),
-        token_actor(mint),
         ata_actor(ATA_PROGRAM_ACCOUNT_ID),
         token_actor(launch),
         token_actor(COLLATERAL),
@@ -142,7 +142,7 @@ pub(super) fn weighted_factory_env_with_salt(
         holding(TREASURY, COLLATERAL),
         holding(NEXT_TREASURY, COLLATERAL),
     ];
-    for owner in [factory, mint, escrow, pool, creator, role, launch] {
+    for owner in [factory, mint, escrow, pool, creator, role] {
         actors.push(Actor::new(owner, FACTORY));
         actors.push(ata_actor(owner));
         actors.push(holding(owner, launch));
@@ -167,7 +167,7 @@ pub(super) fn weighted_factory_env_with_salt(
                 sell_fee_bps,
                 namespace: NAMESPACE,
                 launch_salt: salt,
-                name: "Weighted".into(),
+                token_definition_id: launch,
                 uri: "https://example.test/weighted".into(),
                 sale_inventory: 800,
                 creator_allocation: 200,

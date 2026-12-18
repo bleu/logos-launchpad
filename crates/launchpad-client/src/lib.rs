@@ -14,6 +14,7 @@ mod namespace_builders;
 mod private_attempt;
 mod quotes;
 mod sale_info;
+mod token_creation;
 mod trade;
 mod types;
 mod wallet_ops;
@@ -82,6 +83,9 @@ pub use sale_info::{
     CurvePoolObservation, CurveSaleInfo, FixedPriceSaleInfo, LbpPoolObservation, LbpSaleInfo,
     PoolProgram, SaleInfo, SaleSelection, SavedSaleTerms, TrustedDeployment, WeightedSaleInfo,
     load_sale_info, load_sale_info_by_pool,
+};
+pub use token_creation::{
+    TokenCreationReceipt, build_create_token_invocation, create_token, token_definition_id,
 };
 pub use trade::{
     PreparedTrade, Trade, TradeAmounts, TradeBound, TradeClient, TradeLimit, TradeParticipant,

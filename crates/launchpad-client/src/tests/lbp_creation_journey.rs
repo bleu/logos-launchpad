@@ -44,7 +44,7 @@ async fn fixed_price_creation_verifies_funding_and_the_saved_start() {
             false,
         ),
     ] {
-        let mut transport = FixtureTransport::default();
+        let mut transport = super::fixtures::token_transport();
         transport.deploy(factory.account_id, factory.image_id());
         transport.acknowledge(HASH, Some(TransactionReceipt::EXEMPT));
         let home = tempfile::tempdir().unwrap();
@@ -92,7 +92,7 @@ async fn lbp_creation_does_not_accept_an_unpaid_after_setup_allocation() {
         account_id: sale.factory_program_id,
         image: programs::clock(),
     };
-    let mut transport = FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     transport.deploy(factory.account_id, factory.image_id());
     transport.acknowledge(HASH, Some(TransactionReceipt::EXEMPT));
     let home = tempfile::tempdir().unwrap();
@@ -130,7 +130,7 @@ async fn a_funded_lbp_sale_accepts_only_an_authorized_matching_repeat() {
         account_id: sale.factory_program_id,
         image: programs::clock(),
     };
-    let mut transport = FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     let signer = public_account_id(&PublicAccountSecret::new([1; 32]));
     let mut inputs = fixed_creation();
     inputs.creator = signer;
@@ -214,7 +214,7 @@ async fn lbp_creation_keeps_the_hash_until_funded_setup_is_verified() {
         (true, SaleSelection::Weighted(sale)),
     ] {
         for receipt in [None, Some(reverted), Some(TransactionReceipt::EXEMPT)] {
-            let mut transport = FixtureTransport::default();
+            let mut transport = super::fixtures::token_transport();
             transport.deploy(factory.account_id, factory.image_id());
             transport.acknowledge(HASH, receipt);
             let mut state = valid_lbp_factory_state(weighted);
@@ -392,7 +392,7 @@ async fn weighted_creation_preserves_the_explicit_schedule_and_seed() {
         account_id: sale.factory_program_id,
         image: programs::clock(),
     };
-    let mut transport = FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     transport.deploy(factory.account_id, factory.image_id());
     transport.acknowledge(HASH, Some(TransactionReceipt::EXEMPT));
     let home = tempfile::tempdir().unwrap();

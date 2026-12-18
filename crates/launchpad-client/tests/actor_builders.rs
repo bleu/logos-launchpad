@@ -20,6 +20,7 @@ fn frozen_namespace_rejects_current_state_purchase_quotes() {
         factory_program_id: AccountId::new([4; 32]),
         curve_program_id: AccountId::new([5; 32]),
         launch_salt: [6; 32],
+        token_definition: AccountId::new([16; 32]),
         collateral_definition: AccountId::new([2; 32]),
     };
     let config = curve_core::Config::decode(
@@ -44,11 +45,7 @@ fn frozen_namespace_rejects_current_state_purchase_quotes() {
         closure_observed: false,
         block_allocation: Default::default(),
         namespace,
-        token0_definition_id: factory_core::compute_definition_pda(
-            namespace,
-            sale.factory_program_id,
-            sale.launch_salt,
-        ),
+        token0_definition_id: sale.token_definition,
         token1_definition_id: sale.collateral_definition,
         owner: factory_core::compute_factory_pda(
             namespace,
@@ -86,6 +83,7 @@ fn timed_purchase_declares_the_clock_actor_used_by_the_curve() {
         factory_program_id: AccountId::new([2; 32]),
         curve_program_id: AccountId::new([3; 32]),
         launch_salt: [4; 32],
+        token_definition: AccountId::new([16; 32]),
         collateral_definition: AccountId::new([5; 32]),
     };
     let call = launchpad_client::build_buy_invocation(
@@ -114,9 +112,10 @@ fn first_purchase_admits_new_participant_output_holding() {
         factory_program_id: factory,
         curve_program_id: AccountId::new([3; 32]),
         launch_salt: [4; 32],
+        token_definition: AccountId::new([16; 32]),
         collateral_definition: AccountId::new([5; 32]),
     };
-    let definition = factory_core::compute_definition_pda(namespace, factory, [4; 32]);
+    let definition = sale.token_definition;
     let call = launchpad_client::build_buy_invocation(
         sale,
         participant,
@@ -300,6 +299,7 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
             factory_program_id: factory,
             curve_program_id: AccountId::new([3; 32]),
             launch_salt: [4; 32],
+            token_definition: AccountId::new([16; 32]),
             collateral_definition: AccountId::new([5; 32]),
         },
         creator,
@@ -311,7 +311,6 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
             trade_mode: launchpad_client::TradeMode::BuyAndSell,
             sell_fee_bps: 0,
             per_block_token_limit: None,
-            name: "Sale".into(),
             uri: "ipfs://sale".into(),
             sale_reserve: 800,
             creator_allocation: 0,
@@ -324,10 +323,10 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
     .unwrap();
     assert_eq!(call.required_signers().collect::<Vec<_>>(), [creator]);
     assert_eq!(call.fee_payer, None);
-    let expected_grants = [Actor::new(
-        creator,
-        curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-    )];
+    let expected_grants = [
+        Actor::new(creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+        ata_actor(creator),
+    ];
     assert_eq!(call.signer_grants(), expected_grants);
     let mentions = call.account_mentions();
     let grants: Vec<_> = mentions
@@ -335,33 +334,23 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
         .filter(|mention| mention.authorizes)
         .map(wallet::AccountMention::actor)
         .collect();
-    assert!(!call.actors.contains(&ata_actor(creator)));
+    assert!(call.actors.contains(&ata_actor(creator)));
     let namespace = AccountId::new([1; 32]);
     let salt = [4; 32];
-    let mint = factory_core::compute_mint_pda(namespace, factory, salt);
-    let definition = factory_core::compute_definition_pda(namespace, factory, salt);
-    for (actor, program, seed) in [
-        (
-            token_actor(mint),
-            factory,
-            factory_core::compute_mint_seed(namespace, salt),
-        ),
-        (
-            token_actor(definition),
-            factory,
-            factory_core::compute_definition_seed(namespace, salt),
-        ),
-        (
-            token_actor(holding_address(mint, definition)),
-            ATA_PROGRAM_ACCOUNT_ID,
-            holding_seed(mint, definition),
-        ),
-    ] {
+    let custody = factory_core::compute_mint_pda(namespace, factory, salt);
+    let definition = AccountId::new([16; 32]);
+    assert!(mentions.iter().any(|mention| {
+        mention.actor() == token_actor(definition)
+            && !mention.authorizes
+            && !matches!(mention.identity, wallet::AccountIdentity::PublicPda { .. })
+    }));
+    for owner in [creator, custody] {
+        let actor = token_actor(holding_address(owner, definition));
         let mention = mentions.iter().find(|m| m.actor() == actor).unwrap();
         assert!(!mention.authorizes);
         assert!(
-            matches!(mention.identity, wallet::AccountIdentity::PublicPda { program: owner, seed: actual }
-            if owner == program && actual == seed)
+            matches!(mention.identity, wallet::AccountIdentity::PublicPda { program, seed }
+            if program == ATA_PROGRAM_ACCOUNT_ID && seed == holding_seed(owner, definition))
         );
     }
     assert_eq!(grants, expected_grants);
@@ -374,10 +363,10 @@ fn creation_request_preserves_unix_seconds_and_declares_exact_signer_grants() {
         }
     ));
     let bytes = call.message_bytes().unwrap();
-    assert_eq!(bytes.len(), 273);
+    assert_eq!(bytes.len(), 297);
     assert_eq!(&bytes[..9], &[0, 0, 0, 0, 3, 1, 0, 0, 0]);
-    assert_eq!(&bytes[160..169], &[1, 0x10, 0xff, 0x53, 0x65, 0, 0, 0, 0]);
-    assert_eq!(&bytes[265..], &[0x00, 0xf1, 0x53, 0x65, 0, 0, 0, 0]);
+    assert_eq!(&bytes[184..193], &[1, 0x10, 0xff, 0x53, 0x65, 0, 0, 0, 0]);
+    assert_eq!(&bytes[289..], &[0x00, 0xf1, 0x53, 0x65, 0, 0, 0, 0]);
 }
 
 #[test]

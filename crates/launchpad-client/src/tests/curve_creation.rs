@@ -89,7 +89,7 @@ fn atomic_create_skips_a_matching_sale_and_rejects_partial_setup() {
             .is_none()
     );
     for stage in [
-        CreationStage::Minted,
+        CreationStage::Depositing,
         CreationStage::Allocated,
         CreationStage::PoolPrepared,
     ] {
@@ -165,7 +165,7 @@ fn matching_active_sale_requires_the_same_allowlist() {
 fn matching_active_sale_requires_the_same_token_metadata() {
     let state = valid_factory_state(sale());
     let mut request = creation();
-    request.name = "Changed token".into();
+    request.uri = "ipfs://changed".into();
     assert!(matches!(
         next_creation_invocation(sale(), AccountId::new([9; 32]), request, Some(&state)),
         Err(ClientError::LaunchParametersMismatch)
@@ -173,7 +173,11 @@ fn matching_active_sale_requires_the_same_token_metadata() {
 }
 
 #[test]
-fn factory_launch_builds_derived_accounts_and_creator_authorization() {
+fn factory_launch_uses_the_selected_token_and_creator_spending_grant() {
+    assert_eq!(
+        factory_pool_addresses(sale()).token_definition,
+        AccountId::new([51; 32])
+    );
     let creator = AccountId::new([9; 32]);
     let call = build_create_sale_invocation(sale(), creator, creation()).unwrap();
     assert_eq!(
@@ -182,10 +186,10 @@ fn factory_launch_builds_derived_accounts_and_creator_authorization() {
     );
     assert_eq!(
         call.signer_grants(),
-        [Actor::new(
-            creator,
-            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
-        )]
+        [
+            Actor::new(creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            curve_core::token_custody::ata_actor(creator)
+        ]
     );
     let role = factory_core::compute_curve_creator_role_pda(
         sale().namespace,
@@ -214,7 +218,6 @@ fn factory_creation_admits_derived_launch_accounts_and_canonical_holdings() {
     let mentions = call.account_mentions();
     for account in [
         a.factory,
-        a.token_definition,
         a.pool,
         factory_core::compute_mint_pda(
             sale().namespace,
@@ -575,7 +578,7 @@ fn creation_forwards_sell_fee_and_checks_it_on_the_active_sale() {
 #[test]
 fn creation_checks_inventory_and_creator_allocation_before_submission() {
     let mut request = creation();
-    assert_eq!(request.total_supply().unwrap(), 850);
+    assert_eq!(request.deposit().unwrap(), 850);
     request.creator_allocation = u128::MAX;
     assert!(matches!(
         build_create_sale_invocation(sale(), AccountId::new([9; 32]), request),

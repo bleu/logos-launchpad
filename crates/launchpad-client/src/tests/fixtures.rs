@@ -14,6 +14,7 @@ pub(super) fn sale() -> FactorySale {
         factory_program_id: FACTORY_PROGRAM_ID,
         curve_program_id: CURVE_PROGRAM_ID,
         launch_salt: [1; 32],
+        token_definition: AccountId::new([51; 32]),
         collateral_definition: AccountId::new([5; 32]),
     }
 }
@@ -27,7 +28,6 @@ pub(super) fn creation() -> CreateSaleRequest {
         trade_mode: factory_core::TradeMode::BuyAndSell,
         sell_fee_bps: 0,
         per_block_token_limit: None,
-        name: "E2E token".into(),
         uri: "https://example.invalid/e2e-token.json".into(),
         sale_reserve: 800,
         creator_allocation: 50,
@@ -110,6 +110,8 @@ pub(super) fn valid_factory_state(sale: FactorySale) -> FactoryState {
     field!(800u128);
     field!(50u128);
     field!(850u128);
+    field!(12_000u128);
+    field!(Some(AccountId::new([52; 32])));
     field!(2_000u128);
     field!(100u128);
     field!(sale.curve_program_id);
@@ -159,6 +161,7 @@ pub(super) fn lbp_sale() -> LbpSale {
         factory_program_id: sale().factory_program_id,
         lbp_program_id: AccountId::new([12; 32]),
         launch_salt: sale().launch_salt,
+        token_definition: sale().token_definition,
         collateral_definition: sale().collateral_definition,
     }
 }
@@ -170,11 +173,7 @@ pub(super) fn fixed_creation() -> factory_core::FixedPriceInputs {
         sale.factory_program_id,
         sale.launch_salt,
     );
-    let definition = factory_core::compute_definition_pda(
-        sale.namespace,
-        sale.factory_program_id,
-        sale.launch_salt,
-    );
+    let definition = sale.token_definition;
     let pool = lbp_core::compute_pool_pda(
         sale.namespace,
         sale.lbp_program_id,
@@ -197,7 +196,7 @@ pub(super) fn fixed_creation() -> factory_core::FixedPriceInputs {
         sell_fee_bps: 0,
         namespace: sale.namespace,
         launch_salt: sale.launch_salt,
-        name: "Sale".into(),
+        token_definition_id: sale.token_definition,
         uri: "ipfs://sale".into(),
         sale_inventory: 800,
         creator_allocation: 200,
@@ -228,7 +227,7 @@ pub(super) fn weighted_creation() -> factory_core::WeightedInputs {
         sell_fee_bps: 0,
         namespace: fixed.namespace,
         launch_salt: fixed.launch_salt,
-        name: fixed.name,
+        token_definition_id: fixed.token_definition_id,
         uri: fixed.uri,
         sale_inventory: fixed.sale_inventory,
         creator_allocation: fixed.creator_allocation,
@@ -294,6 +293,8 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     field!(800u128);
     field!(200u128);
     field!(1_000u128);
+    field!(12_000u128);
+    field!(Some(AccountId::new([52; 32])));
     field!(if weighted {
         lbp_core::FixedPrice {
             collateral_units: 0,
@@ -314,4 +315,22 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     field!(None::<u8>);
     field!(None::<u8>);
     factory_core::LbpLaunchState::decode(&bytes).unwrap()
+}
+
+pub(super) fn token_transport() -> super::launchpad_transport::FixtureTransport {
+    use curve_core::token_custody::{
+        token::{TokenDefinition, TokenState},
+        token_actor,
+    };
+    let mut transport = super::launchpad_transport::FixtureTransport::default();
+    transport.save(
+        token_actor(sale().token_definition),
+        borsh::to_vec(&TokenState::Definition(TokenDefinition {
+            name: "E2E token".into(),
+            total_supply: 15_000,
+            authority: None,
+        }))
+        .unwrap(),
+    );
+    transport
 }

@@ -2,8 +2,7 @@ use curve_core::{
     Config, Message as CurveInstruction, compute_config_pda, compute_pool_pda, token_custody,
 };
 use factory_core::{
-    FactoryState, Message as FactoryInstruction, compute_definition_pda, compute_escrow_pda,
-    compute_factory_pda,
+    FactoryState, Message as FactoryInstruction, compute_escrow_pda, compute_factory_pda,
 };
 use lee::AccountId;
 use lee_core::account::Actor;
@@ -28,7 +27,6 @@ pub struct CreateSaleRequest {
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
     pub per_block_token_limit: Option<u128>,
-    pub name: String,
     pub uri: String,
     pub sale_reserve: u128,
     pub creator_allocation: u128,
@@ -41,15 +39,15 @@ pub struct CreateSaleRequest {
 }
 
 impl CreateSaleRequest {
-    pub fn total_supply(&self) -> Result<u128> {
-        factory_core::total_supply(self.sale_reserve, self.creator_allocation).map_err(Into::into)
+    pub fn deposit(&self) -> Result<u128> {
+        factory_core::required_deposit(self.sale_reserve, self.creator_allocation)
+            .map_err(Into::into)
     }
 }
 
 pub(super) fn factory_pool_addresses(sale: FactorySale) -> FactoryPoolAddresses {
     let factory = compute_factory_pda(sale.namespace, sale.factory_program_id, sale.launch_salt);
-    let token_definition =
-        compute_definition_pda(sale.namespace, sale.factory_program_id, sale.launch_salt);
+    let token_definition = sale.token_definition;
     FactoryPoolAddresses {
         factory,
         token_definition,
@@ -104,7 +102,7 @@ pub(super) fn curve_factory_invocation(
         ata_actor(a.pool),
     ];
     if matches!(instruction, FactoryInstruction::CreateFactoryPool { .. }) {
-        actors.push(token_actor(mint));
+        actors.push(ata_actor(creator));
     }
     let mut call = invocation(
         Actor::new(a.factory, sale.factory_program_id),
@@ -115,7 +113,6 @@ pub(super) fn curve_factory_invocation(
     for seed in [
         factory_core::compute_factory_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_curve_creator_role_seed(sale.namespace, sale.launch_salt),
-        factory_core::compute_definition_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_mint_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_escrow_seed(sale.namespace, sale.launch_salt),
     ] {
@@ -157,9 +154,10 @@ pub fn build_create_sale_invocation(
     creator: AccountId,
     request: CreateSaleRequest,
 ) -> Result<PublicInvocation<FactoryInstruction>> {
-    request.total_supply()?;
+    request.deposit()?;
     if request.per_block_token_limit == Some(0)
-        || !(1..=token_custody::token::MAX_NAME_LEN).contains(&request.name.len())
+        || sale.token_definition == AccountId::default()
+        || sale.token_definition == sale.collateral_definition
     {
         return Err(factory_core::Error::InvalidTerms.into());
     }
@@ -180,7 +178,7 @@ pub fn build_create_sale_invocation(
     Ok(curve_factory_invocation(
         sale,
         creator,
-        vec![authority_actor(creator)],
+        vec![authority_actor(creator), ata_actor(creator)],
         FactoryInstruction::CreateFactoryPool {
             buy_policy: request.buy_policy,
             pause_policy: request.pause_policy,
@@ -191,7 +189,7 @@ pub fn build_create_sale_invocation(
             per_block_token_limit: request.per_block_token_limit,
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
-            name: request.name,
+            token_definition_id: sale.token_definition,
             uri: request.uri,
             sale_reserve: request.sale_reserve,
             creator_allocation: request.creator_allocation,

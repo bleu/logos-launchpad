@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn fixed_price_payout_commands_cannot_release_weighted_sale_funds() {
-    let (mut input, response, _) = minted(CreatorAllocationRelease::AfterEnd);
+    let (mut input, response, _) = deposited(CreatorAllocationRelease::AfterEnd);
     let mut state = LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = LbpCreationStage::Complete;
     input.pre_state = borsh::to_vec(&state).unwrap().into();

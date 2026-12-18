@@ -152,7 +152,7 @@ pub(super) fn curve_factory_env_with_fee(
     protocol_fee_bps: u16,
     early_close_policy: curve_core::EarlyClosePolicy,
 ) -> FixedFactoryEnv {
-    let mut env = curve_factory_fixture(salt);
+    let mut env = curve_factory_fixture(salt, 4_200);
     let creator = env.creator();
     let pool = env.pool;
     let launch = env.launch;
@@ -167,7 +167,7 @@ pub(super) fn curve_factory_env_with_fee(
         per_block_token_limit: None,
         namespace: NAMESPACE,
         launch_salt: salt,
-        name: "Curve".into(),
+        token_definition_id: launch,
         uri: "https://example.test/curve".into(),
         sale_reserve: 4_000,
         creator_allocation: 200,
@@ -221,11 +221,11 @@ pub(super) fn curve_factory_env_with_fee(
     env
 }
 
-pub(super) fn curve_factory_fixture(salt: [u8; 32]) -> FixedFactoryEnv {
+pub(super) fn curve_factory_fixture(salt: [u8; 32], creator_balance: u128) -> FixedFactoryEnv {
     let key = PublicAccountSecret::new([23; 32]);
     let creator = public_account_id(&key);
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-    let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+    let launch = LAUNCH;
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
     let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     let role = factory_core::compute_curve_creator_role_pda(NAMESPACE, FACTORY, salt);
@@ -253,6 +253,7 @@ pub(super) fn curve_factory_fixture(salt: [u8; 32]) -> FixedFactoryEnv {
                 ])
                 .map(|(address, program)| (address, program, true)),
             )
+            .with_public_accounts(creator_inventory(creator, creator_balance))
             .with_public_accounts([
                 token_holding(TREASURY, COLLATERAL, 0),
                 token_holding(NEXT_TREASURY, COLLATERAL, 0),
@@ -272,12 +273,11 @@ pub(super) fn curve_factory_fixture(salt: [u8; 32]) -> FixedFactoryEnv {
         Actor::new(role, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        token_actor(mint),
         ata_actor(ATA_PROGRAM_ACCOUNT_ID),
         token_actor(launch),
         token_actor(COLLATERAL),
     ];
-    for owner in [factory, mint, escrow, pool, creator, role, launch] {
+    for owner in [factory, mint, escrow, pool, creator, role] {
         actors.extend([
             Actor::new(owner, FACTORY),
             Actor::new(owner, CURVE),
@@ -318,7 +318,7 @@ pub(super) fn curve_factory_setup_case(
     let creator = public_account_id(&key);
     let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-    let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+    let launch = LAUNCH;
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
     let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     let role = factory_core::compute_curve_creator_role_pda(NAMESPACE, FACTORY, salt);
@@ -346,6 +346,7 @@ pub(super) fn curve_factory_setup_case(
                 ]
                 .map(|(address, program)| (address, program, true)),
             )
+            .with_public_accounts(creator_inventory(creator, 4_300))
             .with_public_accounts([
                 token_definition(COLLATERAL, "Collateral", 10_000),
                 token_holding(creator, COLLATERAL, 1_000),
@@ -360,12 +361,11 @@ pub(super) fn curve_factory_setup_case(
         Actor::new(role, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        token_actor(mint),
         ata_actor(ATA_PROGRAM_ACCOUNT_ID),
         token_actor(launch),
         token_actor(COLLATERAL),
     ];
-    for owner in [factory, mint, escrow, pool, creator, role, launch] {
+    for owner in [factory, mint, escrow, pool, creator, role] {
         actors.extend([
             Actor::new(owner, FACTORY),
             Actor::new(owner, CURVE),
@@ -396,7 +396,7 @@ pub(super) fn curve_factory_setup_case(
         per_block_token_limit: None,
         namespace: NAMESPACE,
         launch_salt: salt,
-        name: "Curve".into(),
+        token_definition_id: launch,
         uri: "https://example.test/curve".into(),
         sale_reserve,
         creator_allocation,
@@ -417,7 +417,7 @@ pub(super) fn curve_factory_setup_case(
     let nonce = state.get_account_by_id(creator).nonce;
     let mut message = Message::try_new_with_fees(
         factory_actor,
-        declarations(actors.iter().copied(), &creator_grants(creator, FACTORY)),
+        declarations(actors.iter().copied(), &creation_grants(creator)),
         BTreeMap::from([(creator, nonce)]),
         create,
         lee::FeeDeclaration::new(creator, CYCLE_BUDGET, 0, 100_000_000),
@@ -460,7 +460,11 @@ pub(super) fn curve_factory_setup_case(
     assert_eq!(balance(&state, factory, launch), 0);
     assert_eq!(balance(&state, mint, launch), 0);
     assert_eq!(balance(&state, escrow, launch), creator_allocation);
-    assert_eq!(token_supply(&state, launch), 4_200);
+    assert_eq!(factory_state.token_definition_id, LAUNCH);
+    assert_eq!(factory_state.deposit, 4_200);
+    assert_eq!(factory_state.total_supply, LAUNCH_SUPPLY);
+    assert_eq!(token_supply(&state, launch), LAUNCH_SUPPLY);
+    assert_eq!(balance(&state, creator, launch), 100);
     assert_eq!(state.get_account_by_id(creator).nonce.0, nonce.0 + 1);
     eprintln!(
         "single public curve setup: {} cycles, {} cycles left, {} signed transaction bytes (without LEZ envelope tag)",
@@ -505,6 +509,6 @@ pub(super) fn curve_factory_setup_case(
     eprintln!("created curve allowlist buy cycles: {}", charge.cycles);
     state.apply_state_diff(diff).unwrap();
     assert_eq!(balance(&state, creator, COLLATERAL), 950);
-    assert!(balance(&state, creator, launch) > 0);
+    assert!(balance(&state, creator, launch) > 100);
     assert_eq!(balance(&state, pool, COLLATERAL), 50);
 }

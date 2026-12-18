@@ -10,7 +10,7 @@ Keep platform adaptation separate from pricing and engine-specific lifecycle rul
 
 Use the vendored upstream fungible [Token and ATA programs](../../third-party/lez-programs/README.md). Pin their program accounts separately from their image IDs. To spend, authorize the owner's ATA actor. Read the balance at the canonical holding under Token. Require each public credit destination in the transaction so that settlement cannot defer a credit. Keep the launch token URI in the factory sale record.
 
-The current factory creates the launch token during setup. [ADR 0031](0031-shared-launch-factory.md#launch-token-and-creator-deposit) replaces this step with a creator deposit. The vendored Token has a narrow grant reply so the factory can authorize both the definition and the empty initial holding. Keep temporary Role Authority in `packages/lez-compat/`. Use direct actor interfaces and narrow helpers.
+Sale setup uses a [creator deposit](0031-shared-launch-factory.md#launch-token-and-creator-deposit). For the separate `create-token` transaction, the vendored Token has a narrow grant reply so the factory can authorize both the definition and the empty initial holding. Keep temporary Role Authority in `packages/lez-compat/`. Use direct actor interfaces and narrow helpers.
 
 Follow [ADR 0006](0006-namespaces-and-authority.md) for role creation and two-step handover. Rebuild the application and Role Authority guests together and update clients when the message layouts change.
 

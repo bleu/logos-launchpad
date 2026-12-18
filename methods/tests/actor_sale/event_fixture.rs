@@ -177,7 +177,7 @@ pub(super) fn curve_event_env_with_terms(
     end_timestamp: Option<u64>,
     sell_fee_bps: u16,
 ) -> FixedFactoryEnv {
-    let mut env = curve_factory_fixture([24; 32]);
+    let mut env = curve_factory_fixture([24; 32], 4_000);
     let creator = env.creator();
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: curve_core::BuyPolicy::Open,
@@ -189,7 +189,7 @@ pub(super) fn curve_event_env_with_terms(
         per_block_token_limit: None,
         namespace: NAMESPACE,
         launch_salt: env.salt,
-        name: "Curve".into(),
+        token_definition_id: env.launch,
         uri: "https://example.test/curve".into(),
         sale_reserve: 4_000,
         creator_allocation: 0,
@@ -202,10 +202,8 @@ pub(super) fn curve_event_env_with_terms(
         now: 0,
     };
     env.execute(create, 0).unwrap();
-    env.state = fixed_config(env.state, 1_000, TREASURY, false).with_public_accounts([
-        token_holding(creator, env.launch, 0),
-        token_holding(creator, COLLATERAL, 2_000),
-    ]);
+    env.state = fixed_config(env.state, 1_000, TREASURY, false)
+        .with_public_accounts([token_holding(creator, COLLATERAL, 2_000)]);
     env
 }
 

@@ -64,7 +64,7 @@ fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
         per_block_token_limit: None,
         namespace: fixture.namespace,
         launch_salt: SALT,
-        name: "Recovery".into(),
+        token_definition_id: fixture.definition,
         uri: "ipfs://recovery".into(),
         sale_reserve: 400,
         creator_allocation: 50,
@@ -99,8 +99,10 @@ fn curve_funding_failure_rolls_back_creation_and_allows_same_create_retry() {
         "Unauthorized",
     );
 
+    assert_eq!(balance(&fixture.state, id(&creator), definition), 450);
     set_holding(&mut fixture, pool, definition, definition, 0);
     fixture.call(&creator, create).unwrap();
+    assert_eq!(balance(&fixture.state, id(&creator), definition), 0);
     let sale = saved(&fixture);
     assert_eq!(sale.creation_stage, factory_core::CreationStage::Active);
     assert!(pool_state(&fixture).funded);

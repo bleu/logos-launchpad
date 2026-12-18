@@ -11,19 +11,6 @@ use super::{
     write_result::{WriteSuccess, sale_addresses},
 };
 
-impl CreateSaleArgs {
-    fn sale_selection(&self, namespace: lee::AccountId) -> Result<SaleSelection> {
-        self.engine.selection(
-            namespace,
-            self.launch.launch_salt,
-            self.collateral_definition.account_id(),
-            self.factory_program_account,
-            self.engine_program_account,
-            self.namespace_program_account,
-        )
-    }
-}
-
 pub(super) async fn create_sale<C: WalletSequencerClient>(
     namespace: lee::AccountId,
     args: CreateSaleArgs,
@@ -32,7 +19,7 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
     if args.creator.is_private() {
         return Err(launchpad_client::ClientError::UnsupportedPrivateAuthority.into());
     }
-    let selection = args.sale_selection(namespace)?;
+    let selection = args.identity.selection(namespace)?;
     let buy_policy = creation_policy(
         selection,
         args.allowlist_bundle.as_deref(),
@@ -42,7 +29,7 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
         SaleSelection::BondingCurve(sale) => {
             let mut request = args.sale_request();
             request.buy_policy = buy_policy;
-            request.total_supply()?;
+            request.deposit()?;
             let factory = load_deployment(&args.factory_program_path, sale.factory_program_id)?;
             let wallet = open_wallet()?;
             let receipt = launchpad_client::FactorySession::new(&wallet, &factory, args.creator)
@@ -69,7 +56,7 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
     };
     Ok(WriteSuccess::creation(
         receipt,
-        args.launch.launch_salt,
+        args.identity.launch_salt,
         stage,
         selection.pool_address(),
     ))

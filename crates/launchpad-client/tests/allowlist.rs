@@ -12,6 +12,7 @@ fn sale() -> FactorySale {
         factory_program_id: AccountId::new([2; 32]),
         curve_program_id: AccountId::new([3; 32]),
         launch_salt: [4; 32],
+        token_definition: AccountId::new([16; 32]),
         collateral_definition: AccountId::new([5; 32]),
     }
 }
@@ -89,6 +90,7 @@ fn lbp_sale() -> LbpSale {
         namespace_program_id: AccountId::new([9; 32]),
         lbp_program_id: sale.curve_program_id,
         launch_salt: sale.launch_salt,
+        token_definition: sale.token_definition,
         collateral_definition: sale.collateral_definition,
     }
 }
@@ -211,7 +213,10 @@ fn bundle_validation_matches_the_independent_merkle_vector() {
     let vector: serde_json::Value =
         serde_json::from_str(include_str!("fixtures/allowlist-vector.json")).unwrap();
     let bytes = |field: &str| hex::decode(vector[field].as_str().unwrap()).unwrap();
-    let sale = SaleSelection::BondingCurve(sale());
+    let sale = SaleSelection::BondingCurve(FactorySale {
+        token_definition: AccountId::new(bytes("tokenDefinitionHex").try_into().unwrap()),
+        ..sale()
+    });
     let policy: AllowlistPolicy = borsh::from_slice(&bytes("policyHex")).unwrap();
     let bundle = AllowlistBundle {
         sale,

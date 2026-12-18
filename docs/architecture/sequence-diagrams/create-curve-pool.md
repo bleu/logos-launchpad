@@ -1,6 +1,6 @@
 # Create a curve pool
 
-This diagram shows the planned deposit flow in one creator-signed transaction for a fresh public curve sale. The configured-sales app and LP-0021 wallet integration remain planned. See the [workspace guide](../workspace-guide.md#execution-and-evidence-limits) for execution evidence.
+This diagram shows the deposit flow in one creator-signed transaction for a fresh public curve sale. The configured-sales app and LP-0021 wallet integration remain planned. See the [workspace guide](../workspace-guide.md#execution-and-evidence-limits) for execution evidence.
 
 The namespace must exist. The creator supplies typed sale terms, including `D`, the separate creator allocation and supported policies. [ADR 0031](../../adr/0031-shared-launch-factory.md) owns shared setup; [ADR 0008](../../adr/0008-curve-allocation-and-close.md) owns curve allocation rules.
 
@@ -14,7 +14,7 @@ sequenceDiagram
 
     Creator->>Factory: Create sale with token definition ID and immutable terms
     Factory->>Namespace: Validate binding and settings
-    Factory->>Tokens: Read supply and mint authority, then collect creator deposit
+    Factory->>Tokens: Collect creator deposit and read supply and mint authority
     Factory->>Factory: Initialize creator role
     Factory->>Tokens: Split D into factory custody and creator allocation into escrow
     Factory->>Pool: Prepare unfunded pool with saved policies

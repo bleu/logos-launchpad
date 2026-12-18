@@ -16,7 +16,7 @@ pub(super) fn inputs() -> FixedPriceInputs {
         sell_fee_bps: 0,
         namespace: id(40),
         launch_salt: [3; 32],
-        name: "Launch".into(),
+        token_definition_id: id(51),
         uri: "https://example.test/launch.json".into(),
         sale_inventory: 800,
         creator_allocation: 200,
@@ -40,10 +40,10 @@ pub(super) fn creation() -> ReceiveInput {
     ReceiveInput {
         receiver: Actor::new(compute_factory_pda(id(40), id(7), [3; 32]), id(7)),
         from: None,
-        grants: [Actor::new(
-            inputs.creator,
-            factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID,
-        )]
+        grants: [
+            Actor::new(inputs.creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            curve_core::token_custody::ata_actor(inputs.creator),
+        ]
         .into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::CreateFixedPriceLbp { inputs }).unwrap(),
@@ -72,15 +72,12 @@ pub(super) fn continue_sale(
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     input = authorized(&input, &response, id(42));
     response = handle(&input).unwrap();
-    let mut values = vec![
-        definition(state.name.clone(), state.total_supply),
+    let values = vec![
+        definition("Launch".into(), state.deposit),
         holding(state.token_definition_id, source),
         holding(state.token_definition_id, inventory),
         holding(state.token_definition_id, escrow),
     ];
-    if stage == factory_core::FixedPriceCreationStage::Minted {
-        values.push(holding(state.token_definition_id, 0));
-    }
     for bytes in values {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap();
@@ -137,7 +134,7 @@ pub(super) fn prepared_pool(
 }
 
 pub(super) fn completed() -> (ReceiveInput, factory_core::FixedPriceLaunchState) {
-    let (input, response, _) = minted();
+    let (input, response, _) = deposited();
     let mut state =
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = factory_core::FixedPriceCreationStage::Complete;
@@ -261,7 +258,7 @@ pub(super) fn collateral() -> Vec<u8> {
     definition("Collateral".into(), 1_000_000)
 }
 
-pub(super) fn minted() -> (ReceiveInput, Response, Creation) {
+pub(super) fn deposited() -> (ReceiveInput, Response, Creation) {
     mint_from(&creation())
 }
 
@@ -272,7 +269,7 @@ pub(super) fn mint_from(input: &ReceiveInput) -> (ReceiveInput, Response, Creati
     let response = handle(&input).unwrap();
     let input = reply(&input, &response, collateral());
     let ready = handle(&input).unwrap();
-    (input, setup.finish_mint(&ready), setup)
+    (input, setup.finish_deposit(&ready), setup)
 }
 
 pub(super) fn allowlisted_prepared() -> (ReceiveInput, Response, Creation) {
@@ -281,7 +278,7 @@ pub(super) fn allowlisted_prepared() -> (ReceiveInput, Response, Creation) {
     let pool = lbp_core::compute_pool_pda(
         terms.namespace,
         terms.lbp_program_id,
-        factory_core::compute_definition_pda(terms.namespace, id(7), terms.launch_salt),
+        terms.token_definition_id,
         terms.collateral_definition_id,
         input.receiver.account_id,
     );
@@ -298,7 +295,7 @@ pub(super) fn allowlisted_prepared() -> (ReceiveInput, Response, Creation) {
     let namespace_reply = setup.namespace_reply(&initial, namespace_state());
     let checked = handle(&namespace_reply).unwrap();
     let ready = handle(&reply(&namespace_reply, &checked, collateral())).unwrap();
-    let mut response = setup.finish_mint(&ready);
+    let mut response = setup.finish_deposit(&ready);
     for response in [&checked, &response] {
         assert_eq!(
             factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap())
@@ -308,7 +305,12 @@ pub(super) fn allowlisted_prepared() -> (ReceiveInput, Response, Creation) {
         );
     }
     for (stage, source, inventory, escrow) in [
-        (factory_core::FixedPriceCreationStage::Minted, 1000, 0, 0),
+        (
+            factory_core::FixedPriceCreationStage::Depositing,
+            1000,
+            0,
+            0,
+        ),
         (
             factory_core::FixedPriceCreationStage::Allocated,
             0,

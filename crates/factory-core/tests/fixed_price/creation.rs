@@ -1,5 +1,5 @@
 use super::*;
-use curve_core::token_custody::{holding_address, token, token_actor};
+use curve_core::token_custody::{ata, ata_actor, holding_address};
 
 #[test]
 fn creation_rejects_a_factory_account_outside_the_namespace_and_salt() {
@@ -35,7 +35,7 @@ fn creation_rejects_invalid_or_reused_sale_terms() {
                 Error::InvalidTerms
             }
             5 => {
-                value.name.clear();
+                value.token_definition_id = AccountId::default();
                 Error::InvalidTerms
             }
             6 => {
@@ -51,8 +51,7 @@ fn creation_rejects_invalid_or_reused_sale_terms() {
                 Error::InvalidTerms
             }
             _ => {
-                value.collateral_definition_id =
-                    factory_core::compute_definition_pda(id(40), id(7), [3; 32]);
+                value.collateral_definition_id = id(51);
                 Error::InvalidTerms
             }
         };
@@ -179,49 +178,31 @@ fn optional_end_must_be_strictly_after_the_saved_start() {
 }
 
 #[test]
-fn creation_mints_exact_supply_without_mint_authority_and_saves_the_uri() {
-    let (input, response, _) = minted();
+fn creation_collects_the_creator_deposit_and_saves_the_uri() {
+    let (input, response, _) = deposited();
     let state =
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
-    assert_eq!(state.total_supply, 1000);
+    assert_eq!(state.deposit, 1000);
     assert_eq!(state.start_timestamp, 0);
     assert_eq!(
         state.creation_stage,
-        factory_core::FixedPriceCreationStage::Minted
+        factory_core::FixedPriceCreationStage::Depositing
     );
     assert_ne!(state.creator_role_id, input.receiver.account_id);
-    let mint = response
+    let custody = factory_core::compute_mint_pda(id(40), id(7), [3; 32]);
+    assert_eq!(state.uri, "https://example.test/launch.json");
+    let transfer = response
         .sync_messages
         .iter()
-        .find(|m| m.to.account_id == state.token_definition_id)
-        .unwrap();
-    let raw = factory_core::compute_mint_pda(id(40), id(7), [3; 32]);
-    assert_eq!(state.uri, "https://example.test/launch.json");
-    assert_eq!(mint.to, token_actor(state.token_definition_id));
-    assert_eq!(mint.grants, [token_actor(raw)].into());
+        .find(|call| call.to == ata_actor(id(42)))
+        .expect("creator deposit");
+    assert!(transfer.grants.contains(&ata_actor(id(42))));
     assert_eq!(
-        mint.pda_seeds,
-        [factory_core::compute_definition_seed(id(40), [3; 32])].into()
-    );
-    assert_eq!(
-        borsh::from_slice::<token::Message>(&mint.message).unwrap(),
-        token::Message::NewDefinition {
-            name: "Launch".into(),
-            total_supply: 1000,
-            mint_authority: None,
-            holding: raw,
-        }
-    );
-    let drain = response.sync_messages.last().unwrap();
-    assert_eq!(drain.to, token_actor(raw));
-    assert_eq!(
-        drain.pda_seeds,
-        [factory_core::compute_mint_seed(id(40), [3; 32])].into()
-    );
-    assert_eq!(
-        borsh::from_slice::<token::Message>(&drain.message).unwrap(),
-        token::Message::Transfer {
-            to: holding_address(raw, state.token_definition_id),
+        borsh::from_slice::<ata::Message>(&transfer.message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: curve_core::token_custody::TOKEN_PROGRAM_ACCOUNT_ID,
+            definition: id(51),
+            to: holding_address(custody, id(51)),
             amount: 1000,
         }
     );
@@ -248,7 +229,7 @@ fn fixed_price_creation_saves_the_initial_buy_policy() {
         sale_policy_id: *lbp_core::compute_pool_pda(
             terms.namespace,
             terms.lbp_program_id,
-            factory_core::compute_definition_pda(terms.namespace, id(7), terms.launch_salt),
+            terms.token_definition_id,
             terms.collateral_definition_id,
             input.receiver.account_id,
         )
@@ -286,7 +267,7 @@ fn fixed_price_creation_rejects_unbound_or_unsupported_buy_policy() {
                 *lbp_core::compute_pool_pda(
                     terms.namespace,
                     terms.lbp_program_id,
-                    factory_core::compute_definition_pda(terms.namespace, id(7), terms.launch_salt),
+                    terms.token_definition_id,
                     terms.collateral_definition_id,
                     input.receiver.account_id,
                 )
@@ -368,9 +349,9 @@ fn fixed_created_event_names_the_launch_and_saved_terms_once() {
             }
         )]
     );
-    let (_, minted, _) = minted();
-    assert!(minted.events.is_empty());
+    let (_, deposited, _) = deposited();
+    assert!(deposited.events.is_empty());
     let mut replay = input;
-    replay.pre_state = minted.post_state.unwrap();
+    replay.pre_state = deposited.post_state.unwrap();
     assert_eq!(handle(&replay).err(), Some(Error::AlreadyInitialized));
 }

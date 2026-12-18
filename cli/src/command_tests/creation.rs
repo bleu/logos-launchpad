@@ -20,6 +20,63 @@ use super::{
 };
 use crate::args::Cli;
 
+#[tokio::test(start_paused = true)]
+async fn create_token_returns_its_definition_even_when_the_receipt_is_pending() {
+    for (receipt, expected_code, status) in [
+        (Some(TransactionReceipt::EXEMPT), 0, "executed"),
+        (None, 3, "pending"),
+    ] {
+        let home = tempfile::tempdir().unwrap();
+        let program = programs::clock();
+        let path = home.path().join("guest.elf");
+        std::fs::write(&path, program.elf()).unwrap();
+        let hash = HashType([31; 32]);
+        let factory = id(2);
+        let mut transport = FixtureTransport::default();
+        transport.deploy(factory, program.id());
+        transport.acknowledge(hash, receipt);
+        let (wallet, signer) =
+            launchpad_transport::write_wallet(home.path(), transport.clone(), WriteTransport::new);
+        let cli = Cli::try_parse_from([
+            "launchpad",
+            "--json",
+            "create-token",
+            "--name",
+            "BLUE",
+            "--total-supply",
+            "12000",
+            "--token-salt",
+            &hex::encode(SALT),
+            "--creator",
+            &signer.to_string(),
+            "--factory-program-path",
+            path.to_str().unwrap(),
+            "--factory-program-account",
+            &factory.to_string(),
+        ])
+        .unwrap();
+        let mut output = Vec::new();
+        let code = run_cli(
+            cli,
+            || -> eyre::Result<FixtureTransport> { panic!("create-token uses the wallet") },
+            || Ok(wallet),
+            &mut output,
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+        let result: Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(code, expected_code, "{result}");
+        assert_eq!(result["status"], status);
+        assert_eq!(result["transaction_hash"], hex::encode(hash));
+        assert_eq!(
+            result["token_definition"],
+            launchpad_client::token_definition_id(factory, signer, SALT).to_string()
+        );
+        assert_eq!(transport.sent_count(), 1);
+    }
+}
+
 fn create_sale_args(path: &Path, creator: AccountId, root: Option<&str>) -> Vec<String> {
     let mut args = curve_write_args("create-sale", path, creator);
     let engine = curve_sale().curve_program_id.to_string();
@@ -31,8 +88,8 @@ fn create_sale_args(path: &Path, creator: AccountId, root: Option<&str>) -> Vec<
             "bonding-curve",
             "--trade-mode",
             "buy-and-sell",
-            "--name",
-            "Fixture",
+            "--token-definition",
+            &curve_sale().token_definition.to_string(),
             "--uri",
             "ipfs://fixture",
             "--sale-reserve",
@@ -106,6 +163,7 @@ async fn create_sale_uses_only_the_bundle_policy_in_each_engines_transaction() {
         namespace_program_id: id(5),
         lbp_program_id: curve.curve_program_id,
         launch_salt: curve.launch_salt,
+        token_definition: curve.token_definition,
         collateral_definition: curve.collateral_definition,
     };
     for (engine, selection, extra_args) in [
@@ -274,6 +332,7 @@ async fn create_sale_exposes_funded_state_and_only_retries_the_same_allowlist() 
     let hash = HashType([33; 32]);
     let mut transport = FixtureTransport::default();
     transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+    super::save_definition(&mut transport);
     let (code, result) =
         run_create_sale(transport.clone(), Some(&root_arg), |transport, signer| {
             let factory = Actor::new(
@@ -420,8 +479,8 @@ fn lbp_create_args(engine: &str, path: &Path, creator: AccountId) -> Vec<String>
         &id(5).to_string(),
         "--trade-mode",
         "buy-only",
-        "--name",
-        "Fixture",
+        "--token-definition",
+        &id(51).to_string(),
         "--uri",
         "ipfs://fixture",
         "--sale-reserve",
@@ -467,6 +526,7 @@ async fn run_lbp_creation_command(
     let path = home.path().join("guest.elf");
     std::fs::write(&path, program.elf()).unwrap();
     transport.deploy(id(2), program.id());
+    super::save_definition(&mut transport);
     let (wallet, signer) =
         launchpad_transport::write_wallet(home.path(), transport.clone(), WriteTransport::new);
     after_open(&mut transport, signer);

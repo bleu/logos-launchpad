@@ -8,7 +8,11 @@ pub(super) fn creation() -> ReceiveInput {
     ReceiveInput {
         receiver: Actor::new(compute_factory_pda(id(40), id(7), [3; 32]), id(7)),
         from: None,
-        grants: [Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID)].into(),
+        grants: [
+            Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID),
+            ata_actor(id(42)),
+        ]
+        .into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::CreateFactoryPool {
             buy_policy: curve_core::BuyPolicy::Open,
@@ -20,7 +24,7 @@ pub(super) fn creation() -> ReceiveInput {
             per_block_token_limit: None,
             namespace: id(40),
             launch_salt: [3; 32],
-            name: "Launch".into(),
+            token_definition_id: id(51),
             uri: "uri".into(),
             sale_reserve: 800,
             creator_allocation: 100,
@@ -97,11 +101,11 @@ pub(super) fn proof(input: &ReceiveInput, response: &Response, creator: AccountI
     }
 }
 
-pub(super) fn minted() -> (ReceiveInput, Response, Creation) {
-    minted_with_policy(curve_core::BuyPolicy::Open)
+pub(super) fn deposited() -> (ReceiveInput, Response, Creation) {
+    deposited_with_policy(curve_core::BuyPolicy::Open)
 }
 
-pub(super) fn minted_with_policy(
+pub(super) fn deposited_with_policy(
     policy: curve_core::BuyPolicy,
 ) -> (ReceiveInput, Response, Creation) {
     let mut input = creation();
@@ -120,7 +124,7 @@ pub(super) fn mint_from(input: &ReceiveInput) -> (ReceiveInput, Response, Creati
     let response = handle(&input).unwrap();
     let input = reply(&input, &response, definition());
     let ready = handle(&input).unwrap();
-    (input, setup.finish_mint(&ready), setup)
+    (input, setup.finish_deposit(&ready), setup)
 }
 
 pub(super) fn holding(definition_id: AccountId, balance: u128) -> Vec<u8> {
@@ -133,8 +137,8 @@ pub(super) fn holding(definition_id: AccountId, balance: u128) -> Vec<u8> {
 
 pub(super) fn launch_definition(state: &FactoryState) -> Vec<u8> {
     TokenState::Definition(TokenDefinition {
-        name: state.name.clone(),
-        total_supply: state.total_supply,
+        name: "Launch".into(),
+        total_supply: state.deposit,
         authority: None,
     })
     .encode()
@@ -149,7 +153,7 @@ pub(super) fn continued(
 ) -> (ReceiveInput, Response) {
     let state = FactoryState::decode(previous.post_state.as_ref().unwrap()).unwrap();
     let stage = match state.creation_stage {
-        CreationStage::Minted => LbpCreationStage::Minted,
+        CreationStage::Depositing => LbpCreationStage::Depositing,
         CreationStage::Allocated => LbpCreationStage::Allocated,
         CreationStage::PoolPrepared => LbpCreationStage::PoolPrepared,
         CreationStage::Active => unreachable!(),
@@ -166,14 +170,6 @@ pub(super) fn continued(
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
-    }
-    if stage == LbpCreationStage::Minted {
-        assert_eq!(
-            response.sync_messages.last().unwrap().to,
-            token_actor(compute_mint_pda(id(40), id(7), [3; 32]))
-        );
-        input = reply(&input, &response, holding(state.token_definition_id, 0));
-        response = handle(&input).unwrap();
     }
     (input, response)
 }
@@ -220,7 +216,7 @@ pub(super) fn pool_state(
 }
 
 pub(super) fn active() -> (ReceiveInput, Response) {
-    let (_, mint, setup) = minted();
+    let (_, mint, setup) = deposited();
     let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
     let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
     let (mut input, mut response) = continued(&setup, &prepared, 0, 800, 100);
