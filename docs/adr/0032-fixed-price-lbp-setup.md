@@ -6,7 +6,7 @@ Status: Accepted design. See the [workspace guide](../architecture/workspace-gui
 
 Use curve-owned `NamespaceConfig` as canonical namespace configuration for fixed-price validation. Namespace administration is separate from the sale creator role. Initialize that role with the creator signer in the creation transaction. Leave no public claim window. Readonly namespace data exposes its format version, not duplicate administrator or hidden authority bytes.
 
-Create a new launch token with positive sale inventory, optional graduation reserve `R` and optional separate creator allocation. Mint their checked sum. Keep `R` in mint custody outside pool pricing and inventory under [ADR 0020](0020-settlement-and-graduation.md#graduation-reserve). Recorded collateral starts at zero under [ADR 0033](0033-fixed-price-lbp-recorded-collateral.md). Save a positive exact rational price in collateral and launch-token smallest units; decimals affect display only.
+Create a new launch token with positive sale inventory and an optional separate creator allocation. Recorded collateral starts at zero under [ADR 0033](0033-fixed-price-lbp-recorded-collateral.md). Save a positive exact rational price in collateral and launch-token smallest units; decimals affect display only.
 
 Public timestamps use Unix seconds. `SaleStart::Now { timestamp }` saves the supplied value verbatim, including zero, and requires creation inclusion at or after it; there is no freshness check. Scheduled start cannot precede the creation block timestamp. Convert its inclusive millisecond limit to exclusive upper bound `start_ms + 1`.
 
