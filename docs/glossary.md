@@ -17,7 +17,8 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Real reserve / virtual reserve | Real reserves are tokens that can fund swap output. Virtual reserves are pricing-only values. |
 | Invariant / `k` | A value or relation that must hold under the pricing rules. For the curve's reserve product, see [ADR 0009](adr/0009-curve-arithmetic.md). |
 | `D` | Purchasable curve allocation, separate from the creator allocation. |
-| Allocation / supply | An allocation assigns tokens to a purpose. Initial supply is the sum of sale inventory and the optional creator allocation. |
+| Creator deposit | Sale inventory plus any separate creator allocation. |
+| Total supply | All units of a token in existence, including units outside the sale. |
 | Fixed-price sale | A sale with a fixed positive price, expressed in collateral and launch-token smallest units. Token decimals affect display only. |
 | Weighted sale | A sale priced from token balances and weights that change on a schedule. |
 | Weight / weight schedule | A pricing input that changes over time for a weighted sale. The schedule defines its start, end and progress. |

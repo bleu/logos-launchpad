@@ -4,7 +4,7 @@ Status: Accepted internally; To be reviewed by Logos team
 
 ## Decision
 
-Use `D` as sale inventory in the [shared supply calculation](0031-shared-launch-factory.md#shared-setup). Fund only `D` into the pool. Keep any creator allocation in separate escrow. It cannot affect trading or depletion.
+Use `D` as sale inventory in the [creator deposit](0031-shared-launch-factory.md#launch-token-and-creator-deposit). Fund only `D` into the pool. Keep any creator allocation in separate escrow. It cannot affect trading or depletion.
 
 ## Reason and limits
 

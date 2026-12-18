@@ -10,7 +10,7 @@ Pay all recorded unsold launch tokens and recorded collateral to the current cre
 
 Pay remaining [accrued fees](0015-fee-accounting.md) to the current namespace treasury. Keep surplus in custody. Fee collection and creator allocation claims remain independent of settlement. The creator allocation keeps its own release rule.
 
-[Sale supply](0031-shared-launch-factory.md#shared-setup) includes only sale inventory and any creator allocation. Do not reserve tokens for graduation. Remove payout splits, the distribution program, graduation hooks and settlement adapters.
+[Creator deposit](0031-shared-launch-factory.md#launch-token-and-creator-deposit) includes only sale inventory and any creator allocation. Do not reserve tokens for graduation. Remove payout splits, the distribution program, graduation hooks and settlement adapters.
 
 ## Reason
 
