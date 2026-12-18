@@ -296,6 +296,35 @@ async fn rejected_claim_requires_new_approval_and_zero_change_needs_no_transacti
 }
 
 #[tokio::test]
+async fn confirmed_trade_without_execution_amounts_stays_pending_after_restart() {
+    let home = tempdir().unwrap();
+    let journal = open(&home);
+    let mut session = journal.begin_trade(ID, false).unwrap();
+    session
+        .submit_trade(destinations(), async |attempt| send(attempt, TRADE))
+        .await
+        .unwrap();
+    confirm(&journal, Trade).await;
+    assert!(matches!(
+        session
+            .submit_claim(vec![pending(11, LAUNCH, 98)], async |_, _| panic!())
+            .await,
+        Err(Error::StepUnavailable)
+    ));
+
+    let restarted = open(&home);
+    let progress = restarted.trade_progress(ID).unwrap();
+    assert_eq!(progress.hash(Trade), Some(TRADE));
+    assert!(!progress.collected());
+    assert_eq!(progress.next_claim(), None);
+    assert!(restarted.begin_trade(ID, false).is_err());
+    assert!(matches!(
+        restarted.resume_collection(ID, async |_| panic!()).await,
+        Err(Error::StepUnavailable)
+    ));
+}
+
+#[tokio::test]
 async fn missing_or_ambiguous_credit_stops_automatic_collection() {
     let home = tempdir().unwrap();
     let journal = open(&home);
