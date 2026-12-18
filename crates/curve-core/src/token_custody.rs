@@ -42,12 +42,26 @@ pub fn transfer(
     recipient: AccountId,
     amount: u128,
 ) -> SyncMessage {
+    transfer_to_holding(
+        owner,
+        definition,
+        holding_address(recipient, definition),
+        amount,
+    )
+}
+
+pub fn transfer_to_holding(
+    owner: AccountId,
+    definition: AccountId,
+    to: AccountId,
+    amount: u128,
+) -> SyncMessage {
     SyncMessage::new(
         ata_actor(owner),
         &ata::Message::Transfer {
             token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
             definition,
-            to: holding_address(recipient, definition),
+            to,
             amount,
         },
     )
@@ -76,4 +90,17 @@ pub fn holding_balance(bytes: &[u8], definition: AccountId) -> Option<u128> {
         }
         _ => None,
     }
+}
+
+#[derive(borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct DirectPayment {
+    pub pool: Actor,
+    pub lbp: bool,
+    pub token_in: AccountId,
+    pub payment: u128,
+    pub min_output: u128,
+    pub exact_output: Option<u128>,
+    pub output: AccountId,
+    pub change: AccountId,
+    pub now: u64,
 }

@@ -711,3 +711,27 @@ fn lbp_sells_append_tags_without_membership_or_weighted_caller_time() {
         );
     }
 }
+
+#[test]
+fn private_trade_binds_the_fixed_payment_and_return_addresses() {
+    assert_wire(
+        lbp_core::Message::PrivateTrade {
+            token_in: AccountId::new([1; 32]),
+            payment: 10,
+            min_output: 95,
+            exact_output: None,
+            output: AccountId::new([2; 32]),
+            change: AccountId::new([3; 32]),
+            now: 42,
+        },
+        &format!(
+            "17{}0a{}5f{}00{}{}2a00000000000000",
+            "01".repeat(32),
+            "00".repeat(15),
+            "00".repeat(15),
+            "02".repeat(32),
+            "03".repeat(32)
+        ),
+    );
+    assert_eq!(variant("lbp", "Message", "PrivateTrade")["tag"], 23);
+}

@@ -33,6 +33,9 @@ use super::super::signed;
 use super::{Engine, Journey, Sale, actor_state, check_receipt, required};
 use crate::configure_namespace;
 
+#[cfg(feature = "standalone-test")]
+#[path = "private_curve_buy/direct.rs"]
+mod direct;
 #[path = "../../../methods/guest/src/private_curve_buy_check.rs"]
 mod request;
 
@@ -376,7 +379,11 @@ struct PrivateBuyPrograms {
 }
 
 fn private_buy_programs(curve: AccountId) -> Result<PrivateBuyPrograms> {
-    let coordinator = load_guest("LAUNCHPAD_LOCAL_PRIVATE_BUY_ELF")?;
+    buy_programs(curve, "LAUNCHPAD_LOCAL_PRIVATE_BUY_ELF")
+}
+
+fn buy_programs(curve: AccountId, guest: &str) -> Result<PrivateBuyPrograms> {
+    let coordinator = load_guest(guest)?;
     let coordinator_id = AccountId::for_shadow_program(&coordinator.id());
     let catalog: ProgramCatalog = [
         (coordinator_id, coordinator),
@@ -686,9 +693,27 @@ fn redacted_send_error(error: ExecutionFailureKind) -> eyre::Report {
             LeeError::InvalidProgramBehavior(_) => "execution rules rejected a guest call",
             LeeError::OutOfGas { .. } => "execution budget exceeded",
             LeeError::UnknownProgram { .. } => "unknown guest program",
-            LeeError::ProgramExecutionFailed(_) | LeeError::ProgramExitedWithCode { .. } => {
-                "guest execution failed"
-            }
+            LeeError::ProgramExecutionFailed(reason) => [
+                "Unauthorized",
+                "InvalidMessage",
+                "InvalidState",
+                "InvalidPool",
+                "InvalidToken",
+                "Underfunded",
+                "expected a buy",
+                "assertion failed: input.from.is_none()",
+                "assertion failed: input.grants.contains",
+                "insufficient balance",
+                "WrongAccount",
+                "curve operation failed",
+                "sender holding must authorize",
+                "expected a private buy",
+                "ATA owner must authorize",
+            ]
+            .into_iter()
+            .find(|label| reason.contains(label))
+            .unwrap_or("guest execution failed"),
+            LeeError::ProgramExitedWithCode { .. } => "guest execution failed",
             LeeError::CircuitProvingError(_) | LeeError::ProgramProveFailed(_) => {
                 "proof build failed"
             }

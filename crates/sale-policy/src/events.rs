@@ -141,6 +141,23 @@ pub enum SaleEventKindV1 {
         recipient: [u8; 32],
         amount: u128,
     },
+    PrivateTrade {
+        form: TradeFormV1,
+        token_in: [u8; 32],
+        token_out: [u8; 32],
+        amount_in: u128,
+        pricing_input: u128,
+        gross_output: u128,
+        amount_out: u128,
+        fee_definition: [u8; 32],
+        fee_amount: u128,
+        fee_bps: u16,
+        creator_fee: u128,
+        creator_fee_bps: u16,
+        pricing_time: Option<u64>,
+        payment: u128,
+        change: u128,
+    },
 }
 
 #[derive(

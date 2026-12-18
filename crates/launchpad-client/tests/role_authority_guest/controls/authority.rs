@@ -337,7 +337,12 @@ fn emergency_transfer_preserves_freeze_and_all_noop_calls_require_current_author
 fn namespace_freeze_and_emergency_transfer_do_not_control_another_namespace_sale() {
     let mut first = crate::fixture::factory_fixture_with_supply(900);
     first.actors.push(Actor::new(id(&emergency_key()), CURVE));
-    create_controls_sale(&mut first, 1, None, curve_core::EarlyClosePolicy::Disabled);
+    create_controls_sale(
+        &mut first,
+        1,
+        None,
+        curve_core::EarlyClosePolicy::CreatorControlled,
+    );
     let second_admin = key(63);
     let second_namespace = id(&second_admin);
     let participant = key(49);

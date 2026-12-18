@@ -141,7 +141,7 @@ The contract tests cover trades, fee collection, settlement and [allowlisted buy
 
 The [namespace SDK tests](../../crates/launchpad-client/tests/namespace_admin.rs) check that the current administrator signs the nomination and the nominee signs acceptance. They also check that the SDK stops before submission if the nominee's key is missing or the Role Authority image does not match. These tests use a scripted transport.
 
-Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. Private routes remain unsupported. See the [private route requirements](private-participation.md#transaction-contract) and [package requirements](../../packages/launchpad/README.md).
+Host tests, including scripted CLI and SDK receipts, do not prove guest execution. Local guest execution does not establish real proofs, live sequencer timing, wallet integration, package loading or DEX liquidity. The [direct private payment check](local-node-checks.md#direct-private-payment-check) tests buys and sells on all three sale types and wallet collection after a restart on a standalone node. Private routes remain unsupported in the CLI. See the [private route requirements](private-participation.md#transaction-contract) and [package requirements](../../packages/launchpad/README.md).
 
 The standalone suite checks public creation, trades, and post-close settlement against a disposable sequencer. Its receipts do not prove base-chain finality. The separate delayed-settlement scope item remains unresolved.
 

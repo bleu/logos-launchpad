@@ -52,6 +52,13 @@ fn main() {
         .expect("Set CURVE_EMERGENCY_AUTHORITY to a nonzero 64-character hex account ID");
     let emergency = parse_account_id("CURVE_EMERGENCY_AUTHORITY", &emergency);
     let role_authority = role_authority();
+    let setting = "LAUNCHPAD_PRIVATE_PAYMENT_PROGRAM_ACCOUNT";
+    println!("cargo:rerun-if-env-changed={setting}");
+    let payment = if cfg!(feature = "standalone-test") && env::var_os(setting).is_some() {
+        program_account(setting)
+    } else {
+        [0; 32]
+    };
     let token = program_account("LAUNCHPAD_TOKEN_PROGRAM_ACCOUNT");
     let ata = program_account("LAUNCHPAD_ATA_PROGRAM_ACCOUNT");
     assert_ne!(
@@ -59,6 +66,14 @@ fn main() {
         "Token and ATA must use different program accounts"
     );
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must set OUT_DIR"));
+    fs::write(
+        output.join("private_payment.rs"),
+        format!(
+            "#[cfg(not(test))] pub const PRIVATE_PAYMENT_PROGRAM_ACCOUNT_ID: AccountId = AccountId::new({payment:?});\n\
+             #[cfg(test)] pub const PRIVATE_PAYMENT_PROGRAM_ACCOUNT_ID: AccountId = AccountId::new([189; 32]);\n"
+        ),
+    )
+    .expect("Cannot write private payment account build output");
     fs::write(
         output.join("authority_accounts.rs"),
         format!(

@@ -39,7 +39,7 @@ pub fn prepare_private_holding(
                 .select_program_actor_state(TOKEN)
                 .without_authorization(),
         ],
-        message: message.into(),
+        message,
     }))
 }
 

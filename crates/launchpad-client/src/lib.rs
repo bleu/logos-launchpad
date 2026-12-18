@@ -4,6 +4,8 @@
 
 mod curve;
 mod curve_trade;
+#[cfg(feature = "standalone-test")]
+mod direct_trade;
 mod error;
 mod fee_collection;
 mod invocation;
@@ -46,6 +48,8 @@ pub use lbp_core::{
     TradeQuote as LbpTradeQuote,
 };
 
+#[cfg(feature = "standalone-test")]
+pub use direct_trade::{DirectTrade, prepare_direct_trade};
 pub use invocation::{
     PublicInvocation, build_accept_role_invocation, build_nominate_role_invocation,
 };

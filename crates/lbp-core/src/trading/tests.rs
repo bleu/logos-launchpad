@@ -8,7 +8,7 @@ use lee_core::{
     program::ReceiveInput,
 };
 
-fn fixture() -> (PoolAccount, Config) {
+pub(super) fn fixture() -> (PoolAccount, Config) {
     let id = |n| AccountId::new([n; 32]);
     let namespace = id(40);
     let namespace_program = id(6);

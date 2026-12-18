@@ -36,6 +36,22 @@ The rollback check uses a separate sale and a fresh public trader. The final Tok
 
 The check uses `RISC0_DEV_MODE=1` and a public fee payer. It checks local execution and inclusion. It does not check real proof verification, base-chain finality, private gas refunds, or Wallet Provider approval. The product route remains disabled.
 
+## Direct private payment check
+
+Run each standalone check separately. They share the CLI build directory.
+
+```sh
+LEZ_SRC=../logos-execution-zone bash verify/demo-standalone.sh --direct-curve-buy
+```
+
+The runner pins the payment guest in the standalone pool programs. It checks exact-input and exact-output buys and sells on open bonding-curve, fixed-price and weighted sales. The participant pays the vault directly from a private Token holding. The test reopens and syncs the LEZ wallet before collecting the output. If the trade returns change, it reopens the wallet again and collects only the change.
+
+On the bonding curve, a public trade moves the price after preparation. The exact-input buyer receives fewer tokens within the approved limit. The exact-output buyer spends less than quoted.
+
+A third buy allows no price change. After another buyer moves the price, the node rejects the transaction. The check verifies that the buyer keeps the payment, the pool and both vaults stay unchanged, and neither destination receives a credit.
+
+The check uses a public fee payer and `RISC0_DEV_MODE=1`. It does not verify private fee refunds, real proofs or finality. Ordinary builds reject direct private trades. The standalone route rejects private buys on allowlisted sales.
+
 ## Start the node
 
 Set up the [pinned tools and emergency-authority fixture](workspace-guide.md#build-contexts). Set `LEZ_SRC` to a separate LEZ checkout at `ACTOR_LEZ_REV` in [`verify/actor-tools.env`](../../verify/actor-tools.env). If port 3040 is in use, choose a free port and use it in the commands and wallet config below.

@@ -89,14 +89,20 @@ check_guest_artifacts() {
   for source in "${sources[@]}"; do
     guest="${source##*/}"
     guest="${guest%.rs}"
+    case "$guest" in
+      direct_curve_buy|private_curve_buy_check) [ "${2:-}" = --execution ] || continue ;;
+    esac
     artifact="$(find "$methods/target/riscv-guest" -type f -path "*/release/$guest.bin" -size +0c -print -quit 2>/dev/null)" || true
     [ -n "$artifact" ] || fail "missing guest artifact: $guest.bin"
   done
 }
 run 'host, client and CLI (release, locked)' cargo +"$ACTOR_RUST_VERSION" build --workspace --release --locked
 run 'host, client and CLI tests (release, locked)' cargo +"$ACTOR_RUST_VERSION" test --workspace --release --locked
+if [ "${1:-}" = --execution ]; then
+  run 'private buy check guests (release, locked)' cargo +"$ACTOR_RUST_VERSION" build --manifest-path methods/Cargo.toml --release --locked --features private-buy-check
+fi
 run 'launchpad guests (release, locked)' cargo +"$ACTOR_RUST_VERSION" build --manifest-path methods/Cargo.toml --release --locked
-check_guest_artifacts methods
+check_guest_artifacts methods "${1:-}"
 run 'compatibility host and wire tools (release, locked)' cargo +"$ACTOR_RUST_VERSION" build --manifest-path "$base/Cargo.toml" --workspace --release --locked
 run 'compatibility host and wire tests (release, locked)' cargo +"$ACTOR_RUST_VERSION" test --manifest-path "$base/Cargo.toml" --workspace --release --locked
 run 'compatibility guests (release, locked)' cargo +"$ACTOR_RUST_VERSION" build --manifest-path "$base/methods/Cargo.toml" --release --locked
