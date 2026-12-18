@@ -4,9 +4,9 @@ Status: [ADR 0021](../adr/0021-modes-and-open-limits.md) defines public-account 
 
 ## What goes on the list?
 
-The creator approves public trading account addresses. Participants keep their keys. Private funding and return account IDs do not go to the creator.
+The creator approves public account addresses. Participants keep their keys. Private funding and return account IDs do not go to the creator.
 
-This applies to bonding-curve, fixed-price and weighted buys. The approved public account is the account that trades. There is no separate approval-only or private checking account. This replaces the earlier proposal to approve private accounts directly.
+This applies to bonding-curve, fixed-price and weighted buys. For public buys, the approved account must be the trader. For planned private buys, the approved account only authorizes the purchase. The participant pays the pool directly from a private Token holding.
 
 The full list is not published. The public address used for a purchase is visible, as are the trade amounts and timing. Its membership path is public too. The creator locks the list commitment in the creation transaction. It cannot change after creation.
 
@@ -25,23 +25,23 @@ Use `launchpad build-allowlist` with the sale identity and a JSON array of appro
 
 ## Participant membership file
 
-A file contains one proof for one public trading address. The CLI reads the file and passes its data to the SDK. Neither tool generates, exports or delivers participant files.
+A file contains one proof for one public address. The CLI reads the file and passes its data to the SDK. Neither tool generates, exports or delivers participant files.
 
 | JSON field | Value |
 | --- | --- |
 | `version` | Integer `1` for this file format |
 | `namespace` | Sale namespace as a base58 account ID |
 | `pool` | Canonical pool ID as a base58 account ID |
-| `address` | Approved public trading address as a base58 account ID |
+| `address` | Approved public address as a base58 account ID |
 | `path` | Object with `index` (unsigned 32-bit integer), `salt` (32 bytes) and `siblings` (17 hashes of 32 bytes each). Use JSON arrays of integers from 0 to 255 for bytes. |
 
-Pass the file to `buy --membership-file <PATH>` or put its `TradeMembership` in the `TradeParticipant` passed to SDK `TradeClient::prepare`. The SDK checks the file against the selected sale, its saved policy and root, and the selected trader. The wallet must still sign for that trader. `price` needs no proof, and `sell` takes no file.
+For a public buy, pass the file to `buy --membership-file <PATH>` or put its `TradeMembership` in the `TradeParticipant` passed to SDK `TradeClient::prepare`. The SDK checks the file against the selected sale, its saved policy and root, and the selected trader. The wallet must still sign for that trader. `price` needs no proof, and `sell` takes no file.
 
 ## How membership works
 
 The method uses a SHA-256 Merkle tree: hashes combine approved addresses into one saved root. Each address has its own random salt and a randomly selected position. The creator delivers the salt, position and 17 sibling hashes needed to check that address against the root. The participant can reuse this path on later buys. No new eligibility zero-knowledge proof is needed per buy.
 
-The fixed tree holds up to 131,072 addresses. Its context includes a version, the actual namespace and a sale-policy ID equal to the canonical pool `AccountId` bytes. The pool address does not depend on the root, so it can be computed before the tree is built. The pool must use its stored context/root and the actual public trader, rather than trust identity or policy values claimed in the proof. Native authorization must still bind each purchase.
+The fixed tree holds up to 131,072 addresses. Its context includes a version, the actual namespace and a sale-policy ID equal to the canonical pool `AccountId` bytes. The pool address does not depend on the root, so it can be computed before the tree is built. The pool must use its stored context/root and the authenticated public account, rather than trust identity or policy values claimed in the proof. Native authorization must still bind each purchase.
 
 ## Membership format
 
@@ -71,11 +71,11 @@ The [standalone verifier benchmark](https://github.com/bleu/logos-launchpad/blob
 
 ## Purchase authorization
 
-The pool checks membership and control of the actual public trader, even when a caller bypasses the app or factory. Membership data alone is insufficient. Spending from funding accounts also requires valid authority.
+The pool checks membership and control of the approved account for each allowlisted buy, even when a caller bypasses the app or factory. Membership data alone is insufficient. Spending from funding accounts also requires valid authority.
 
 An approved address can make repeated or independent concurrent buys when current native and sale state permit. There is no allowlist spending cap, purchase counter or consumed allowance. A new address from the same wallet is not automatically approved. List capacity counts addresses, not people.
 
-The [private transaction contract](private-participation.md#transaction-contract) owns funding, complete returns, wallet address selection and unresolved-attempt rules. See the [private-purchase flow](sequence-diagrams/private-purchase.md) for the planned sequence.
+The [private transaction contract](private-participation.md#transaction-contract) defines payment, collection and recovery. See the [private-purchase flow](sequence-diagrams/private-purchase.md) for the planned sequence.
 
 ## Privacy limits
 

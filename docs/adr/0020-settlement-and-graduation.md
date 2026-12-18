@@ -8,9 +8,9 @@ Use only manual settlement for bonding-curve, fixed-price and weighted sales. Af
 
 Pay all recorded unsold launch tokens and recorded collateral to the current creator. Do not burn unsold tokens or allow partial withdrawals. Weighted collateral includes the [seed](0030-lbp-pricing-collateral.md). Neither the seed nor pricing collateral gives a second payout right. A sale with no buyers can settle after it ends.
 
-Pay remaining [accrued fees](0015-fee-accounting.md) to the current namespace treasury. Keep surplus in custody. Fee collection and creator allocation claims remain independent of settlement. The creator allocation keeps its own release rule.
+Pay remaining [accrued fees](0015-fee-accounting.md) to their respective recipients. Keep surplus in custody. Fee collection and creator allocation claims remain independent of settlement. The creator allocation keeps its own release rule.
 
-[Sale supply](0031-shared-launch-factory.md#shared-setup) includes only sale inventory and any creator allocation. Do not reserve tokens for graduation. Remove payout splits, the distribution program, graduation hooks and settlement adapters.
+[Creator deposit](0031-shared-launch-factory.md#launch-token-and-creator-deposit) includes only sale inventory and any creator allocation. Do not reserve tokens for graduation. Remove payout splits, the distribution program, graduation hooks and settlement adapters.
 
 ## Reason
 

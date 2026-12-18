@@ -12,6 +12,8 @@ Check an immutable ending policy at the pool boundary. [ADR 0031](0031-shared-la
 | `Depletion` | Ends when the selected recorded reserve is exhausted | Bonding-curve and fixed-price sales; no end timestamp |
 | `Either` | Ends at selected depletion or the configured end, whichever occurs first | Bonding-curve, fixed-price and weighted sales |
 
+A bonding-curve sale must have a scheduled end or permit creator early close. Reject `Depletion` with early close disabled at creation. This gives the creator a way to settle if buyers stop before sellout. A [zero quote](0009-curve-arithmetic.md#final-exact-output-buy) alone does not end a sale.
+
 All sales reject the legacy `Manual` ending value. No final trade or separate close transaction is required for an automatic ending. Weighted sales require their schedule end for pricing and as a settlement fallback, including with `Either`. A bonding-curve sale with a configured expiry must be created and funded in one transaction before that expiry.
 
 Selected depletion is final: later trades cannot reopen that sale. `Scheduled` ignores depletion for ending decisions. Empty inventory prevents buys, but on its own it does not permit early proceeds or `AfterEnd` allocation payouts for a `Scheduled` sale. Only recorded trading depletion counts; settlement payouts cannot create depletion evidence. Pause and namespace freeze block trades without moving the schedule or changing settlement rights.
@@ -32,7 +34,7 @@ Early close stops trading permanently and emits one close event. It does not mov
 
 RFP-015 asks for creator close. The creation option makes this permission visible to participants before they trade. Using one rule for all sale types means a weighted sale can settle before its scheduled end after early close. RFP-016 ties withdrawal to the scheduled end, so this difference needs Logos review.
 
-The submitted curve proposal lists an enforced minimum duration under Soft-3. RFP-015 calls for enough time for the private route. Defer the minimum until the private route works and we can measure its proof and inclusion latency. The previous five-minute value had no measured basis. Short public sales are possible in the interim. Creator pause and depletion can also shorten trading.
+The submitted curve proposal lists an enforced minimum duration under Soft-3. RFP-015 calls for enough time for the private route. Defer the minimum until the private route works and we can measure its proof and inclusion latency. The previous five-minute value had no measured basis. Short public sales are possible in the interim. Sale pause and depletion can also shorten trading.
 
 Trading and payout eligibility must follow the same saved policy. Local guest checks cover transfers, rollback and retries, not live clock support, private execution or production readiness. See [workspace evidence](../architecture/workspace-guide.md#execution-and-evidence-limits) and [fee policy](0015-fee-accounting.md).
 
