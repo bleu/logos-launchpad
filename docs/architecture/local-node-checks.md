@@ -44,11 +44,13 @@ Run each standalone check separately. They share the CLI build directory.
 LEZ_SRC=../logos-execution-zone bash verify/demo-standalone.sh --direct-curve-buy
 ```
 
-The runner pins the payment guest in a standalone build of the bonding curve. The buyer pays the pool vault directly from a private Token holding. A public trade moves the price after preparation. The exact-input buyer collects fewer tokens within the approved limit. The exact-output buyer collects the requested tokens, then claims unused collateral separately.
+The runner pins the payment guest in the standalone pool programs. It checks exact-input and exact-output buys and sells on open bonding-curve, fixed-price and weighted sales. The participant pays the vault directly from a private Token holding. The test reopens and syncs the LEZ wallet before collecting the output. If the trade returns change, it reopens the wallet again and collects only the change.
+
+On the bonding curve, a public trade moves the price after preparation. The exact-input buyer receives fewer tokens within the approved limit. The exact-output buyer spends less than quoted.
 
 A third buy allows no price change. After another buyer moves the price, the node rejects the transaction. The check verifies that the buyer keeps the payment, the pool and both vaults stay unchanged, and neither destination receives a credit.
 
-The check uses a public fee payer and `RISC0_DEV_MODE=1`. It does not verify private fee refunds, real proofs or finality. Ordinary builds reject direct private buys.
+The check uses a public fee payer and `RISC0_DEV_MODE=1`. It does not verify private fee refunds, real proofs or finality. Ordinary builds reject direct private trades. The standalone route rejects private buys on allowlisted sales.
 
 ## Start the node
 
