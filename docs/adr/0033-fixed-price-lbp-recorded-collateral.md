@@ -6,7 +6,7 @@ Status: Accepted; recorded accounting implemented; execution and readiness limit
 
 Keep fixed-price recorded collateral separate from actual vault balance. Preparation sets the record to zero. Activation requires that record to remain zero, but accepts unsolicited tokens in a valid collateral vault. Funding leaves those tokens untouched and gives the sale no credit for them. Canonical account, token-owner, definition, fresh-custody and inventory checks remain required.
 
-Record net buy collateral as creator proceeds and namespace fees separately under [ADR 0015](0015-fee-accounting.md). Both buy forms use the saved positive price and checked arithmetic; reject inventory or slippage violations. [Trade modes](0021-modes-and-open-limits.md#sale-modes) govern sells. Require recorded proceeds to back gross collateral output, then debit the record by `gross_output - retained_fee`. The saved price and payout timing do not change.
+Record net buy collateral as creator proceeds and both fees separately under [ADR 0015](0015-fee-accounting.md). Both buy forms use the saved positive price and checked arithmetic; reject inventory or slippage violations. [Trade modes](0021-modes-and-open-limits.md#sale-modes) govern sells. Require recorded proceeds to back gross collateral output, then debit the record by `gross_output`. The saved price and payout timing do not change.
 
 Unsolicited transfers are surplus. They cannot increase recorded sale inventory, pricing collateral, accrued fees or creator proceeds. Update recorded amounts only with corresponding custody transfers; require sufficient backing for recorded collateral and accrued fees. Collection reduces vault and fee liability together, not creator proceeds.
 

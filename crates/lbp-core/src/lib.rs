@@ -2,8 +2,8 @@
 
 pub use curve_core::{AllowlistPolicy, BuyPolicy, MembershipPath};
 pub use sale_policy::{
-    EarlyCloseControl, EarlyClosePolicy, EndingPolicy, GraduationPolicy, SettlementAmounts,
-    SettlementPayouts, SettlementProgress, SettlementRoute, TradeControl, TradeMode,
+    EarlyCloseControl, EarlyClosePolicy, EndingPolicy, SettlementAmounts, SettlementProgress,
+    TradeControl, TradeMode,
 };
 use sale_policy::{EndingDecision, EndingError, TimeBounds};
 
@@ -74,8 +74,6 @@ pub struct FixedPricePoolInputs {
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
-    pub graduation_adapter: Option<Actor>,
-    pub graduation_policy: GraduationPolicy,
     pub namespace: AccountId,
     pub namespace_program_id: AccountId,
     pub factory_program_id: AccountId,
@@ -106,8 +104,6 @@ pub struct WeightedPoolInputs {
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
-    pub graduation_adapter: Option<Actor>,
-    pub graduation_policy: GraduationPolicy,
     pub namespace: AccountId,
     pub namespace_program_id: AccountId,
     pub factory_program_id: AccountId,
@@ -194,9 +190,7 @@ pub enum Message {
         paused: bool,
     },
     Settle {
-        route: SettlementRoute,
         creator: AccountId,
-        adapter: Option<Actor>,
     },
     FinalizeSettlement {
         receipt_hash: [u8; 32],
@@ -250,8 +244,6 @@ pub struct PoolAccount {
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
-    pub graduation_adapter: Option<Actor>,
-    pub graduation_policy: GraduationPolicy,
     pub mode: PoolMode,
     pub funded: bool,
     pub closure_observed: bool,
@@ -348,9 +340,6 @@ impl PoolAccount {
             return Err(Error::InvalidState);
         }
         self.block_allocation.validate()?;
-        self.graduation_policy
-            .validate(self.graduation_adapter.is_some())
-            .map_err(|_| Error::InvalidState)?;
         sale_policy::SellFeeRate::new(self.sell_fee_bps).map_err(|_| Error::InvalidState)?;
         if !supported_ending(
             matches!(self.mode, PoolMode::Weighted { .. }),
@@ -655,10 +644,6 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             {
                 return Err(Error::InvalidTerms);
             }
-            inputs
-                .graduation_policy
-                .validate(inputs.graduation_adapter.is_some())
-                .map_err(|_| Error::InvalidTerms)?;
             sale_policy::SellFeeRate::new(inputs.sell_fee_bps).map_err(|_| Error::InvalidTerms)?;
             validate_policy_terms(
                 false,
@@ -699,8 +684,6 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
                 sell_fee_bps: inputs.sell_fee_bps,
-                graduation_adapter: inputs.graduation_adapter,
-                graduation_policy: inputs.graduation_policy,
                 mode: PoolMode::FixedPrice,
                 funded: false,
                 closure_observed: false,
@@ -788,10 +771,6 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             {
                 return Err(Error::InvalidTerms);
             }
-            inputs
-                .graduation_policy
-                .validate(inputs.graduation_adapter.is_some())
-                .map_err(|_| Error::InvalidTerms)?;
             sale_policy::SellFeeRate::new(inputs.sell_fee_bps).map_err(|_| Error::InvalidTerms)?;
             validate_policy_terms(
                 true,
@@ -832,8 +811,6 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
                 sell_fee_bps: inputs.sell_fee_bps,
-                graduation_adapter: inputs.graduation_adapter,
-                graduation_policy: inputs.graduation_policy,
                 mode: PoolMode::Weighted {
                     token_weight_start: inputs.token_weight_start,
                     token_weight_end: inputs.token_weight_end,

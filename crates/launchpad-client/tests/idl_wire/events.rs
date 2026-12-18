@@ -115,13 +115,8 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
                 creator_role: [2; 32],
                 token_definition: [3; 32],
                 collateral_definition: [4; 32],
-                graduation_reserve: 0,
                 sale_inventory: 5,
                 creator_allocation: 6,
-                graduation_policy: launchpad_client::GraduationPolicy {
-                    launch_bps: 2500,
-                    collateral_bps: 7500,
-                },
                 collateral_seed: 8,
                 start_timestamp: None,
                 end_timestamp: Some(9),
@@ -130,11 +125,9 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
             0,
             "Created",
             format!(
-                "{a}{b}{c}{d}{}{}{}{}{}00010900000000000000010403",
+                "{a}{b}{c}{d}{}{}{}00010900000000000000010403",
                 n(5),
-                n(0),
                 n(6),
-                "c4094c1d",
                 n(8)
             ),
         ),
@@ -240,17 +233,6 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
             "Settlement",
             "03010000000000".into(),
         ),
-        (
-            SaleEventKindV1::Graduated {
-                adapter_program: [1; 32],
-                adapter_custody: [2; 32],
-                launch_tokens: 5,
-                collateral: 6,
-            },
-            9,
-            "Graduated",
-            format!("{a}{b}{}{}", n(5), n(6)),
-        ),
     ] {
         assert_wire(kind, &format!("{tag:02x}{payload}"));
         assert_eq!(variant("events", "SaleEventKindV1", name)["tag"], tag);
@@ -287,22 +269,15 @@ fn event_closure_routes_steps_and_effects_keep_independent_tags() {
             json!({"tag":tag,"name":name,"fields":[]})
         );
     }
-    for (route, tag, name) in [
-        (SettlementRouteV1::Manual, 0, "Manual"),
-        (SettlementRouteV1::Graduation, 1, "Graduation"),
-    ] {
-        assert_wire(route, &format!("{tag:02x}"));
-        assert_eq!(
-            variant("events", "SettlementRouteV1", name),
-            json!({"tag":tag,"name":name,"fields":[]})
-        );
-    }
+    assert_wire(SettlementRouteV1::Manual, "00");
+    assert_eq!(
+        variant("events", "SettlementRouteV1", "Manual"),
+        json!({"tag":0,"name":"Manual","fields":[]})
+    );
     for (purpose, tag, name) in [
         (PayoutPurposeV1::Reserve, 0, "Reserve"),
         (PayoutPurposeV1::CreatorProceeds, 1, "CreatorProceeds"),
         (PayoutPurposeV1::CreatorLaunch, 2, "CreatorLaunch"),
-        (PayoutPurposeV1::AdapterLaunch, 3, "AdapterLaunch"),
-        (PayoutPurposeV1::AdapterCollateral, 4, "AdapterCollateral"),
     ] {
         assert_wire(purpose, &format!("{tag:02x}"));
         assert_eq!(
@@ -333,10 +308,10 @@ fn event_closure_routes_steps_and_effects_keep_independent_tags() {
     assert_wire(
         SaleEventKindV1::Settlement {
             step: SettlementStepV1::Payout,
-            route: Some(SettlementRouteV1::Graduation),
+            route: Some(SettlementRouteV1::Manual),
             effects: vec![effect],
         },
-        &format!("0802010101000000{encoded}"),
+        &format!("0802010001000000{encoded}"),
     );
     assert_wire(TradeFormV1::ExactInput, "00");
     assert_wire(TradeFormV1::ExactOutput, "01");
@@ -377,7 +352,6 @@ fn generated_event_metadata_binds_selectors_to_concrete_payload_types() {
     assert_eq!(
         schema()["events"],
         json!({
-            "distribution_adapter::DistributionEvent": {"name":"distribution_adapter::DistributionV1","selector":"4ea9de7d9d1e2e6d","payload":"distribution_adapter::DistributionEvent"},
             "events::SaleEventV1": {"name":"launchpad::SaleEventV1","selector":"e1961d35ac82206c","payload":"events::SaleEventV1"},
             "events::WeightedCheckpoint": {"name":"lbp::WeightedCheckpoint","selector":"ae2f6d457fb379cf","payload":"events::WeightedCheckpoint"},
             "events::WeightedPauseChanged": {"name":"lbp::WeightedPauseChanged","selector":"6d8c1803e82b3a9d","payload":"events::WeightedPauseChanged"}

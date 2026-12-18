@@ -98,23 +98,7 @@ pub(super) fn fixed_factory_env(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_hook(end, release, None)
-}
-
-pub(super) fn fixed_factory_env_with_ending(
-    end: Option<u64>,
-    release: factory_core::CreatorAllocationRelease,
-    ending_policy: lbp_core::EndingPolicy,
-) -> FixedFactoryEnv {
-    fixed_factory_env_with_options(end, release, ending_policy, None)
-}
-
-fn fixed_factory_env_with_hook(
-    end: Option<u64>,
-    release: factory_core::CreatorAllocationRelease,
-    graduation_hook: Option<factory_core::GraduationHook>,
-) -> FixedFactoryEnv {
-    fixed_factory_env_with_options(
+    fixed_factory_env_with_ending(
         end,
         release,
         if end.is_some() {
@@ -122,94 +106,56 @@ fn fixed_factory_env_with_hook(
         } else {
             lbp_core::EndingPolicy::Depletion
         },
-        graduation_hook,
     )
 }
 
-fn fixed_factory_env_with_options(
+pub(super) fn fixed_factory_env_with_ending(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_trade_mode(
-        end,
-        release,
-        ending_policy,
-        graduation_hook,
-        lbp_core::TradeMode::BuyOnly,
-    )
+    fixed_factory_env_with_trade_mode(end, release, ending_policy, lbp_core::TradeMode::BuyOnly)
 }
 
 pub(super) fn fixed_factory_env_with_trade_mode(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_sell_fee(end, release, ending_policy, graduation_hook, trade_mode, 0)
+    fixed_factory_env_with_sell_fee(end, release, ending_policy, trade_mode, 0)
 }
 
 pub(super) fn fixed_factory_env_with_sell_fee(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
     sell_fee_bps: u16,
 ) -> FixedFactoryEnv {
-    let policy = test_graduation_policy(graduation_hook.is_some());
-    fixed_factory_env_with_sell_fee_and_policy(
+    fixed_factory_env_with_early_close(
         end,
         release,
         ending_policy,
-        graduation_hook,
         trade_mode,
         sell_fee_bps,
-        policy,
-    )
-}
-
-fn fixed_factory_env_with_sell_fee_and_policy(
-    end: Option<u64>,
-    release: factory_core::CreatorAllocationRelease,
-    ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
-    trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
-    graduation_policy: factory_core::GraduationPolicy,
-) -> FixedFactoryEnv {
-    fixed_factory_env_with_reserve(
-        end,
-        release,
-        ending_policy,
-        graduation_hook,
-        trade_mode,
-        sell_fee_bps,
-        graduation_policy,
-        0,
         curve_core::EarlyClosePolicy::Disabled,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn fixed_factory_env_with_reserve(
+pub(super) fn fixed_factory_env_with_early_close(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     ending_policy: lbp_core::EndingPolicy,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
     sell_fee_bps: u16,
-    graduation_policy: factory_core::GraduationPolicy,
-    graduation_reserve: u128,
     early_close_policy: curve_core::EarlyClosePolicy,
 ) -> FixedFactoryEnv {
     let key = PublicAccountSecret::new([23; 32]);
     let creator = public_account_id(&key);
     let salt = [24; 32];
     let factory = factory_core::compute_factory_pda(NAMESPACE, FACTORY, salt);
-    let launch = factory_core::compute_definition_pda(NAMESPACE, FACTORY, salt);
+    let launch = LAUNCH;
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
     let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     let role = factory_core::compute_creator_role_pda(NAMESPACE, FACTORY, salt);
@@ -243,6 +189,7 @@ pub(super) fn fixed_factory_env_with_reserve(
                     ]
                     .map(|(address, program)| (address, program, true)),
                 )
+                .with_public_accounts(creator_inventory(creator, 1_000))
                 .with_public_accounts([
                     token_definition(COLLATERAL, "Collateral", 10_000),
                     token_holding(creator, COLLATERAL, 1_000),
@@ -259,13 +206,12 @@ pub(super) fn fixed_factory_env_with_reserve(
         Actor::new(role, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
-        token_actor(mint),
         ata_actor(ATA_PROGRAM_ACCOUNT_ID),
         token_actor(launch),
         token_actor(COLLATERAL),
         clock_core::clock_actor(),
     ];
-    for owner in [factory, mint, escrow, pool, creator, role, launch] {
+    for owner in [factory, mint, escrow, pool, creator, role] {
         actors.extend([
             Actor::new(owner, FACTORY),
             Actor::new(owner, LBP),
@@ -290,13 +236,10 @@ pub(super) fn fixed_factory_env_with_reserve(
                 ending_policy,
                 trade_mode,
                 sell_fee_bps,
-                graduation_policy,
-                graduation_hook,
                 namespace: NAMESPACE,
                 launch_salt: salt,
-                name: "Fixed".into(),
+                token_definition_id: launch,
                 uri: "https://example.test/fixed".into(),
-                graduation_reserve,
                 sale_inventory: 800,
                 creator_allocation: 200,
                 price: lbp_core::FixedPrice {
@@ -333,6 +276,9 @@ pub(super) fn fixed_factory_env_with_reserve(
         factory_core::LbpCreationStage::Complete
     );
     assert_eq!(stored.buy_policy, policy);
+    assert_eq!(stored.token_definition_id, LAUNCH);
+    assert_eq!(stored.deposit, 1_000);
+    assert_eq!(stored.total_supply, LAUNCH_SUPPLY);
     assert_eq!(stored.ending_policy, ending_policy);
     assert_eq!(stored.early_close_policy, early_close_policy);
     assert_eq!(stored.sell_fee_bps, sell_fee_bps);
@@ -353,18 +299,13 @@ pub(super) fn fixed_factory_env_with_reserve(
     assert_eq!(sale.recorded_collateral, 0);
     assert_eq!(balance(&state, pool, COLLATERAL), 0);
     assert_eq!(balance(&state, pool, launch), 800);
-    assert_eq!(balance(&state, mint, launch), graduation_reserve);
+    assert_eq!(balance(&state, mint, launch), 0);
+    assert_eq!(token_supply(&state, launch), LAUNCH_SUPPLY);
     let released = release == factory_core::CreatorAllocationRelease::AfterSetup;
     if released {
         assert_eq!(balance(&state, creator, launch), 200);
     } else {
-        assert!(
-            state
-                .get_account_by_id(holding(creator, launch).account_id)
-                .data
-                .actor_state(TOKEN_PROGRAM_ACCOUNT_ID)
-                .is_empty()
-        );
+        assert_eq!(balance(&state, creator, launch), 0);
     }
     assert_eq!(
         balance(&state, escrow, launch),

@@ -16,10 +16,9 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Collateral | The token used to buy the sale token and pay protocol fees. |
 | Real reserve / virtual reserve | Real reserves are tokens that can fund swap output. Virtual reserves are pricing-only values. |
 | Invariant / `k` | A value or relation that must hold under the pricing rules. For the curve's reserve product, see [ADR 0009](adr/0009-curve-arithmetic.md). |
-| `D` | Purchasable curve allocation, separate from `R` and creator allocation. |
-| `R` | Graduation reserve of launch tokens kept outside trading. It goes to the selected adapter, or to the current creator when no adapter is configured. See [reserve rules](adr/0020-settlement-and-graduation.md#graduation-reserve). |
-| Graduation policy | Immutable adapter shares of unsold inventory and recorded collateral. See [ADR 0020](adr/0020-settlement-and-graduation.md). |
-| Allocation / supply | Tokens assigned to a purpose in a sale, or the total tokens available for that purpose. |
+| `D` | Purchasable curve allocation, separate from the creator allocation. |
+| Creator deposit | Sale inventory plus any separate creator allocation. |
+| Total supply | All units of a token in existence, including units outside the sale. |
 | Fixed-price sale | A sale with a fixed positive price, expressed in collateral and launch-token smallest units. Token decimals affect display only. |
 | Weighted sale | A sale priced from token balances and weights that change on a schedule. |
 | Weight / weight schedule | A pricing input that changes over time for a weighted sale. The schedule defines its start, end and progress. |
@@ -31,14 +30,12 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Namespace fee | A collateral charge on buy input or sell output, owed to the namespace treasury. |
 | Live fee rate / current treasury | A namespace setting read at execution or collection time, rather than a value frozen when the sale was created. |
 | Treasury | The current namespace destination for collected protocol fees. |
-| Lifecycle / close / settlement | A sale's allowed state changes; ending trading; and the separate post-close transfer of allowed fees, allocations or proceeds. |
-| Graduation / DEX | The planned move of sale liquidity to a decentralized exchange. The `Graduated` state confirms a completed adapter callback, not DEX liquidity. |
-| Graduation hook | A call to another program after a sale closes. Its rules are in [ADR 0020](adr/0020-settlement-and-graduation.md). |
+| Lifecycle / close / settlement | A sale's allowed state changes; ending trading; and the separate [manual payout](adr/0020-settlement-and-graduation.md) of unsold inventory and recorded collateral to the current creator, with remaining fees paid to the current treasury. |
 | Ending policy | The fixed rule that ends trading and permits settlement: `Scheduled`, `Depletion` or `Either`. Weighted sales require a schedule end. See [ADR 0025](adr/0025-sale-closing.md). |
 | Expiry / end timestamp | The configured end used by `Scheduled` or as the fallback for `Either`. |
 | `poke` | A permissionless weighted-sale call that reads the pricing clock and records the current token weight as an observer checkpoint without changing the price schedule. |
 | Pause / freeze | Pause stops trades for one sale. Freeze stops trades for all sales in a namespace. See [ADR 0028](adr/0028-token-custody-and-freeze.md). |
-| Allowlist / proof / nullifier | An approved set of public trading accounts; evidence of membership or control; and a value that prevents private state from being spent twice. See the [allowlist design](architecture/allowlist-proof.md) for privacy and repeat-buy rules. |
+| Allowlist / proof / nullifier | An approved set of public accounts; evidence of membership or control; and a value that prevents private state from being spent twice. See the [allowlist design](architecture/allowlist-proof.md) for privacy and repeat-buy rules. |
 | Dust / oversized trade / input envelope | Very small trades, trades that are too large, and the tested range of values that an implementation accepts safely. |
 
 ## Roles, accounts and custody
@@ -65,9 +62,8 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 
 | Term | Plain-English meaning |
 | --- | --- |
-| Private route | The planned SDK-managed transaction that deshields input, trades publicly, and returns received tokens, unused input and unused gas to participant-controlled private accounts. Actual fees are excluded. |
-| Shielded / deshield / re-shield | Protected private balance state; moving assets to a public account; and moving received or unused assets back to protected state. |
-| Fresh public trading account | An account the wallet prefers to use for one private-route attempt. For an allowlisted buy, its address must already be approved, for example from a precomputed batch. One-use is a wallet privacy preference, not an on-chain purchase restriction. |
+| Private route | A planned trade that pays a public pool directly from a private Token holding. See [private participation](architecture/private-participation.md). |
+| Collection | The participant collects a trade's output and any change into private Token holdings. Each deferred Token message currently needs a separate transaction. |
 | Public trade effects | Pool state and trade results visible on the public chain. The route does not make them private. |
 | ZK / zero knowledge / zkVM | A proof method that verifies a computation without exposing all inputs; a zkVM is a virtual machine that can produce such proofs. RISC Zero supplies the project's zkVM tools. |
 | Proving readiness | Evidence that an implementation can meet the proof-related requirements that apply to it. Existing documents make no such production claim. |
@@ -83,7 +79,7 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Guest entry point / guest build | A thin entry point and build for the constrained program target. It dispatches to handlers. |
 | Cross-program call / platform call | A call from one on-chain program to another program or platform facility. |
 | SDK | Software development kit: reusable client code for quotes, transaction construction and supported private flows. |
-| Wallet integration boundary | The LP-0021 Wallet Provider SDK boundary. Its specification requires account selection, user approval, signing and submission; integration awaits SDK development and its final API is unavailable. Support for the combined private transaction remains unverified. See [ADR 0029](adr/0029-wallet-integration.md). |
+| Wallet integration boundary | The LP-0021 Wallet Provider SDK boundary. Its specification requires account selection, user approval, signing and submission; integration awaits SDK development and its final API is unavailable. Support for private trades and collection remains unverified. See [ADR 0029](adr/0029-wallet-integration.md). |
 | API | Application programming interface: callable functions and data types offered to another part of a program. |
 | ABI / C ABI | Application binary interface: the calling and data-layout rules at a compiled-code boundary. A C ABI is a language-neutral form of that contract. In the planned Rust module build path, it connects the generated module adapter to the shared core. Compatibility is unverified. |
 | Generated module adapter | Planned generated connection code from the QML and Basecamp module API to the shared core. It uses the planned C ABI. It is not a runtime service and is different from the Basecamp QML runtime bridge. |
@@ -144,7 +140,3 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Smoke check / integration check | A small check that a build or package can start or be called; and a check that components work together. |
 | Build, install and package evidence | Proof that planned artifacts can be produced, installed and used. It does not by itself prove production readiness. |
 | Status labels | Terms such as `Accepted`, `To be reviewed by Logos team`, `unaudited`, and `unverified` that state decision and evidence limits. |
-
-## Distribution adapter
-
-A graduation adapter that transfers full custody balances of the two sale assets by saved percentage lists. Later deposits can be distributed after graduation. See [ADR 0036](adr/0036-graduation-adapter-delivery.md).

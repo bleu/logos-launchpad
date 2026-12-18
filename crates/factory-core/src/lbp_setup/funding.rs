@@ -1,7 +1,7 @@
-//! LBP sale minting, pool preparation, funding, and activation.
+//! LBP sale deposit, pool preparation, funding, and activation.
 use super::*;
 
-pub(super) fn prepare_mint(
+pub(super) fn prepare_deposit(
     receiver: Actor,
     mut state: LbpLaunchState,
     pending: Pending,
@@ -63,20 +63,19 @@ pub(super) fn prepare_mint(
     )
 }
 
-pub(super) fn request_mint(
+pub(super) fn collect_deposit(
     input: &ReceiveInput,
-    mut state: LbpLaunchState,
+    state: LbpLaunchState,
     creator: AccountId,
-    mut pending: Pending,
 ) -> Response {
-    let seed = compute_mint_seed(state.namespace, state.launch_salt);
-    let raw = AccountId::for_public_pda(&input.receiver.program_account_id, &seed);
-    pending.reads.push(mint::holding_grant_request(raw, seed));
-    state.pending = Some(pending);
+    let custody = compute_mint_pda(
+        state.namespace,
+        input.receiver.program_account_id,
+        state.launch_salt,
+    );
     let holder = Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID);
-    let mut response = state.next();
-    let request = response.sync_messages.remove(0).with_pda_seeds([seed]);
-    response
+    state
+        .response()
         .send(
             SyncMessage::new(
                 Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID),
@@ -88,7 +87,16 @@ pub(super) fn request_mint(
             )])
             .with_grants(input.grants.get(&holder).copied()),
         )
-        .send(request)
+        .send(create_holding(custody, state.token_definition_id))
+        .send(
+            curve_core::token_custody::transfer(
+                creator,
+                state.token_definition_id,
+                custody,
+                state.deposit,
+            )
+            .with_lent_grant(input),
+        )
 }
 
 pub(super) fn prepare(
@@ -108,8 +116,6 @@ pub(super) fn prepare(
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
                 sell_fee_bps: state.sell_fee_bps,
-                graduation_adapter: state.adapter(factory),
-                graduation_policy: state.graduation_policy,
                 namespace: state.namespace,
                 namespace_program_id: state.namespace_program_id,
                 factory_program_id: factory.program_account_id,
@@ -136,8 +142,6 @@ pub(super) fn prepare(
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
                 sell_fee_bps: state.sell_fee_bps,
-                graduation_adapter: state.adapter(factory),
-                graduation_policy: state.graduation_policy,
                 namespace: state.namespace,
                 namespace_program_id: state.namespace_program_id,
                 factory_program_id: factory.program_account_id,
@@ -170,9 +174,7 @@ pub(super) fn validate_completion(
 ) -> Result<(), Error> {
     validate_allocated_custody(state, values)?;
     let pool = lbp_core::PoolAccount::decode(&values[4]).map_err(|_| Error::InvalidState)?;
-    if pool.graduation_policy != state.graduation_policy
-        || pool.graduation_adapter != state.adapter(factory)
-        || pool.ending_policy != state.ending_policy
+    if pool.ending_policy != state.ending_policy
         || pool.trade_mode != state.trade_mode
         || pool.block_allocation.limit != state.per_block_token_limit
         || pool.sell_fee_bps != state.sell_fee_bps
@@ -288,7 +290,7 @@ pub(super) fn complete(
 }
 
 fn validate_allocated_custody(state: &LbpLaunchState, values: &[Vec<u8>]) -> Result<(), Error> {
-    if ata_balance(&values[1], state.token_definition_id)? != state.graduation_reserve
+    if ata_balance(&values[1], state.token_definition_id)? != 0
         || ata_balance(&values[2], state.token_definition_id)? != state.sale_inventory
         || ata_balance(&values[3], state.token_definition_id)? != state.creator_allocation
     {

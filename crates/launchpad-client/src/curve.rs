@@ -2,8 +2,7 @@ use curve_core::{
     Config, Message as CurveInstruction, compute_config_pda, compute_pool_pda, token_custody,
 };
 use factory_core::{
-    FactoryState, Message as FactoryInstruction, compute_definition_pda, compute_escrow_pda,
-    compute_factory_pda,
+    FactoryState, Message as FactoryInstruction, compute_escrow_pda, compute_factory_pda,
 };
 use lee::AccountId;
 use lee_core::account::Actor;
@@ -13,8 +12,8 @@ use crate::invocation::{FactoryPoolAddresses, authority_actor, clock_actor, invo
 use crate::wallet_ops::read_actor_with_client;
 use crate::{
     BuyPolicy, ClientError, EarlyClosePolicy, EndingPolicy, ExactInputTradeTerms,
-    ExactOutputTradeTerms, FactorySale, GraduationHook, GraduationPolicy, MembershipPath,
-    PublicInvocation, Result, TradeMode, sale_buy_policy,
+    ExactOutputTradeTerms, FactorySale, MembershipPath, PublicInvocation, Result, TradeMode,
+    sale_buy_policy,
 };
 use token_custody::{ATA_PROGRAM_ACCOUNT_ID, ata_actor, token_actor};
 
@@ -27,12 +26,8 @@ pub struct CreateSaleRequest {
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
     pub per_block_token_limit: Option<u128>,
-    pub graduation_hook: Option<GraduationHook>,
-    pub name: String,
     pub uri: String,
     pub sale_reserve: u128,
-    pub graduation_reserve: u128,
-    pub graduation_policy: GraduationPolicy,
     pub creator_allocation: u128,
     pub virtual_token_reserve: u128,
     pub virtual_collateral_reserve: u128,
@@ -43,20 +38,15 @@ pub struct CreateSaleRequest {
 }
 
 impl CreateSaleRequest {
-    pub fn total_supply(&self) -> Result<u128> {
-        factory_core::total_supply(
-            self.sale_reserve,
-            self.graduation_reserve,
-            self.creator_allocation,
-        )
-        .map_err(Into::into)
+    pub fn deposit(&self) -> Result<u128> {
+        factory_core::required_deposit(self.sale_reserve, self.creator_allocation)
+            .map_err(Into::into)
     }
 }
 
 pub(super) fn factory_pool_addresses(sale: FactorySale) -> FactoryPoolAddresses {
     let factory = compute_factory_pda(sale.namespace, sale.factory_program_id, sale.launch_salt);
-    let token_definition =
-        compute_definition_pda(sale.namespace, sale.factory_program_id, sale.launch_salt);
+    let token_definition = sale.token_definition;
     FactoryPoolAddresses {
         factory,
         token_definition,
@@ -111,7 +101,7 @@ pub(super) fn curve_factory_invocation(
         ata_actor(a.pool),
     ];
     if matches!(instruction, FactoryInstruction::CreateFactoryPool { .. }) {
-        actors.push(token_actor(mint));
+        actors.push(ata_actor(creator));
     }
     let mut call = invocation(
         Actor::new(a.factory, sale.factory_program_id),
@@ -122,7 +112,6 @@ pub(super) fn curve_factory_invocation(
     for seed in [
         factory_core::compute_factory_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_curve_creator_role_seed(sale.namespace, sale.launch_salt),
-        factory_core::compute_definition_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_mint_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_escrow_seed(sale.namespace, sale.launch_salt),
     ] {
@@ -164,9 +153,10 @@ pub fn build_create_sale_invocation(
     creator: AccountId,
     request: CreateSaleRequest,
 ) -> Result<PublicInvocation<FactoryInstruction>> {
-    request.total_supply()?;
+    request.deposit()?;
     if request.per_block_token_limit == Some(0)
-        || !(1..=token_custody::token::MAX_NAME_LEN).contains(&request.name.len())
+        || sale.token_definition == AccountId::default()
+        || sale.token_definition == sale.collateral_definition
     {
         return Err(factory_core::Error::InvalidTerms.into());
     }
@@ -179,10 +169,6 @@ pub fn build_create_sale_invocation(
     factory_core::validate_curve_expiry(request.end_timestamp, request.now)?;
     curve_core::SellFeeRate::new(request.sell_fee_bps)
         .map_err(|_| ClientError::FactoryPolicy(factory_core::Error::InvalidTerms))?;
-    request
-        .graduation_policy
-        .validate(request.graduation_hook.is_some())
-        .map_err(|_| ClientError::FactoryPolicy(factory_core::Error::InvalidTerms))?;
     let a = factory_pool_addresses(sale);
     request
         .buy_policy
@@ -191,7 +177,7 @@ pub fn build_create_sale_invocation(
     Ok(curve_factory_invocation(
         sale,
         creator,
-        vec![authority_actor(creator)],
+        vec![authority_actor(creator), ata_actor(creator)],
         FactoryInstruction::CreateFactoryPool {
             buy_policy: request.buy_policy,
             early_close_policy: request.early_close_policy,
@@ -199,17 +185,11 @@ pub fn build_create_sale_invocation(
             trade_mode: request.trade_mode as u8,
             sell_fee_bps: request.sell_fee_bps,
             per_block_token_limit: request.per_block_token_limit,
-            graduation_hook_program_id: request.graduation_hook.as_ref().map(|h| h.program_id),
-            graduation_hook_configuration: request
-                .graduation_hook
-                .map_or_else(Vec::new, |h| h.configuration),
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
-            name: request.name,
+            token_definition_id: sale.token_definition,
             uri: request.uri,
             sale_reserve: request.sale_reserve,
-            graduation_reserve: request.graduation_reserve,
-            graduation_policy: request.graduation_policy,
             creator_allocation: request.creator_allocation,
             virtual_token_reserve: request.virtual_token_reserve,
             virtual_collateral_reserve: request.virtual_collateral_reserve,

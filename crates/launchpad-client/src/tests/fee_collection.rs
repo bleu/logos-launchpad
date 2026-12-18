@@ -43,8 +43,6 @@ fn batch_fixture() -> (FixtureTransport, ProgramHandle, [(Actor, Actor); 3]) {
         let mut launch = valid_lbp_factory_state(weighted);
         launch.launch_salt = salt;
         let actor = launch_actor(sale.namespace, program.account_id, salt);
-        launch.token_definition_id =
-            factory_core::compute_definition_pda(sale.namespace, program.account_id, salt);
         launch.creator_role_id =
             factory_core::compute_creator_role_pda(sale.namespace, program.account_id, salt);
         launch.creator_escrow_id =

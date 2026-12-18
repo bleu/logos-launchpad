@@ -274,12 +274,7 @@ fn guarded_settlement_emits_completion_only_after_exact_factory_finalization() {
     state.recorded_collateral = 49;
     input.pre_state = borsh::to_vec(&state).unwrap().into();
     input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
-    input.message = borsh::to_vec(&Message::Settle {
-        route: lbp_core::SettlementRoute::Manual,
-        creator: id(60),
-        adapter: None,
-    })
-    .unwrap();
+    input.message = borsh::to_vec(&Message::Settle { creator: id(60) }).unwrap();
     let mut response = handle(&input).unwrap();
     assert!(sale_events(&response).is_empty());
     for bytes in [

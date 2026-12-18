@@ -3,7 +3,7 @@ use lee::AccountId;
 
 use crate::curve::factory_pool_addresses;
 use crate::lbp::lbp_addresses;
-use crate::{CreateSaleRequest, FactorySale, GraduationPolicy, LbpSale, TradeMode};
+use crate::{CreateSaleRequest, FactorySale, LbpSale, TradeMode};
 
 pub(super) const FACTORY_PROGRAM_ID: AccountId = AccountId::new([7; 32]);
 pub(super) const CURVE_PROGRAM_ID: AccountId = AccountId::new([6; 32]);
@@ -14,6 +14,7 @@ pub(super) fn sale() -> FactorySale {
         factory_program_id: FACTORY_PROGRAM_ID,
         curve_program_id: CURVE_PROGRAM_ID,
         launch_salt: [1; 32],
+        token_definition: AccountId::new([51; 32]),
         collateral_definition: AccountId::new([5; 32]),
     }
 }
@@ -26,11 +27,7 @@ pub(super) fn creation() -> CreateSaleRequest {
         trade_mode: factory_core::TradeMode::BuyAndSell,
         sell_fee_bps: 0,
         per_block_token_limit: None,
-        graduation_hook: None,
-        graduation_policy: GraduationPolicy::default(),
-        name: "E2E token".into(),
         uri: "https://example.invalid/e2e-token.json".into(),
-        graduation_reserve: 0,
         sale_reserve: 800,
         creator_allocation: 50,
         virtual_token_reserve: 2_000,
@@ -101,7 +98,6 @@ pub(super) fn valid_factory_state(sale: FactorySale) -> FactoryState {
     field!(factory_core::TradeMode::BuyAndSell);
     field!(0u16);
     field!(None::<u128>);
-    field!(None::<factory_core::GraduationHook>);
     field!(CreationStage::Active);
     field!(SettlementStage::Ready);
     field!(None::<u64>);
@@ -110,10 +106,10 @@ pub(super) fn valid_factory_state(sale: FactorySale) -> FactoryState {
     field!(addresses.token_definition);
     field!(sale.collateral_definition);
     field!(800u128);
-    field!(0u128); // Graduation reserve.
-    field!(GraduationPolicy::default());
     field!(50u128);
     field!(850u128);
+    field!(12_000u128);
+    field!(Some(AccountId::new([52; 32])));
     field!(2_000u128);
     field!(100u128);
     field!(sale.curve_program_id);
@@ -163,6 +159,7 @@ pub(super) fn lbp_sale() -> LbpSale {
         factory_program_id: sale().factory_program_id,
         lbp_program_id: AccountId::new([12; 32]),
         launch_salt: sale().launch_salt,
+        token_definition: sale().token_definition,
         collateral_definition: sale().collateral_definition,
     }
 }
@@ -174,11 +171,7 @@ pub(super) fn fixed_creation() -> factory_core::FixedPriceInputs {
         sale.factory_program_id,
         sale.launch_salt,
     );
-    let definition = factory_core::compute_definition_pda(
-        sale.namespace,
-        sale.factory_program_id,
-        sale.launch_salt,
-    );
+    let definition = sale.token_definition;
     let pool = lbp_core::compute_pool_pda(
         sale.namespace,
         sale.lbp_program_id,
@@ -198,13 +191,10 @@ pub(super) fn fixed_creation() -> factory_core::FixedPriceInputs {
         ending_policy: curve_core::EndingPolicy::Either,
         trade_mode: TradeMode::BuyOnly,
         sell_fee_bps: 0,
-        graduation_hook: None,
-        graduation_policy: GraduationPolicy::default(),
         namespace: sale.namespace,
         launch_salt: sale.launch_salt,
-        name: "Sale".into(),
+        token_definition_id: sale.token_definition,
         uri: "ipfs://sale".into(),
-        graduation_reserve: 0,
         sale_inventory: 800,
         creator_allocation: 200,
         price: lbp_core::FixedPrice {
@@ -231,13 +221,10 @@ pub(super) fn weighted_creation() -> factory_core::WeightedInputs {
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: TradeMode::BuyOnly,
         sell_fee_bps: 0,
-        graduation_hook: None,
-        graduation_policy: GraduationPolicy::default(),
         namespace: fixed.namespace,
         launch_salt: fixed.launch_salt,
-        name: fixed.name,
+        token_definition_id: fixed.token_definition_id,
         uri: fixed.uri,
-        graduation_reserve: 0,
         sale_inventory: fixed.sale_inventory,
         creator_allocation: fixed.creator_allocation,
         collateral_seed: 100,
@@ -272,11 +259,6 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     });
     field!(TradeMode::BuyOnly);
     field!(0u16);
-    field!(Some(factory_core::GraduationHook {
-        program_id: AccountId::new([19; 32]),
-        configuration: vec![7, 11]
-    }));
-    field!(GraduationPolicy::default());
     field!(if weighted { *b"LZWGLAUN" } else { *b"LZFXLAUN" });
     field!(10u16);
     field!(factory_core::compute_creator_role_pda(
@@ -304,9 +286,10 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     field!(sale.namespace_program_id);
     field!(sale.lbp_program_id);
     field!(800u128);
-    field!(0u128); // Graduation reserve.
     field!(200u128);
     field!(1_000u128);
+    field!(12_000u128);
+    field!(Some(AccountId::new([52; 32])));
     field!(if weighted {
         lbp_core::FixedPrice {
             collateral_units: 0,
@@ -327,4 +310,22 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     field!(None::<u8>);
     field!(None::<u8>);
     factory_core::LbpLaunchState::decode(&bytes).unwrap()
+}
+
+pub(super) fn token_transport() -> super::launchpad_transport::FixtureTransport {
+    use curve_core::token_custody::{
+        token::{TokenDefinition, TokenState},
+        token_actor,
+    };
+    let mut transport = super::launchpad_transport::FixtureTransport::default();
+    transport.save(
+        token_actor(sale().token_definition),
+        borsh::to_vec(&TokenState::Definition(TokenDefinition {
+            name: "E2E token".into(),
+            total_supply: 15_000,
+            authority: None,
+        }))
+        .unwrap(),
+    );
+    transport
 }

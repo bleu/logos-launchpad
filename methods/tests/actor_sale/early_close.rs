@@ -1,6 +1,6 @@
 use super::*;
 use curve_core::{EarlyCloseControl, EarlyClosePolicy, EndingPolicy};
-use factory_core::{CreatorAllocationRelease, GraduationPolicy, Message as FactoryMessage};
+use factory_core::{CreatorAllocationRelease, Message as FactoryMessage};
 use lee::error::LeeError;
 
 const END: u64 = 300;
@@ -37,22 +37,11 @@ fn reject_outside_window(env: &mut FixedFactoryEnv, instruction: FactoryMessage,
     assert!(env.state == before);
 }
 
-fn weighted_env(policy: EarlyClosePolicy, buy: bool, hook: bool) -> FixedFactoryEnv {
-    let (state, factory, pool, launch, escrow, key, actors, salt) = weighted_factory_env_with_salt(
-        buy,
-        hook.then_some(factory_core::GraduationHook {
-            program_id: LBP_HOOK_PROGRAM,
-            configuration: b"reject-callback".to_vec(),
-        }),
-        lbp_core::TradeMode::BuyOnly,
-        0,
-        test_graduation_policy(hook),
-        if hook { 0 } else { 120 },
-        [24; 32],
-        policy,
-    );
+fn weighted_env(policy: EarlyClosePolicy, buy: bool) -> FixedFactoryEnv {
+    let (state, factory, pool, launch, escrow, key, actors, salt) =
+        weighted_factory_env_with_salt(buy, lbp_core::TradeMode::BuyOnly, 0, [24; 32], policy);
     let (_, path) = allowlist_for(pool, public_account_id(&key));
-    let mut env = FixedFactoryEnv {
+    FixedFactoryEnv {
         state,
         factory,
         pool,
@@ -62,21 +51,12 @@ fn weighted_env(policy: EarlyClosePolicy, buy: bool, hook: bool) -> FixedFactory
         actors,
         salt,
         path,
-    };
-    if hook {
-        env.state = env.state.with_programs_at([(
-            LBP_HOOK_PROGRAM,
-            Program::new(Cow::Borrowed(launchpad_methods::GRADUATION_ADAPTER_ELF)).unwrap(),
-            true,
-        )]);
-        initialize_lbp_adapter(&mut env, factory_core::GraduationIntentKind::Weighted);
     }
-    env
 }
 
 #[test]
 fn weighted_creator_close_at_last_millisecond_then_claims_and_settles_before_end() {
-    let mut env = weighted_env(EarlyClosePolicy::CreatorControlled, true, false);
+    let mut env = weighted_env(EarlyClosePolicy::CreatorControlled, true);
     let creator = env.creator();
     let close = FactoryMessage::CloseSale { creator };
     let claim = lbp_allocation_message(true, creator);
@@ -120,8 +100,7 @@ fn weighted_creator_close_at_last_millisecond_then_claims_and_settles_before_end
         lbp_launch(&env).early_close_policy,
         EarlyClosePolicy::CreatorControlled
     );
-    let reserve_owner = factory_core::compute_mint_pda(NAMESPACE, FACTORY, env.salt);
-    for owner in [creator, env.pool, env.escrow, reserve_owner, TREASURY] {
+    for owner in [creator, env.pool, env.escrow, TREASURY] {
         for definition in [COLLATERAL, env.launch] {
             let id = holding(owner, definition).account_id;
             assert_eq!(
@@ -130,7 +109,7 @@ fn weighted_creator_close_at_last_millisecond_then_claims_and_settles_before_end
             );
         }
     }
-    reject_lbp_factory(&mut env, close, END_MS - 1, "Closed");
+    reject_factory(&mut env, close, END_MS - 1, "Closed");
     let closed = env.state.clone();
     let stale = env
         .state
@@ -156,7 +135,7 @@ fn weighted_creator_close_at_last_millisecond_then_claims_and_settles_before_end
     );
     assert_eq!(
         balance(&env.state, creator, env.launch),
-        creator_tokens + 200 + before.remaining_inventory + 120
+        creator_tokens + 200 + before.remaining_inventory
     );
     assert_eq!(
         balance(&env.state, TREASURY, COLLATERAL),
@@ -165,45 +144,24 @@ fn weighted_creator_close_at_last_millisecond_then_claims_and_settles_before_end
 }
 
 #[test]
-fn funded_weighted_sale_can_close_before_start_with_swaps_frozen_and_keep_its_adapter_route() {
-    let mut env = weighted_env(EarlyClosePolicy::CreatorControlled, false, true);
+fn funded_weighted_sale_can_close_and_settle_before_start_with_swaps_frozen() {
+    let mut env = weighted_env(EarlyClosePolicy::CreatorControlled, false);
     let creator = env.creator();
     let timestamp = 110_000;
     env.state = fixed_config(clock_state(env.state, timestamp), 100, TREASURY, true);
-    let hook = lbp_hook_message(creator);
-    reject_outside_window(&mut env, hook.clone(), timestamp);
+    let settle = lbp_manual_message(true, creator);
+    reject_outside_window(&mut env, settle.clone(), timestamp);
     let events = env
         .execute_events(FactoryMessage::CloseSale { creator }, timestamp)
         .unwrap();
     assert_manual_close(&events, LBP, env.pool);
-    reject_lbp_factory(
-        &mut env,
-        lbp_manual_message(true, creator),
-        timestamp,
-        "InvalidTerms",
-    );
-    let initial = fixed_pool(&env.state, env.pool);
     let collateral = balance(&env.state, creator, COLLATERAL);
-    let supply = token_supply(&env.state, env.launch);
-    env.state = env.state.with_programs_at([(
-        LBP_HOOK_PROGRAM,
-        Program::new(Cow::Borrowed(
-            launchpad_methods::GRADUATION_FAULT_ADAPTER_ELF,
-        ))
-        .unwrap(),
-        true,
-    )]);
-    reject_lbp_factory(&mut env, hook.clone(), timestamp, "callback rejected");
-    assert_eq!(fixed_pool(&env.state, env.pool), initial);
-    env.state = env.state.with_programs_at([(
-        LBP_HOOK_PROGRAM,
-        Program::new(Cow::Borrowed(launchpad_methods::GRADUATION_ADAPTER_ELF)).unwrap(),
-        true,
-    )]);
-    let events = env.execute_events(hook.clone(), timestamp).unwrap();
+    let events = env.execute_events(settle.clone(), timestamp).unwrap();
     assert_no_close(&events, LBP, env.pool);
-    assert_lbp_graduated(&env, true, &initial, collateral, supply, false, false);
-    reject_lbp_factory(&mut env, hook, timestamp, "AlreadySettled");
+    assert!(env.execute_events(settle, timestamp).unwrap().is_empty());
+    assert_eq!(balance(&env.state, creator, env.launch), 800);
+    assert_eq!(balance(&env.state, creator, COLLATERAL), collateral + 100);
+    assert_eq!(balance(&env.state, env.escrow, env.launch), 200);
 }
 
 #[test]
@@ -212,20 +170,11 @@ fn curve_creator_close_requires_opt_in_and_unlocks_proceeds_before_expiry() {
         EarlyClosePolicy::Disabled,
         EarlyClosePolicy::CreatorControlled,
     ] {
-        let mut env = curve_factory_env_with_fee(
-            false,
-            vec![],
-            GraduationPolicy::default(),
-            launchpad_methods::GRADUATION_FAULT_ADAPTER_ELF,
-            0,
-            [24; 32],
-            0,
-            policy,
-        );
+        let mut env = curve_factory_env_with_fee([24; 32], 0, policy);
         let creator = env.creator();
         let close = FactoryMessage::CloseSale { creator };
         if policy == EarlyClosePolicy::Disabled {
-            reject_lbp_factory(&mut env, close, 200_000, "EarlyCloseDisabled");
+            reject_factory(&mut env, close, 200_000, "EarlyCloseDisabled");
             continue;
         }
         let pool_id = env.pool;
@@ -270,21 +219,18 @@ fn fixed_creator_close_respects_opt_in_and_automatic_depletion() {
         (EarlyClosePolicy::CreatorControlled, EndingPolicy::Either),
         (EarlyClosePolicy::CreatorControlled, EndingPolicy::Scheduled),
     ] {
-        let mut env = fixed_factory_env_with_reserve(
+        let mut env = fixed_factory_env_with_early_close(
             Some(END),
             CreatorAllocationRelease::AfterEnd,
             ending_policy,
-            None,
             lbp_core::TradeMode::BuyOnly,
-            0,
-            GraduationPolicy::default(),
             0,
             policy,
         );
         let creator = env.creator();
         let close = FactoryMessage::CloseSale { creator };
         if policy == EarlyClosePolicy::Disabled {
-            reject_lbp_factory(&mut env, close, 100_000, "EarlyCloseDisabled");
+            reject_factory(&mut env, close, 100_000, "EarlyCloseDisabled");
             continue;
         }
         env.state = env
@@ -292,7 +238,7 @@ fn fixed_creator_close_respects_opt_in_and_automatic_depletion() {
             .with_public_accounts([token_holding(creator, COLLATERAL, 2_000)]);
         env.buy(800, 2_000);
         if ending_policy == EndingPolicy::Either {
-            reject_lbp_factory(&mut env, close, 100_000, "Closed");
+            reject_factory(&mut env, close, 100_000, "Closed");
             continue;
         }
         env.set_paused(true, 100_000).unwrap();
@@ -318,9 +264,9 @@ fn fixed_creator_close_respects_opt_in_and_automatic_depletion() {
 
 #[test]
 fn weighted_creator_cannot_close_without_creation_opt_in() {
-    let mut env = weighted_env(EarlyClosePolicy::Disabled, false, false);
+    let mut env = weighted_env(EarlyClosePolicy::Disabled, false);
     let creator = env.creator();
-    reject_lbp_factory(
+    reject_factory(
         &mut env,
         FactoryMessage::CloseSale { creator },
         150_000,

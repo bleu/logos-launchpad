@@ -16,11 +16,11 @@ fn fixed_price_controls_bind_initial_policies_through_setup() {
         let input = setup.namespace_reply(&initial, namespace_state());
         let checked = handle(&input).unwrap();
         let ready = handle(&reply(&input, &checked, collateral())).unwrap();
-        let mint = setup.finish_mint(&ready);
+        let mint = setup.finish_deposit(&ready);
         let (_, allocated) = continue_sale(
             &setup,
             &mint,
-            factory_core::LbpCreationStage::Minted,
+            factory_core::LbpCreationStage::Depositing,
             1000,
             0,
             0,

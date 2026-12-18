@@ -6,7 +6,7 @@ mod pause;
 use creation_fixture::Creation;
 use curve_core::token_custody::{
     ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holding_address,
-    token::{self, TokenDefinition, TokenHolding, TokenState},
+    token::{TokenDefinition, TokenHolding, TokenState},
     token_actor,
 };
 use factory_core::events::*;
@@ -26,8 +26,6 @@ mod creation;
 mod creator_authority;
 #[path = "curve/fixture.rs"]
 mod fixture;
-#[path = "curve/graduation.rs"]
-mod graduation;
 #[path = "curve/settlement.rs"]
 mod settlement;
 

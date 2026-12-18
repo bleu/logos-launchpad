@@ -124,6 +124,7 @@ fn namespace_info_accepts_only_the_deployed_curve_account() {
 fn launchpad_exposes_creator_and_participant_commands() {
     let cli = Cli::command();
     for command in [
+        "create-token",
         "create-sale",
         "close-sale",
         "nominate-creator",
@@ -269,68 +270,6 @@ fn collateral_buy_accepts_a_collateral_budget_and_token_floor() {
 }
 
 #[test]
-fn graduation_uses_a_typed_callback_without_arbitrary_adapter_accounts() {
-    let salt = "11".repeat(32);
-    let mut base = vec![
-        "launchpad",
-        "graduate",
-        "--creator-hint",
-        "11111111111111111111111111111111",
-        "--launch-salt",
-        &salt,
-        "--factory-program-path",
-        "factory.bin",
-        "--factory-program-account",
-        "11111111111111111111111111111111",
-        "--fee-payer",
-        "11111111111111111111111111111111",
-    ];
-    assert!(Cli::try_parse_from(&base).is_ok());
-    base.extend(["--adapter-account", "11111111111111111111111111111111"]);
-    assert!(Cli::try_parse_from(base).is_err());
-}
-
-#[test]
-fn graduation_rejects_private_accounts_and_authority_routing() {
-    let salt = "11".repeat(32);
-    let base = vec![
-        "launchpad",
-        "graduate",
-        "--creator-hint",
-        "11111111111111111111111111111111",
-        "--fee-payer",
-        "11111111111111111111111111111111",
-        "--launch-salt",
-        &salt,
-        "--factory-program-path",
-        "factory.bin",
-        "--factory-program-account",
-        "11111111111111111111111111111111",
-    ];
-    assert!(Cli::try_parse_from(&base).unwrap().validate_route().is_ok());
-    let mut routed = base.clone();
-    routed.extend(["--authority-router-path", "private_authority.bin"]);
-    assert_eq!(
-        Cli::try_parse_from(routed).unwrap_err().kind(),
-        ErrorKind::UnknownArgument
-    );
-    let mut private_namespace = base.clone();
-    private_namespace.extend(["--namespace", "Private/11111111111111111111111111111111"]);
-    assert!(
-        Cli::try_parse_from(private_namespace)
-            .unwrap()
-            .validate_route()
-            .is_err()
-    );
-    let mut private_adapter = base.clone();
-    private_adapter.extend([
-        "--adapter-account",
-        "Private/11111111111111111111111111111111",
-    ]);
-    assert!(Cli::try_parse_from(private_adapter).is_err());
-}
-
-#[test]
 fn withdraw_accepts_the_factory_lifecycle_context() {
     let cli = Cli::try_parse_from([
         "launchpad",
@@ -380,8 +319,8 @@ fn create_sale_accepts_the_factory_binary_and_creator_account() {
         "buy-and-sell",
         "--launch-salt",
         &"11".repeat(32),
-        "--name",
-        "E2E token",
+        "--token-definition",
+        PUBLIC,
         "--uri",
         "https://example.invalid/e2e-token.json",
         "--sale-reserve",
@@ -408,10 +347,9 @@ fn create_sale_accepts_the_factory_binary_and_creator_account() {
 }
 
 #[test]
-fn create_sale_saves_optional_hook_program_and_hex_configuration() {
+fn create_sale_validates_sell_fees_and_creator_controls() {
     let salt = "11".repeat(32);
-    let program = lee::AccountId::new([1; 32]).to_string();
-    let mut arguments = vec![
+    let arguments = vec![
         "launchpad",
         "create-sale",
         "--engine",
@@ -420,8 +358,8 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
         "buy-only",
         "--launch-salt",
         &salt,
-        "--name",
-        "Launch",
+        "--token-definition",
+        PUBLIC,
         "--uri",
         "https://example.invalid/token",
         "--sale-reserve",
@@ -443,11 +381,10 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
         "--engine-program-account",
         "11111111111111111111111111111111",
     ];
-    let without_hook = Cli::try_parse_from(&arguments).unwrap();
-    let Command::CreateSale(args) = without_hook.command else {
+    let cli = Cli::try_parse_from(&arguments).unwrap();
+    let Command::CreateSale(args) = cli.command else {
         panic!("create sale")
     };
-    assert!(args.sale_request().graduation_hook.is_none());
     assert_eq!(args.sale_request().sell_fee_bps, 0);
     for rate in ["0", "125", "9999"] {
         let mut selected = arguments.clone();
@@ -525,84 +462,6 @@ fn create_sale_saves_optional_hook_program_and_hex_configuration() {
         args.sale_request().early_close_policy,
         launchpad_client::EarlyClosePolicy::CreatorControlled
     );
-    for flag in ["--graduation-launch-bps", "--graduation-collateral-bps"] {
-        for value in ["0", "10000"] {
-            let mut selected = arguments.clone();
-            selected.extend([flag, value]);
-            let cli = Cli::try_parse_from(selected).unwrap();
-            assert_eq!(cli.validate_route().is_ok(), value == "0");
-        }
-        for value in ["10001", "65536", "-1"] {
-            let mut selected = arguments.clone();
-            selected.extend([flag, value]);
-            assert!(Cli::try_parse_from(selected).is_err());
-        }
-    }
-    let mut missing_split = arguments.clone();
-    missing_split.extend(["--graduation-hook-program-id", &program]);
-    assert!(Cli::try_parse_from(&missing_split).is_err());
-    for flag in ["--graduation-launch-bps", "--graduation-collateral-bps"] {
-        let mut selected = missing_split.clone();
-        selected.extend([flag, "0"]);
-        assert!(Cli::try_parse_from(selected).is_err());
-    }
-    let mut configuration_without_program = arguments.clone();
-    configuration_without_program.extend(["--graduation-hook-configuration", "070b"]);
-    assert!(Cli::try_parse_from(configuration_without_program).is_err());
-    for invalid_program in ["00", "zz", &"00".repeat(33)] {
-        let mut invalid = arguments.clone();
-        invalid.extend(["--graduation-hook-program-id", invalid_program]);
-        assert!(Cli::try_parse_from(invalid).is_err());
-    }
-    let mut invalid_configuration = arguments.clone();
-    invalid_configuration.extend([
-        "--graduation-hook-program-id",
-        &program,
-        "--graduation-hook-configuration",
-        "07z",
-    ]);
-    assert!(Cli::try_parse_from(invalid_configuration).is_err());
-    let mut empty_configuration = arguments.clone();
-    empty_configuration.extend([
-        "--graduation-hook-program-id",
-        &program,
-        "--graduation-launch-bps",
-        "0",
-        "--graduation-collateral-bps",
-        "10000",
-    ]);
-    let Command::CreateSale(args) = Cli::try_parse_from(empty_configuration).unwrap().command
-    else {
-        panic!("create sale")
-    };
-    assert_eq!(
-        args.sale_request().graduation_hook,
-        Some(launchpad_client::GraduationHook {
-            program_id: lee::AccountId::new([1; 32]),
-            configuration: vec![],
-        })
-    );
-    arguments.extend([
-        "--graduation-hook-program-id",
-        &program,
-        "--graduation-hook-configuration",
-        "070b",
-        "--graduation-launch-bps",
-        "2500",
-        "--graduation-collateral-bps",
-        "7500",
-    ]);
-    let cli = Cli::try_parse_from(arguments).unwrap();
-    let Command::CreateSale(args) = cli.command else {
-        panic!("create sale")
-    };
-    assert_eq!(
-        args.sale_request().graduation_hook,
-        Some(launchpad_client::GraduationHook {
-            program_id: lee::AccountId::new([1; 32]),
-            configuration: vec![7, 11],
-        })
-    );
 }
 
 #[test]
@@ -633,7 +492,7 @@ fn price_accepts_a_pool_and_a_profile_override() {
 #[test]
 fn creator_lifecycle_commands_reject_the_removed_curve_program_path() {
     let salt = "11".repeat(32);
-    for command in ["withdraw", "claim", "graduate"] {
+    for command in ["withdraw", "claim"] {
         let mut args = vec![
             "launchpad",
             command,
@@ -643,12 +502,9 @@ fn creator_lifecycle_commands_reject_the_removed_curve_program_path() {
             "factory.bin",
             "--factory-program-account",
             PUBLIC,
+            "--creator",
+            PUBLIC,
         ];
-        if command == "graduate" {
-            args.extend(["--creator-hint", PUBLIC, "--fee-payer", PUBLIC]);
-        } else {
-            args.extend(["--creator", PUBLIC]);
-        }
         assert!(Cli::try_parse_from(&args).is_ok());
         args.extend(["--curve-program-path", "curve.bin"]);
         assert_eq!(
@@ -668,6 +524,8 @@ fn launch_salt_must_be_exactly_32_bytes() {
         "bonding-curve",
         "--launch-salt",
         "00",
+        "--token-definition",
+        account,
         "--collateral-definition",
         account,
         "--factory-program-account",

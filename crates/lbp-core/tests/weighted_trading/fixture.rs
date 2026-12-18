@@ -28,8 +28,6 @@ pub(super) fn weighted_inputs() -> WeightedPoolInputs {
         ending_policy: lbp_core::EndingPolicy::Scheduled,
         trade_mode: lbp_core::TradeMode::BuyOnly,
         sell_fee_bps: 0,
-        graduation_adapter: None,
-        graduation_policy: sale_policy::GraduationPolicy::default(),
         namespace: id(40),
         namespace_program_id: id(6),
         factory_program_id: FACTORY_PROGRAM_ACCOUNT,

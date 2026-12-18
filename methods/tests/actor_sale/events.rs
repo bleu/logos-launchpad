@@ -258,7 +258,7 @@ fn signed_pause_events_report_changed_controls_and_omit_authenticated_noops() {
         }
     }
     for weighted in [false, true] {
-        let mut env = lbp_graduation_env(weighted, true, vec![], lbp_kind(weighted));
+        let mut env = lbp_manual_env(weighted, true);
         env.state = clock_state(env.state, 299_000);
         for (paused, changed) in [(true, true), (true, false), (false, true), (false, false)] {
             let events = env.set_paused(paused, 299_000).unwrap();
@@ -419,81 +419,48 @@ fn signed_fee_events_report_nonzero_discharge_and_actual_transfers_then_silence_
 #[test]
 fn signed_allocation_read_emits_no_closure_and_settlement_emits_one_bound_closure_before_effects() {
     for weighted in [false, true] {
-        for graduation in [false, true] {
-            let mut env = if graduation {
-                lbp_graduation_env(weighted, true, vec![], lbp_kind(weighted))
-            } else {
-                lbp_manual_env(weighted, true)
-            };
-            env.state = fixed_config(env.state, 100, NEXT_TREASURY, true);
-            let creator = env.creator();
-            let events = env
-                .execute_events(lbp_allocation_message(weighted, creator), 300_000)
-                .unwrap();
-            assert_eq!(
-                sale_event_kinds(&events, FACTORY, launch_subject(env.factory, env.pool)),
-                vec![SaleEventKindV1::AllocationReleased {
-                    definition: *env.launch.value(),
-                    recipient: *creator.value(),
-                    amount: 200,
-                    release: AllocationReleaseV1::AfterEnd
-                }]
-            );
-            assert!(sale_event_kinds(&events, LBP, pool_subject(env.pool)).is_empty());
-            assert!(!fixed_pool(&env.state, env.pool).closure_observed);
-            assert!(
-                env.execute_events(lbp_allocation_message(weighted, creator), 300_000)
-                    .unwrap()
-                    .is_empty()
-            );
-            let initial = fixed_pool(&env.state, env.pool);
-            let instruction = if graduation {
-                lbp_hook_message(creator)
-            } else {
-                lbp_manual_message(weighted, creator)
-            };
-            let before = env.state.clone();
-            let nonce = env.state.get_account_by_id(creator).nonce;
-            let rejected = env.execute_events(instruction.clone(), 299_999);
-            assert!(
-                matches!(rejected, Err(lee::error::LeeError::OutOfValidityWindow)),
-                "{rejected:?}"
-            );
-            assert!(env.state == before);
-            assert_eq!(env.state.get_account_by_id(creator).nonce, nonce);
-            let events = env.execute_events(instruction, 300_000).unwrap();
-            let adapter = graduation.then(|| lbp_adapter(&env).account_id);
-            assert_lbp_settlement_events(
-                &events,
-                env.pool,
-                &initial,
-                creator,
-                NEXT_TREASURY,
-                adapter,
-            );
-            if graduation {
-                assert_lbp_graduated_event(&events, &env, weighted, &initial);
-            } else {
-                assert!(
-                    sale_events(&events, FACTORY, launch_subject(env.factory, env.pool)).is_empty()
-                );
-            }
-            assert!(fixed_pool(&env.state, env.pool).closure_observed);
-            if graduation {
-                reject_lbp_factory(
-                    &mut env,
-                    lbp_manual_message(weighted, creator),
-                    300_000,
-                    "InvalidTerms",
-                );
-            } else {
-                assert!(
-                    env.execute_events(lbp_manual_message(weighted, creator), 300_000)
-                        .unwrap()
-                        .is_empty()
-                );
-            }
-        }
+        let mut env = lbp_manual_env(weighted, true);
+        env.state = fixed_config(env.state, 100, NEXT_TREASURY, true);
+        let creator = env.creator();
+        let events = env
+            .execute_events(lbp_allocation_message(weighted, creator), 300_000)
+            .unwrap();
+        assert_eq!(
+            sale_event_kinds(&events, FACTORY, launch_subject(env.factory, env.pool)),
+            vec![SaleEventKindV1::AllocationReleased {
+                definition: *env.launch.value(),
+                recipient: *creator.value(),
+                amount: 200,
+                release: AllocationReleaseV1::AfterEnd
+            }]
+        );
+        assert!(sale_event_kinds(&events, LBP, pool_subject(env.pool)).is_empty());
+        assert!(!fixed_pool(&env.state, env.pool).closure_observed);
+        assert!(
+            env.execute_events(lbp_allocation_message(weighted, creator), 300_000)
+                .unwrap()
+                .is_empty()
+        );
+        let initial = fixed_pool(&env.state, env.pool);
+        let instruction = lbp_manual_message(weighted, creator);
+        let before = env.state.clone();
+        let nonce = env.state.get_account_by_id(creator).nonce;
+        let rejected = env.execute_events(instruction.clone(), 299_999);
+        assert!(
+            matches!(rejected, Err(lee::error::LeeError::OutOfValidityWindow)),
+            "{rejected:?}"
+        );
+        assert!(env.state == before);
+        assert_eq!(env.state.get_account_by_id(creator).nonce, nonce);
+        let events = env.execute_events(instruction, 300_000).unwrap();
+        assert_lbp_settlement_events(&events, env.pool, &initial, creator, NEXT_TREASURY);
+        assert!(sale_events(&events, FACTORY, launch_subject(env.factory, env.pool)).is_empty());
+        assert!(fixed_pool(&env.state, env.pool).closure_observed);
+        assert!(
+            env.execute_events(lbp_manual_message(weighted, creator), 300_000)
+                .unwrap()
+                .is_empty()
+        );
     }
 }
 
@@ -507,7 +474,7 @@ fn signed_empty_manual_events_are_final_and_retries_do_not_repeat_effects() {
         let events = env
             .execute_events(lbp_manual_message(weighted, creator), 300_000)
             .unwrap();
-        assert_lbp_settlement_events(&events, env.pool, &initial, creator, NEXT_TREASURY, None);
+        assert_lbp_settlement_events(&events, env.pool, &initial, creator, NEXT_TREASURY);
         assert!(
             matches!(sale_event_kinds(&events, LBP, pool_subject(env.pool)).last(),
             Some(SaleEventKindV1::Settlement { step: SettlementStepV1::Completed, route: Some(SettlementRouteV1::Manual), effects }) if effects.is_empty())
@@ -519,12 +486,6 @@ fn signed_empty_manual_events_are_final_and_retries_do_not_repeat_effects() {
                 .is_empty()
         );
         assert_eq!(fixed_pool(&env.state, env.pool), settled);
-        reject_lbp_factory(
-            &mut env,
-            lbp_hook_message(creator),
-            300_000,
-            "HookNotConfigured",
-        );
     }
 }
 
@@ -575,7 +536,7 @@ fn signed_fixed_sellout_buy_is_the_only_closure_event_before_allocation_and_sett
     let events = env
         .execute_events(lbp_manual_message(false, creator), 300_000)
         .unwrap();
-    assert_lbp_settlement_events(&events, env.pool, &initial, creator, TREASURY, None);
+    assert_lbp_settlement_events(&events, env.pool, &initial, creator, TREASURY);
     assert!(
         !sale_event_kinds(&events, LBP, pool_subject(env.pool))
             .iter()
@@ -728,7 +689,7 @@ fn signed_scheduled_sellout_does_not_emit_early_closure() {
     let events = env
         .execute_events(lbp_manual_message(false, creator), 300_000)
         .unwrap();
-    assert_lbp_settlement_events(&events, env.pool, &initial, creator, TREASURY, None);
+    assert_lbp_settlement_events(&events, env.pool, &initial, creator, TREASURY);
     assert!(matches!(
         sale_event_kinds(&events, LBP, pool_subject(env.pool)).first(),
         Some(SaleEventKindV1::Closed {

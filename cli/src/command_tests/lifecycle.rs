@@ -25,7 +25,6 @@ use super::{
 use crate::args::Cli;
 
 mod creator_handover;
-mod graduation;
 mod pause;
 
 fn funded_lbp_sale(weighted: bool) -> (FixtureTransport, Actor, factory_core::LbpLaunchState) {
@@ -348,38 +347,6 @@ fn assert_ata_mentioned(transaction: &LeeTransaction, owner: AccountId, definiti
 }
 
 #[tokio::test]
-async fn withdraw_cannot_bypass_a_saved_adapter_with_zero_shares() {
-    let (curve_node, curve_factory, curve) = curve_graduation_fixture();
-    let (lbp_node, lbp_factory, mut lbp) = funded_lbp_sale(true);
-    lbp.graduation_hook = curve.graduation_hook;
-    lbp_node.save_live(lbp_factory, borsh::to_vec(&lbp).unwrap());
-    let pool = super::lbp_sale::funded_pool(lbp_factory, &lbp);
-    lbp_node.save_live(
-        Actor::new(lbp.pool_id, lbp.lbp_program_id),
-        borsh::to_vec(&pool).unwrap(),
-    );
-    for (node, factory, namespace) in [
-        (curve_node, curve_factory, curve.namespace),
-        (lbp_node, lbp_factory, lbp.namespace),
-    ] {
-        let (_home, path, wallet, creator) = test_wallet(&node);
-        let (code, result) = run_sale_command(
-            wallet,
-            factory,
-            namespace,
-            "withdraw",
-            &path,
-            &["--creator", &creator.to_string()],
-            &mut Vec::new(),
-        )
-        .await;
-        assert_eq!(code, 1, "{result}");
-        assert_eq!(result["error"]["category"], "factory_policy");
-        assert_eq!(node.sent_count(), 0);
-    }
-}
-
-#[tokio::test]
 async fn completed_lbp_withdrawal_checks_the_current_creator() {
     let (node, factory, mut launch) = funded_lbp_sale(false);
     launch.settlement_progress = lbp_core::SettlementProgress::ManualComplete;
@@ -441,20 +408,6 @@ fn save_namespace_config(
         ))
         .unwrap(),
     );
-}
-
-fn curve_graduation_fixture() -> (FixtureTransport, Actor, factory_core::FactoryState) {
-    let (mut node, [address, _]) = fee_collection_fixture();
-    let sale = curve_sale();
-    let factory = Actor::new(address, sale.factory_program_id);
-    let mut launch = curve_state(sale);
-    launch.creation_stage = CreationStage::Active;
-    launch.graduation_hook = Some(factory_core::GraduationHook {
-        program_id: id(22),
-        configuration: vec![],
-    });
-    node.save(factory, borsh::to_vec(&launch).unwrap());
-    (node, factory, launch)
 }
 
 fn test_wallet(

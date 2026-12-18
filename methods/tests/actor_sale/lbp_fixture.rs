@@ -41,8 +41,6 @@ pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, Acco
             },
             lbp_core::TradeMode::BuyOnly,
             0u16,
-            None::<Actor>,
-            factory_core::GraduationPolicy::default(),
             lbp_core::PoolMode::FixedPrice,
             true,
             false,
@@ -140,4 +138,58 @@ pub(super) fn weighted_state(buyer: AccountId) -> (V03State, AccountId) {
         token_holding(pool, COLLATERAL, 141),
     ]);
     (state, pool)
+}
+
+pub(super) fn lbp_launch(env: &FixedFactoryEnv) -> factory_core::LbpLaunchState {
+    factory_core::LbpLaunchState::decode(
+        env.state
+            .get_account_by_id(env.factory)
+            .data
+            .actor_state(FACTORY),
+    )
+    .unwrap()
+}
+
+pub(super) fn lbp_manual_message(weighted: bool, creator: AccountId) -> factory_core::Message {
+    if weighted {
+        factory_core::Message::WithdrawWeightedProceeds { creator }
+    } else {
+        factory_core::Message::WithdrawFactoryProceeds { creator, now: 300 }
+    }
+}
+
+pub(super) fn lbp_allocation_message(weighted: bool, creator: AccountId) -> factory_core::Message {
+    if weighted {
+        factory_core::Message::ClaimWeightedAllocation { creator }
+    } else {
+        factory_core::Message::ClaimCreatorAllocation { creator, now: 300 }
+    }
+}
+
+pub(super) fn lbp_manual_env(weighted: bool, buy: bool) -> FixedFactoryEnv {
+    if weighted {
+        let (state, factory, pool, launch, escrow, key, actors, salt) =
+            weighted_factory_env_with_buy(buy);
+        let creator = public_account_id(&key);
+        let (_, path) = allowlist_for(pool, creator);
+        FixedFactoryEnv {
+            state: clock_state(state, 300_000),
+            factory,
+            pool,
+            launch,
+            escrow,
+            key,
+            actors,
+            salt,
+            path,
+        }
+    } else {
+        let mut env =
+            fixed_factory_env(Some(300), factory_core::CreatorAllocationRelease::AfterEnd);
+        if buy {
+            env.buy(100, 156);
+        }
+        env.state = clock_state(env.state, 300_000);
+        env
+    }
 }

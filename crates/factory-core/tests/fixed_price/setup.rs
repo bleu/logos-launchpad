@@ -3,8 +3,8 @@ use curve_core::token_custody::{TOKEN_PROGRAM_ACCOUNT_ID, ata, ata_actor, holdin
 
 #[test]
 fn allocation_checks_creator_role_and_splits_the_exact_mint() {
-    let (_, mint, setup) = minted();
-    let mut input = setup.continuation(&mint, factory_core::FixedPriceCreationStage::Minted);
+    let (_, mint, setup) = deposited();
+    let mut input = setup.continuation(&mint, factory_core::FixedPriceCreationStage::Depositing);
     let mut response = handle(&input).unwrap();
     assert_eq!(
         response.sync_messages[0].to,
@@ -24,9 +24,8 @@ fn allocation_checks_creator_role_and_splits_the_exact_mint() {
     .unwrap();
     response = handle(&input).unwrap();
     for bytes in [
-        definition(state.name.clone(), state.total_supply),
+        definition("Launch".into(), state.deposit),
         holding(state.token_definition_id, 1000),
-        holding(state.token_definition_id, 0),
         holding(state.token_definition_id, 0),
         holding(state.token_definition_id, 0),
     ] {
@@ -66,11 +65,11 @@ fn allocation_checks_creator_role_and_splits_the_exact_mint() {
 
 #[test]
 fn pool_preparation_uses_saved_terms_and_separate_setup_stage() {
-    let (_, mint, setup) = minted();
+    let (_, mint, setup) = deposited();
     let (_, allocated) = continue_sale(
         &setup,
         &mint,
-        factory_core::FixedPriceCreationStage::Minted,
+        factory_core::FixedPriceCreationStage::Depositing,
         1000,
         0,
         0,
@@ -109,11 +108,11 @@ fn pool_preparation_uses_saved_terms_and_separate_setup_stage() {
 
 #[test]
 fn final_setup_funds_inventory_and_keeps_after_end_allocation_locked() {
-    let (_, mint, setup) = minted();
+    let (_, mint, setup) = deposited();
     let (_, allocated) = continue_sale(
         &setup,
         &mint,
-        factory_core::FixedPriceCreationStage::Minted,
+        factory_core::FixedPriceCreationStage::Depositing,
         1000,
         0,
         0,
@@ -188,7 +187,7 @@ fn final_setup_releases_after_setup_allocation_to_the_current_creator() {
     let (_, allocated) = continue_sale(
         &setup,
         &response,
-        factory_core::FixedPriceCreationStage::Minted,
+        factory_core::FixedPriceCreationStage::Depositing,
         1000,
         0,
         0,
@@ -260,7 +259,7 @@ fn setup_checks_optional_expiry_at_every_stage_and_callback() {
         let (_, allocated) = continue_sale(
             &setup,
             &mint,
-            factory_core::FixedPriceCreationStage::Minted,
+            factory_core::FixedPriceCreationStage::Depositing,
             1000,
             0,
             0,
@@ -332,7 +331,7 @@ fn setup_checks_optional_expiry_at_every_stage_and_callback() {
 
 #[test]
 fn fixed_price_state_read_returns_raw_state_only_from_the_canonical_sale_actor() {
-    let (mut input, mint, _) = minted();
+    let (mut input, mint, _) = deposited();
     input.pre_state = mint.post_state.unwrap();
     input.from = Some(Actor::new(id(90), id(91)));
     input.message = borsh::to_vec(&Message::ReadState).unwrap();
@@ -347,12 +346,12 @@ fn fixed_price_state_read_returns_raw_state_only_from_the_canonical_sale_actor()
 
 #[test]
 fn continuation_rejects_forged_creator_role_proofs_and_stale_stage_requests() {
-    use factory_core::FixedPriceCreationStage::{Allocated, Minted};
-    let (_, mint, setup) = minted();
+    use factory_core::FixedPriceCreationStage::{Allocated, Depositing};
+    let (_, mint, setup) = deposited();
     setup.assert_rejects_external_continuation(&mint);
     let stale = setup.continuation(&mint, Allocated);
     assert!(matches!(handle(&stale), Err(Error::StaleStage)));
-    let mut input = setup.continuation(&mint, Minted);
+    let mut input = setup.continuation(&mint, Depositing);
     let response = handle(&input).unwrap();
     let state =
         factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
@@ -386,10 +385,11 @@ fn continuation_rejects_forged_creator_role_proofs_and_stale_stage_requests() {
 }
 
 #[test]
-fn allocation_rejects_changed_definition_or_credited_setup_balances() {
-    for case in 0..6 {
-        let (_, mint, setup) = minted();
-        let mut input = setup.continuation(&mint, factory_core::FixedPriceCreationStage::Minted);
+fn allocation_rejects_short_supply_or_incorrect_setup_balances() {
+    for case in 0..5 {
+        let (_, mint, setup) = deposited();
+        let mut input =
+            setup.continuation(&mint, factory_core::FixedPriceCreationStage::Depositing);
         let response = handle(&input).unwrap();
         let state =
             factory_core::FixedPriceLaunchState::decode(response.post_state.as_ref().unwrap())
@@ -407,26 +407,29 @@ fn allocation_rejects_changed_definition_or_credited_setup_balances() {
         let mut response = handle(&input).unwrap();
         use curve_core::token_custody::token::{TokenDefinition, TokenState};
         let definition = TokenState::Definition(TokenDefinition {
-            name: state.name.clone(),
-            total_supply: if case == 0 { 1001 } else { 1000 },
-            authority: (case == 1).then(|| id(99)),
+            name: "Launch".into(),
+            total_supply: if case == 0 { 999 } else { 1000 },
+            authority: None,
         });
         for (index, bytes) in [
             definition.encode(),
             holding(
                 state.token_definition_id,
-                if case == 2 { 999 } else { 1000 },
+                match case {
+                    1 => 1001,
+                    2 => 999,
+                    _ => 1000,
+                },
             ),
             holding(state.token_definition_id, if case == 3 { 1 } else { 0 }),
             holding(state.token_definition_id, if case == 4 { 1 } else { 0 }),
-            holding(state.token_definition_id, if case == 5 { 1 } else { 0 }),
         ]
         .into_iter()
         .enumerate()
         {
             input = reply(&input, &response, bytes);
             let result = handle(&input);
-            if index == 4 {
+            if index == 3 {
                 assert!(result.is_err(), "case {case}");
                 break;
             }

@@ -28,8 +28,8 @@ use super::{Fixture, actor_state, balance, check_receipt, required};
 use crate::launchpad;
 
 const INVENTORY: u128 = 800;
-const GRADUATION_RESERVE: u128 = 30;
 const CREATOR_ALLOCATION: u128 = 50;
+const DEPOSIT: u128 = INVENTORY + CREATOR_ALLOCATION;
 const WEIGHTED_SEED: u128 = 1_000;
 
 pub(super) struct Journey {
@@ -148,6 +148,126 @@ impl Journey {
         Ok(result)
     }
 
+    pub(super) async fn check_shared_token_sales(&self) -> Result<()> {
+        let token = self.create_token(8, 2 * DEPOSIT).await?;
+        let creator = self.fixture.creator;
+        let curve = self
+            .deposit_sale(Engine::Curve, 8, None, false, token)
+            .await?;
+        assert_eq!(self.holding(creator, token).await?, DEPOSIT);
+        self.check_short_deposit(token).await?;
+        assert_eq!(self.holding(creator, token).await?, DEPOSIT);
+        let fixed = self
+            .deposit_sale(Engine::FixedPrice, 9, None, false, token)
+            .await?;
+        assert_ne!(curve.pool, fixed.pool);
+        assert_eq!(self.holding(creator, token).await?, 0);
+        self.trade(&curve, Trade::BuyTokens, 100).await?;
+        assert_eq!(self.holding(fixed.pool, token).await?, INVENTORY);
+        self.trade(&fixed, Trade::BuyTokens, 40).await?;
+        self.trade(&curve, Trade::SellTokens, 20).await?;
+        assert_eq!(self.holding(fixed.pool, token).await?, INVENTORY - 40);
+        Ok(())
+    }
+
+    async fn check_short_deposit(&self, token: AccountId) -> Result<()> {
+        let namespace = self.fixture.payer;
+        let factory = self.factory.parse()?;
+        let lbp = self.lbp.parse()?;
+        let salt = [9; 32];
+        let launch = factory_core::compute_factory_pda(namespace, factory, salt);
+        let pool =
+            lbp_core::compute_pool_pda(namespace, lbp, token, self.fixture.collateral, launch);
+        let output = crate::launchpad_command()
+            .args([
+                "--namespace",
+                &namespace.to_string(),
+                "create-sale",
+                "--engine",
+                "fixed-price",
+                "--trade-mode",
+                "buy-and-sell",
+                "--launch-salt",
+                &hex::encode(salt),
+                "--creator",
+                &self.fixture.creator.to_string(),
+                "--factory-program-account",
+                &self.factory,
+                "--factory-program-path",
+                &self.factory_elf,
+                "--engine-program-account",
+                &self.lbp,
+                "--namespace-program-account",
+                &self.curve,
+                "--token-definition",
+                &token.to_string(),
+                "--collateral-definition",
+                &self.fixture.collateral.to_string(),
+                "--uri",
+                "ipfs://local-sale",
+                "--sale-reserve",
+                &(INVENTORY + 1).to_string(),
+                "--creator-allocation",
+                &CREATOR_ALLOCATION.to_string(),
+                "--start-now",
+                &self.now().await?.to_string(),
+                "--price-collateral-units",
+                "2",
+                "--price-token-units",
+                "1",
+            ])
+            .output()?;
+        assert_eq!(output.status.code(), Some(1));
+        let failure: Value = serde_json::from_slice(&output.stdout)?;
+        match text(&failure["status"])? {
+            "rejected" => assert_eq!(failure["submission"], "not_sent"),
+            "reverted" => {
+                let mut hash = [0; 32];
+                hex::decode_to_slice(text(&failure["transaction_hash"])?, &mut hash)?;
+                check_receipt(&self.wallet, HashType(hash), false).await?;
+            }
+            _ => return Err(eyre!("unexpected short deposit result: {failure}")),
+        }
+        for actor in [Actor::new(launch, factory), Actor::new(pool, lbp)] {
+            assert!(actor_state(self.wallet.client(), actor).await?.is_empty());
+        }
+        assert_eq!(self.holding(pool, token).await?, 0);
+        Ok(())
+    }
+
+    async fn create_token(&self, salt_byte: u8, supply: u128) -> Result<AccountId> {
+        let creator = self.fixture.creator;
+        let result = self
+            .write(
+                "create-token",
+                &[
+                    "--creator",
+                    &creator.to_string(),
+                    "--factory-program-account",
+                    &self.factory,
+                    "--factory-program-path",
+                    &self.factory_elf,
+                    "--name",
+                    "Local token",
+                    "--token-salt",
+                    &hex::encode([salt_byte; 32]),
+                    "--total-supply",
+                    &supply.to_string(),
+                ],
+            )
+            .await?;
+        assert_eq!(
+            result["executed_transaction_hashes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        let token = text(&result["token_definition"])?.parse()?;
+        assert_eq!(self.holding(creator, token).await?, supply);
+        Ok(token)
+    }
+
     pub(super) async fn create(&self, engine: Engine, end: u64) -> Result<Sale> {
         let salt_byte = match engine {
             Engine::Curve => 1,
@@ -168,6 +288,21 @@ impl Journey {
         end: Option<u64>,
         allowlisted: bool,
     ) -> Result<Sale> {
+        let token = self.create_token(salt_byte, DEPOSIT).await?;
+        self.deposit_sale(engine, salt_byte, end, allowlisted, token)
+            .await
+    }
+
+    async fn deposit_sale(
+        &self,
+        engine: Engine,
+        salt_byte: u8,
+        end: Option<u64>,
+        allowlisted: bool,
+        token: AccountId,
+    ) -> Result<Sale> {
+        let definition = token.to_string();
+        let before = self.holding(self.fixture.creator, token).await?;
         let (name, stage, program) = match engine {
             Engine::Curve => ("bonding-curve", "active", &self.curve),
             Engine::FixedPrice => ("fixed-price", "complete", &self.lbp),
@@ -177,7 +312,6 @@ impl Journey {
         let creator = self.fixture.creator.to_string();
         let collateral = self.fixture.collateral.to_string();
         let inventory = INVENTORY.to_string();
-        let reserve = GRADUATION_RESERVE.to_string();
         let allocation = CREATOR_ALLOCATION.to_string();
         let end_arg = end.map(|second| second.to_string());
         let now = self.now().await?;
@@ -197,6 +331,8 @@ impl Journey {
             &self.factory,
             "--engine-program-account",
             program,
+            "--token-definition",
+            &definition,
             "--collateral-definition",
             &collateral,
         ];
@@ -214,14 +350,10 @@ impl Journey {
             &creator,
             "--factory-program-path",
             &self.factory_elf,
-            "--name",
-            "Local sale",
             "--uri",
             "ipfs://local-sale",
             "--sale-reserve",
             &inventory,
-            "--graduation-reserve",
-            &reserve,
             "--creator-allocation",
             &allocation,
         ]);
@@ -274,6 +406,17 @@ impl Journey {
             Engine::Weighted => 0..=start,
         };
         let created = self.write_during("create-sale", &args, window).await?;
+        assert_eq!(
+            created["executed_transaction_hashes"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            self.holding(self.fixture.creator, token).await?,
+            before - DEPOSIT
+        );
         assert_eq!(created["funded"], true);
         assert_eq!(created["setup_stage"], stage);
         let pool: AccountId = text(&created["pool"])?.parse()?;
@@ -289,12 +432,15 @@ impl Journey {
             self.fixture.collateral.to_string()
         );
         assert_eq!(number(&terms["sale_inventory"])?, INVENTORY);
-        assert_eq!(number(&terms["graduation_reserve"])?, GRADUATION_RESERVE);
         assert_eq!(number(&terms["creator_allocation"])?, CREATOR_ALLOCATION);
+        assert_eq!(terms["token_definition"], definition);
+        assert_eq!(number(&terms["deposit"])?, DEPOSIT);
         assert_eq!(
             number(&terms["total_supply"])?,
-            INVENTORY + GRADUATION_RESERVE + CREATOR_ALLOCATION
+            number(&terms["current_total_supply"])?
         );
+        assert_eq!(terms.get("mint_authority"), Some(&Value::Null));
+        assert_eq!(terms.get("current_mint_authority"), Some(&Value::Null));
         assert_eq!(terms["end_timestamp"], serde_json::json!(end));
         assert_eq!(terms["trade_mode"], "buy-and-sell");
         if allowlisted {
@@ -320,7 +466,6 @@ impl Journey {
             }
         }
         let launch = text(&terms["factory"])?.parse()?;
-        let token = text(&terms["token_definition"])?.parse()?;
         assert_eq!(self.holding(pool, token).await?, INVENTORY);
         assert_eq!(self.holding(pool, self.fixture.collateral).await?, seed);
         assert_eq!(
@@ -573,7 +718,7 @@ impl Journey {
         assert_eq!(self.holding(sale.pool, collateral).await?, 0);
         assert_eq!(
             self.holding(creator, sale.token).await?,
-            creator_tokens + unsold + GRADUATION_RESERVE
+            creator_tokens + unsold
         );
         assert_eq!(
             self.holding(creator, collateral).await?,
@@ -592,7 +737,7 @@ impl Journey {
         assert_eq!(claimed[claim_field], true);
         assert_eq!(
             self.holding(creator, sale.token).await?,
-            creator_tokens + unsold + GRADUATION_RESERVE + CREATOR_ALLOCATION
+            creator_tokens + unsold + CREATOR_ALLOCATION
         );
         Ok(())
     }

@@ -1,7 +1,5 @@
 use curve_core::{compute_config_pda, token_custody};
-use factory_core::{
-    Message as FactoryInstruction, compute_definition_pda, compute_escrow_pda, compute_factory_pda,
-};
+use factory_core::{Message as FactoryInstruction, compute_escrow_pda, compute_factory_pda};
 use lee::AccountId;
 use lee_core::account::Actor;
 
@@ -54,8 +52,7 @@ pub(super) fn validate_lbp_pool_binding(sale: LbpSale, pool: &lbp_core::PoolAcco
 
 pub(super) fn lbp_addresses(sale: LbpSale) -> FactoryPoolAddresses {
     let factory = compute_factory_pda(sale.namespace, sale.factory_program_id, sale.launch_salt);
-    let token_definition =
-        compute_definition_pda(sale.namespace, sale.factory_program_id, sale.launch_salt);
+    let token_definition = sale.token_definition;
     FactoryPoolAddresses {
         factory,
         token_definition,
@@ -104,7 +101,6 @@ pub(super) fn lbp_setup_invocation(
             compute_config_pda(sale.namespace, sale.namespace_program_id),
             sale.namespace_program_id,
         ),
-        token_custody::token_actor(mint),
         token_custody::token_actor(a.token_definition),
         token_custody::token_actor(sale.collateral_definition),
         token_custody::ata_actor(token_custody::ATA_PROGRAM_ACCOUNT_ID),
@@ -124,7 +120,6 @@ pub(super) fn lbp_setup_invocation(
     for seed in [
         factory_core::compute_factory_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_creator_role_seed(sale.namespace, sale.launch_salt),
-        factory_core::compute_definition_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_mint_seed(sale.namespace, sale.launch_salt),
         factory_core::compute_escrow_seed(sale.namespace, sale.launch_salt),
     ] {
@@ -195,6 +190,7 @@ pub(super) fn fixed_price_sale(
         factory_program_id,
         lbp_program_id: inputs.lbp_program_id,
         launch_salt: inputs.launch_salt,
+        token_definition: inputs.token_definition_id,
         collateral_definition: inputs.collateral_definition_id,
     }
 }
@@ -207,7 +203,10 @@ pub fn build_create_fixed_price_invocation(
     lbp_setup_invocation(
         sale,
         inputs.creator,
-        vec![authority_actor(inputs.creator)],
+        vec![
+            authority_actor(inputs.creator),
+            token_custody::ata_actor(inputs.creator),
+        ],
         FactoryInstruction::CreateFixedPriceLbp { inputs },
     )
 }
@@ -219,6 +218,7 @@ pub(super) fn weighted_sale(factory_program_id: AccountId, inputs: &WeightedInpu
         factory_program_id,
         lbp_program_id: inputs.lbp_program_id,
         launch_salt: inputs.launch_salt,
+        token_definition: inputs.token_definition_id,
         collateral_definition: inputs.collateral_definition_id,
     }
 }

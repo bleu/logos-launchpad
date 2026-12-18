@@ -51,7 +51,7 @@ fn weighted_controls_bind_initial_policies_through_setup() {
 
 #[test]
 fn early_close_checks_the_sale_creator_before_pool_forwarding() {
-    let (input, response, _) = minted(CreatorAllocationRelease::AfterEnd);
+    let (input, response, _) = deposited(CreatorAllocationRelease::AfterEnd);
     let mut state = LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = LbpCreationStage::Complete;
     state.early_close_policy = EarlyClosePolicy::CreatorControlled;
@@ -64,7 +64,7 @@ fn early_close_checks_the_sale_creator_before_pool_forwarding() {
 
 #[test]
 fn both_weighted_pause_commands_require_the_current_emergency_authority() {
-    let (mut input, response, _) = minted(CreatorAllocationRelease::AfterEnd);
+    let (mut input, response, _) = deposited(CreatorAllocationRelease::AfterEnd);
     let mut state = LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = LbpCreationStage::Complete;
     input.pre_state = borsh::to_vec(&state).unwrap().into();

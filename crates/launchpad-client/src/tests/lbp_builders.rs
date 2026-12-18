@@ -39,11 +39,7 @@ fn fixed_price_exact_input_builder_keeps_membership_and_trader_authority() {
         selected.factory_program_id,
         selected.launch_salt,
     );
-    let definition = factory_core::compute_definition_pda(
-        selected.namespace,
-        selected.factory_program_id,
-        selected.launch_salt,
-    );
+    let definition = selected.token_definition;
     let pool = lbp_core::compute_pool_pda(
         selected.namespace,
         selected.lbp_program_id,
@@ -147,10 +143,10 @@ fn fixed_price_creation_builder_preserves_policy_and_admits_setup_accounts() {
     assert_eq!(call.fee_payer, None);
     assert_eq!(
         call.signer_grants(),
-        [Actor::new(
-            inputs.creator,
-            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
-        )]
+        [
+            Actor::new(inputs.creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            ata_actor(inputs.creator)
+        ]
     );
     assert_eq!(
         call.destination,

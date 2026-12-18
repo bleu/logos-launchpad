@@ -31,8 +31,6 @@ pub(super) fn prepare_from(factory_program: AccountId) -> ReceiveInput {
         ending_policy: lbp_core::EndingPolicy::Either,
         trade_mode: lbp_core::TradeMode::BuyOnly,
         sell_fee_bps: 0,
-        graduation_adapter: None,
-        graduation_policy: sale_policy::GraduationPolicy::default(),
         namespace: id(40),
         namespace_program_id: id(6),
         factory_program_id: factory_program,

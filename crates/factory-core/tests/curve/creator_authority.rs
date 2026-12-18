@@ -1,8 +1,8 @@
 use super::*;
 
 #[test]
-fn curve_creation_bootstraps_a_transfer_only_creator_role_with_the_mint() {
-    let (_, response, _) = minted();
+fn curve_creation_bootstraps_a_transfer_only_creator_role_with_the_deposit() {
+    let (_, response, _) = deposited();
     assert_eq!(response.validity.timestamps.start(), None);
     assert_eq!(response.validity.timestamps.end(), Some(400_000));
     let call = response
@@ -16,55 +16,20 @@ fn curve_creation_bootstraps_a_transfer_only_creator_role_with_the_mint() {
     );
     assert_eq!(call.pda_seeds.len(), 1);
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
-    assert_eq!(state.total_supply, 900);
+    assert_eq!(state.deposit, 900);
     assert_eq!(state.uri, "uri");
-    let raw = compute_mint_pda(id(40), id(7), [3; 32]);
-    let call = response
-        .sync_messages
-        .iter()
-        .find(|m| m.to == token_actor(state.token_definition_id))
-        .unwrap();
-    assert_eq!(
-        borsh::from_slice::<token::Message>(&call.message).unwrap(),
-        token::Message::NewDefinition {
-            name: "Launch".into(),
-            total_supply: 900,
-            mint_authority: None,
-            holding: raw,
-        }
-    );
-    assert_eq!(call.grants, [token_actor(raw)].into());
-    assert_eq!(
-        call.pda_seeds,
-        [compute_definition_seed(id(40), [3; 32])].into()
-    );
-    let [create, drain] = &response.sync_messages[3..5] else {
-        unreachable!()
-    };
-    assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
-    assert_eq!(
-        borsh::from_slice::<ata::Message>(&create.message).unwrap(),
-        ata::Message::Create {
-            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
-            owner: raw,
-            definition: state.token_definition_id
-        },
-    );
-    assert_eq!(drain.to, token_actor(raw));
-    assert_eq!(drain.pda_seeds, [compute_mint_seed(id(40), [3; 32])].into());
-    assert_eq!(
-        borsh::from_slice::<token::Message>(&drain.message).unwrap(),
-        token::Message::Transfer {
-            to: holding_address(raw, state.token_definition_id),
-            amount: 900
-        },
+    assert!(
+        !response
+            .sync_messages
+            .iter()
+            .any(|call| call.to == token_actor(state.token_definition_id))
     );
 }
 
 #[test]
 fn curve_rejects_a_creator_role_from_another_namespace() {
-    let (_, response, setup) = minted();
-    let mut input = setup.continuation(&response, LbpCreationStage::Minted);
+    let (_, response, setup) = deposited();
+    let mut input = setup.continuation(&response, LbpCreationStage::Depositing);
     let mut state = FactoryState::decode(&input.pre_state).unwrap();
     state.creator_role_id = compute_curve_creator_role_pda(id(41), id(7), [3; 32]);
     input.pre_state = borsh::to_vec(&state).unwrap().into();
@@ -73,9 +38,9 @@ fn curve_rejects_a_creator_role_from_another_namespace() {
 
 #[test]
 fn continuation_checks_the_creator_before_any_custody_call() {
-    let (_, response, setup) = minted();
+    let (_, response, setup) = deposited();
     setup.assert_rejects_external_continuation(&response);
-    let input = setup.continuation(&response, LbpCreationStage::Minted);
+    let input = setup.continuation(&response, LbpCreationStage::Depositing);
     let state = FactoryState::decode(&input.pre_state).unwrap();
     let response = handle(&input).unwrap();
     assert_eq!(response.sync_messages.len(), 1);
@@ -145,10 +110,10 @@ fn role_route(
 
 #[test]
 fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
-    let (input, minted, _) = minted();
-    let original = FactoryState::decode(minted.post_state.as_ref().unwrap()).unwrap();
+    let (input, deposited, _) = deposited();
+    let original = FactoryState::decode(deposited.post_state.as_ref().unwrap()).unwrap();
     let role = Actor::new(original.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID);
-    let bootstrap = minted
+    let bootstrap = deposited
         .sync_messages
         .iter()
         .find(|call| call.to == role)
@@ -256,7 +221,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
             (
                 current.sale_reserve,
                 current.creator_allocation,
-                current.total_supply
+                current.deposit
             ),
             (800, 100, 900)
         );
@@ -359,7 +324,7 @@ fn creator_transfer_requires_consent_and_moves_all_remaining_factory_rights() {
 
 #[test]
 fn creator_callbacks_reject_wrong_program_role_and_holder() {
-    let (input, minted, setup) = minted();
+    let (input, deposited, setup) = deposited();
     for command in [
         Message::CloseSale { creator: id(42) },
         Message::ContinueCreation {
@@ -375,9 +340,9 @@ fn creator_callbacks_reject_wrong_program_role_and_holder() {
             now: 400,
         },
     ] {
-        let mut state = FactoryState::decode(minted.post_state.as_ref().unwrap()).unwrap();
+        let mut state = FactoryState::decode(deposited.post_state.as_ref().unwrap()).unwrap();
         let request = if matches!(command, Message::ContinueCreation { .. }) {
-            setup.continuation(&minted, LbpCreationStage::Minted)
+            setup.continuation(&deposited, LbpCreationStage::Depositing)
         } else {
             let mut request = input.clone();
             state.creation_stage = CreationStage::Active;

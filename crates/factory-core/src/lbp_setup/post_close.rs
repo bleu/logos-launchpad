@@ -1,10 +1,5 @@
-//! LBP controls, creator allocation, manual settlement and graduation.
+//! LBP controls, creator allocation and manual settlement.
 use super::*;
-use curve_core::token_custody::{holding_address, token_actor};
-
-fn fungible_holding_actor(owner: AccountId, definition: AccountId) -> Actor {
-    token_actor(holding_address(owner, definition))
-}
 
 pub(crate) fn begin_payout(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
     let mut state = LbpLaunchState::decode(&input.pre_state)?;
@@ -50,15 +45,6 @@ pub(crate) fn begin_payout(input: &ReceiveInput, command: Message) -> Result<Res
         | Message::ClaimWeightedAllocation { creator } => creator,
         _ => return Err(Error::InvalidMessage),
     };
-    if matches!(
-        command,
-        Message::WithdrawFactoryProceeds { .. } | Message::WithdrawWeightedProceeds { .. }
-    ) {
-        state
-            .graduation_policy
-            .validate_route(SettlementRoute::Manual, state.graduation_hook.is_some())
-            .map_err(|_| Error::InvalidTerms)?;
-    }
     let mut reads = vec![];
     if matches!(
         command,
@@ -173,26 +159,6 @@ pub(super) fn finish_allocation(
     ))
 }
 
-pub(super) fn after_graduation_pool_read(
-    input: &ReceiveInput,
-    mut state: LbpLaunchState,
-    pending: Pending,
-) -> Result<Response, Error> {
-    let pool =
-        lbp_core::PoolAccount::decode(&pending.values[0]).map_err(|_| Error::InvalidState)?;
-    state.validate_settlement_pool(input.receiver, &pool)?;
-    state
-        .settlement_progress
-        .ensure_available(SettlementRoute::Graduation)?;
-    let expiry = pool.close_time_bound().map_err(|error| match error {
-        lbp_core::Error::NotClosed => Error::NotClosed,
-        _ => Error::InvalidTerms,
-    })?;
-    state.pending = Some(pending);
-    curve_core::with_time_bounds(state.next(), expiry, None).map_err(|_| Error::InvalidTerms)
-}
-
-// Dynamic pricing collateral does not change the saved allocation terms.
 fn payout_mode_matches(saved: LbpSetupMode, pool: lbp_core::PoolMode) -> bool {
     match (saved, pool) {
         (LbpSetupMode::FixedPrice, lbp_core::PoolMode::FixedPrice) => true,
@@ -214,16 +180,12 @@ fn payout_mode_matches(saved: LbpSetupMode, pool: lbp_core::PoolMode) -> bool {
 }
 
 impl LbpLaunchState {
-    pub(in crate::lbp_setup) fn validate_factory(&self, factory: Actor) -> Result<(), Error> {
+    pub fn validate_factory(&self, factory: Actor) -> Result<(), Error> {
         self.validate_terms()?;
         if factory.account_id
             != compute_factory_pda(self.namespace, factory.program_account_id, self.launch_salt)
-            || self.token_definition_id
-                != compute_definition_pda(
-                    self.namespace,
-                    factory.program_account_id,
-                    self.launch_salt,
-                )
+            || self.token_definition_id == AccountId::default()
+            || self.token_definition_id == self.collateral_definition_id
             || self.creator_role_id
                 != compute_creator_role_pda(
                     self.namespace,
@@ -264,9 +226,7 @@ impl LbpLaunchState {
         pool: &lbp_core::PoolAccount,
     ) -> Result<(), Error> {
         self.validate_factory(factory)?;
-        if pool.graduation_policy != self.graduation_policy
-            || pool.graduation_adapter != self.adapter(factory)
-            || pool.ending_policy != self.ending_policy
+        if pool.ending_policy != self.ending_policy
             || pool.trade_mode != self.trade_mode
             || pool.block_allocation.limit != self.per_block_token_limit
             || pool.sell_fee_bps != self.sell_fee_bps
@@ -298,189 +258,6 @@ impl LbpLaunchState {
         }
         Ok(())
     }
-
-    fn expected_receipt(
-        &self,
-        factory: Actor,
-        pool: &lbp_core::PoolAccount,
-        route: SettlementRoute,
-        creator: AccountId,
-    ) -> Result<SettlementReceipt, Error> {
-        self.validate_settlement_pool(factory, pool)?;
-        if creator == AccountId::default() {
-            return Err(Error::Unauthorized);
-        }
-        let eligible = SettlementAmounts {
-            launch_tokens: pool.remaining_inventory,
-            collateral: pool.recorded_collateral,
-        };
-        let payouts = self
-            .graduation_policy
-            .payouts(eligible, route, self.graduation_hook.is_some())
-            .map_err(|_| Error::InvalidTerms)?;
-        let mut progress = self.settlement_progress;
-        match route {
-            SettlementRoute::Manual => {
-                progress.record_manual_payout(eligible)?;
-                progress.finish_manual()?;
-            }
-            SettlementRoute::Graduation => progress.finish_graduation()?,
-        }
-        Ok(SettlementReceipt {
-            factory,
-            pool: Actor::new(self.pool_id, self.lbp_program_id),
-            route,
-            creator,
-            adapter: if route == SettlementRoute::Graduation {
-                self.adapter(factory)
-            } else {
-                None
-            },
-            eligible,
-            payouts,
-            progress,
-        })
-    }
-
-    fn start_pool_settlement(
-        &mut self,
-        factory: Actor,
-        pool: &lbp_core::PoolAccount,
-        route: SettlementRoute,
-        creator: AccountId,
-    ) -> Result<Response, Error> {
-        let receipt = self.expected_receipt(factory, pool, route, creator)?;
-        self.settlement_pending = Some(LbpSettlementPhase::PoolApplied {
-            receipt: receipt.clone(),
-        });
-        let response = self.response().send_sync(
-            receipt.pool,
-            &lbp_core::Message::Settle {
-                route,
-                creator,
-                adapter: receipt.adapter,
-            },
-        );
-        curve_core::with_time_bounds(
-            response,
-            pool.close_time_bound().map_err(|e| match e {
-                lbp_core::Error::NotClosed => Error::NotClosed,
-                _ => Error::InvalidTerms,
-            })?,
-            None,
-        )
-        .map_err(|_| Error::InvalidTerms)
-    }
-
-    fn graduation_request(
-        &self,
-        factory: Actor,
-        receipt: &SettlementReceipt,
-    ) -> Result<GraduationRequest, Error> {
-        if receipt.route != SettlementRoute::Graduation
-            || receipt.factory != factory
-            || receipt.pool != Actor::new(self.pool_id, self.lbp_program_id)
-            || receipt.adapter != self.adapter(factory)
-        {
-            return Err(Error::InvalidState);
-        }
-        let hook = self
-            .graduation_hook
-            .as_ref()
-            .ok_or(Error::HookNotConfigured)?;
-        let intent = match self.mode {
-            LbpSetupMode::FixedPrice => GraduationIntent::FixedPrice {
-                launch_tokens: receipt
-                    .payouts
-                    .adapter
-                    .launch_tokens
-                    .checked_add(self.graduation_reserve)
-                    .ok_or(Error::Overflow)?,
-                collateral: receipt.payouts.adapter.collateral,
-            },
-            LbpSetupMode::Weighted { .. } => GraduationIntent::Weighted {
-                launch_tokens: receipt
-                    .payouts
-                    .adapter
-                    .launch_tokens
-                    .checked_add(self.graduation_reserve)
-                    .ok_or(Error::Overflow)?,
-                collateral: receipt.payouts.adapter.collateral,
-            },
-        };
-        Ok(GraduationRequest {
-            factory_program_id: factory.program_account_id,
-            namespace: self.namespace,
-            launch_salt: self.launch_salt,
-            token_definition_id: self.token_definition_id,
-            collateral_definition_id: self.collateral_definition_id,
-            intent,
-            reserve_tokens: self.graduation_reserve,
-            unsold_tokens: receipt.payouts.adapter.launch_tokens,
-            configuration: hook.configuration.clone(),
-        })
-    }
-}
-
-pub(crate) fn begin_hook(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
-    let mut state = LbpLaunchState::decode(&input.pre_state)?;
-    state.validate_factory(input.receiver)?;
-    if state.creation_stage != LbpCreationStage::Complete {
-        return Err(Error::CreationPending);
-    }
-    let adapter = state
-        .adapter(input.receiver)
-        .ok_or(Error::HookNotConfigured)?;
-    state
-        .settlement_progress
-        .ensure_available(SettlementRoute::Graduation)?;
-    let Message::ExecuteGraduationHook {
-        creator_hint: Some(creator_hint),
-    } = command
-    else {
-        return Err(Error::InvalidTerms);
-    };
-    if creator_hint == AccountId::default() {
-        return Err(Error::InvalidTerms);
-    }
-    validate_adapter_custody(&state, input.receiver, adapter)?;
-    state.pending = Some(Pending {
-        command,
-        proof: false,
-        reads: vec![
-            Read::new(
-                Actor::new(state.pool_id, state.lbp_program_id),
-                &lbp_core::Message::ReadState,
-            ),
-            Read::new(adapter, &AdapterMessage::ReadState),
-        ],
-        values: vec![],
-    });
-    Ok(state.next())
-}
-
-fn validate_adapter_custody(
-    state: &LbpLaunchState,
-    factory: Actor,
-    adapter: Actor,
-) -> Result<(), Error> {
-    if adapter.program_account_id == AccountId::default()
-        || adapter.account_id == factory.account_id
-        || adapter.account_id == state.pool_id
-        || adapter.account_id == state.creator_escrow_id
-        || adapter.account_id == state.token_definition_id
-        || adapter.account_id == state.collateral_definition_id
-        || adapter.account_id == state.creator_role_id
-        || adapter.account_id
-            == compute_mint_pda(
-                state.namespace,
-                factory.program_account_id,
-                state.launch_salt,
-            )
-    {
-        return Err(Error::InvalidCustody);
-    }
-    Ok(())
 }
 
 pub(super) fn settlement_ready(
@@ -495,63 +272,36 @@ pub(super) fn settlement_ready(
         lbp_core::Error::NotClosed => Error::NotClosed,
         _ => Error::InvalidTerms,
     })?;
-    match pending.command {
+    let creator = match pending.command {
         Message::WithdrawFactoryProceeds { creator, .. }
-        | Message::WithdrawWeightedProceeds { creator } => {
-            state
-                .graduation_policy
-                .validate_route(SettlementRoute::Manual, state.graduation_hook.is_some())
-                .map_err(|_| Error::InvalidTerms)?;
-            if state.settlement_progress.is_complete() {
-                return curve_core::with_time_bounds(state.response(), expiry, None)
-                    .map_err(|_| Error::InvalidTerms);
-            }
-            state.start_pool_settlement(input.receiver, &pool, SettlementRoute::Manual, creator)
-        }
-        Message::ExecuteGraduationHook {
-            creator_hint: Some(creator_hint),
-        } => {
-            state
-                .settlement_progress
-                .ensure_available(SettlementRoute::Graduation)?;
-            let adapter_actor = state
-                .adapter(input.receiver)
-                .ok_or(Error::HookNotConfigured)?;
-            validate_adapter_custody(&state, input.receiver, adapter_actor)?;
-            let adapter = AdapterState::decode(&pending.values[1])?;
-            if adapter.factory != input.receiver || adapter.receipt.is_some() {
-                return Err(Error::InvalidCustody);
-            }
-            let kind = match state.mode {
-                LbpSetupMode::FixedPrice => GraduationIntentKind::FixedPrice,
-                LbpSetupMode::Weighted { .. } => GraduationIntentKind::Weighted,
-            };
-            if adapter.accepted_intent != kind {
-                return Err(Error::AdapterIntentMismatch);
-            }
-            state.settlement_pending = Some(LbpSettlementPhase::AdapterHoldings {
-                pool,
-                creator_hint,
-                step: 0,
-            });
-            let response = state
-                .response()
-                .send(create_holding(
-                    adapter_actor.account_id,
-                    state.token_definition_id,
-                ))
-                .send(create_holding(
-                    adapter_actor.account_id,
-                    state.collateral_definition_id,
-                ))
-                .send_sync(
-                    fungible_holding_actor(adapter_actor.account_id, state.token_definition_id),
-                    &fungible::Message::ReadState,
-                );
-            curve_core::with_time_bounds(response, expiry, None).map_err(|_| Error::InvalidTerms)
-        }
-        _ => Err(Error::InvalidState),
+        | Message::WithdrawWeightedProceeds { creator } => creator,
+        _ => return Err(Error::InvalidMessage),
+    };
+    if state.settlement_progress.is_complete() {
+        return curve_core::with_time_bounds(state.response(), expiry, None)
+            .map_err(|_| Error::InvalidTerms);
     }
+    if creator == AccountId::default() {
+        return Err(Error::Unauthorized);
+    }
+    let mut progress = state.settlement_progress;
+    progress.finish_manual()?;
+    let pool_actor = Actor::new(state.pool_id, state.lbp_program_id);
+    let receipt = SettlementReceipt {
+        factory: input.receiver,
+        pool: pool_actor,
+        creator,
+        eligible: SettlementAmounts {
+            launch_tokens: pool.remaining_inventory,
+            collateral: pool.recorded_collateral,
+        },
+        progress,
+    };
+    state.settlement_pending = Some(LbpSettlementPhase::PoolApplied { receipt });
+    let response = state
+        .response()
+        .send_sync(pool_actor, &lbp_core::Message::Settle { creator });
+    curve_core::with_time_bounds(response, expiry, None).map_err(|_| Error::InvalidTerms)
 }
 
 pub(super) fn resume_settlement(
@@ -564,62 +314,6 @@ pub(super) fn resume_settlement(
     }
     let phase = state.settlement_pending.take().ok_or(Error::InvalidState)?;
     match phase {
-        LbpSettlementPhase::AdapterHoldings {
-            pool,
-            creator_hint,
-            step,
-        } => {
-            if step > 1 {
-                return Err(Error::InvalidState);
-            }
-            let adapter = state
-                .adapter(input.receiver)
-                .ok_or(Error::HookNotConfigured)?;
-            let definition = if step == 0 {
-                state.token_definition_id
-            } else {
-                state.collateral_definition_id
-            };
-            if input.from != Some(fungible_holding_actor(adapter.account_id, definition)) {
-                return Err(Error::Unauthorized);
-            }
-            let reply: StateReply =
-                borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
-            ata_balance(&reply.state, definition)?;
-            if step == 0 {
-                state.settlement_pending = Some(LbpSettlementPhase::AdapterHoldings {
-                    pool,
-                    creator_hint,
-                    step: 1,
-                });
-                Ok(state.response().send_sync(
-                    fungible_holding_actor(adapter.account_id, state.collateral_definition_id),
-                    &fungible::Message::ReadState,
-                ))
-            } else {
-                state.settlement_pending = Some(LbpSettlementPhase::Creator { pool, creator_hint });
-                Ok(state.response().send_sync(
-                    Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID),
-                    &authority::Message::Resolve,
-                ))
-            }
-        }
-        LbpSettlementPhase::Creator { pool, creator_hint } => {
-            let creator = authority::verify_resolved(
-                input,
-                Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID),
-            )?;
-            if creator != creator_hint {
-                return Err(Error::Unauthorized);
-            }
-            if state
-                .adapter(input.receiver)
-                .is_some_and(|adapter| adapter.account_id == creator)
-            {
-                return Err(Error::InvalidCustody);
-            }
-            state.start_pool_settlement(input.receiver, &pool, SettlementRoute::Graduation, creator)
-        }
         LbpSettlementPhase::PoolApplied { receipt: expected } => {
             if input.from != Some(expected.pool) {
                 return Err(Error::Unauthorized);
@@ -632,91 +326,10 @@ pub(super) fn resume_settlement(
             if receipt != expected {
                 return Err(Error::InvalidState);
             }
-            let recipient = receipt
-                .adapter
-                .map_or(receipt.creator, |adapter| adapter.account_id);
-            let mut reserve_effects = vec![];
-            let response = reserve_payout(
-                Response::keep_state(),
-                input.receiver,
-                state.namespace,
-                state.launch_salt,
-                state.token_definition_id,
-                recipient,
-                state.graduation_reserve,
-                &mut reserve_effects,
-            );
-            let reserve_messages = response.sync_messages;
-            let reserve_events = if reserve_effects.is_empty() {
-                vec![]
-            } else {
-                vec![state.event(
-                    input.receiver.account_id,
-                    SaleEventKindV1::Settlement {
-                        step: SettlementStepV1::Payout,
-                        route: Some(match receipt.route {
-                            SettlementRoute::Manual => SettlementRouteV1::Manual,
-                            SettlementRoute::Graduation => SettlementRouteV1::Graduation,
-                        }),
-                        effects: reserve_effects,
-                    },
-                )]
-            };
-            let with_reserve = |mut response: Response| {
-                response.sync_messages.splice(0..0, reserve_messages);
-                response.events.extend(reserve_events);
-                response
-            };
-            if receipt.route == SettlementRoute::Manual {
-                let receipt_hash = receipt.hash();
-                state.settlement_pending = Some(LbpSettlementPhase::PoolCompleted {
-                    receipt_hash,
-                    progress: receipt.progress,
-                    graduation_amounts: None,
-                });
-                Ok(with_reserve(state.response().send_sync(
-                    receipt.pool,
-                    &lbp_core::Message::FinalizeSettlement { receipt_hash },
-                )))
-            } else {
-                let request = state.graduation_request(input.receiver, &receipt)?;
-                let adapter = receipt.adapter.ok_or(Error::InvalidState)?;
-                state.settlement_pending = Some(LbpSettlementPhase::AdapterResult {
-                    receipt,
-                    request_hash: request.hash(),
-                });
-                Ok(with_reserve(
-                    state
-                        .response()
-                        .send_sync(adapter, &AdapterMessage::Graduate { request }),
-                ))
-            }
-        }
-        LbpSettlementPhase::AdapterResult {
-            receipt,
-            request_hash,
-        } => {
-            if input.from != receipt.adapter {
-                return Err(Error::Unauthorized);
-            }
-            let result: GraduationResult =
-                borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
-            if result.factory != input.receiver.account_id || result.request_hash != request_hash {
-                return Err(Error::InvalidState);
-            }
             let receipt_hash = receipt.hash();
             state.settlement_pending = Some(LbpSettlementPhase::PoolCompleted {
                 receipt_hash,
                 progress: receipt.progress,
-                graduation_amounts: Some(SettlementAmounts {
-                    launch_tokens: receipt
-                        .payouts
-                        .adapter
-                        .launch_tokens
-                        .checked_add(state.graduation_reserve)
-                        .ok_or(Error::Overflow)?,
-                    collateral: receipt.payouts.adapter.collateral,
-                }),
             });
             Ok(state.response().send_sync(
                 receipt.pool,
@@ -726,7 +339,6 @@ pub(super) fn resume_settlement(
         LbpSettlementPhase::PoolCompleted {
             receipt_hash,
             progress,
-            graduation_amounts,
         } => {
             if input.from != Some(Actor::new(state.pool_id, state.lbp_program_id)) {
                 return Err(Error::Unauthorized);
@@ -742,23 +354,7 @@ pub(super) fn resume_settlement(
                 return Err(Error::InvalidState);
             }
             state.settlement_progress = progress;
-            let response = state.response();
-            Ok(if let Some(amounts) = graduation_amounts {
-                let adapter = state
-                    .adapter(input.receiver)
-                    .ok_or(Error::HookNotConfigured)?;
-                response.event(state.event(
-                    input.receiver.account_id,
-                    SaleEventKindV1::Graduated {
-                        adapter_program: *adapter.program_account_id.value(),
-                        adapter_custody: *adapter.account_id.value(),
-                        launch_tokens: amounts.launch_tokens,
-                        collateral: amounts.collateral,
-                    },
-                ))
-            } else {
-                response
-            })
+            Ok(state.response())
         }
     }
 }

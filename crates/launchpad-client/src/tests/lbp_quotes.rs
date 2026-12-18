@@ -1,10 +1,7 @@
 use lee::AccountId;
-use lee_core::account::Actor;
 
 use crate::lbp::lbp_addresses;
-use crate::{
-    ClientError, EndingPolicy, GraduationPolicy, LbpQuoteRequest, TradeMode, quote_lbp_trade,
-};
+use crate::{ClientError, EndingPolicy, LbpQuoteRequest, TradeMode, quote_lbp_trade};
 
 use super::fixtures::{lbp_sale, pool_snapshot};
 
@@ -31,8 +28,6 @@ fn lbp_pool_snapshot(weighted: bool) -> (lbp_core::PoolAccount, curve_core::Conf
         curve_core::EndingPolicy::Scheduled,
         TradeMode::BuyAndSell,
         0u16,
-        None::<Actor>,
-        GraduationPolicy::default(),
         mode,
         (true, false),
         (
