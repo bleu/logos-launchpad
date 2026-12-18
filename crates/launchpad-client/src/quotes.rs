@@ -53,6 +53,7 @@ pub(super) async fn check_lbp_backing(
     let liabilities = pool
         .recorded_collateral
         .checked_add(pool.accrued_fees)
+        .and_then(|amount| amount.checked_add(pool.accrued_creator_fees))
         .ok_or(arithmetic)?;
     let required_tokens = if sell || matches!(pool.mode, lbp_core::PoolMode::Weighted { .. }) {
         pool.remaining_inventory

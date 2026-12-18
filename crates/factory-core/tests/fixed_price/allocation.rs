@@ -190,7 +190,7 @@ fn inventory_payout_keeps_the_allocation_inclusion_bound_until_expiry() {
 fn zero_and_after_setup_allocations_never_emit_a_second_token_payout() {
     let (input, mut state) = completed();
     state.creator_allocation = 0;
-    state.total_supply = state.sale_inventory + state.graduation_reserve;
+    state.deposit = state.sale_inventory;
     let pool = active_pool(&state, input.receiver);
     let response = claim_allocation(&input, &state, &pool, 200, 0).unwrap();
     assert!(
@@ -203,7 +203,7 @@ fn zero_and_after_setup_allocations_never_emit_a_second_token_payout() {
     assert_eq!(response.validity.timestamps.start(), Some(200_000));
     assert_eq!(response.validity.timestamps.end(), None);
     state.creator_allocation = 200;
-    state.total_supply = state.sale_inventory + state.graduation_reserve + state.creator_allocation;
+    state.deposit = state.sale_inventory + state.creator_allocation;
     state.allocation_release = CreatorAllocationRelease::AfterSetup;
     state.creator_allocation_released = true;
     let pool = active_pool(&state, input.receiver);
@@ -266,7 +266,8 @@ fn allocation_callbacks_reject_substituted_pool_and_escrow_actors_or_holdings() 
 
 #[test]
 fn allocation_rejects_pool_terms_that_do_not_match_the_saved_sale() {
-    let (input, state) = completed();
+    let (input, mut state) = completed();
+    state.creator_fee_recipient = id(73);
     let pool = active_pool(&state, input.receiver);
     for case in 0..16 {
         let mut changed = pool.clone();
@@ -286,7 +287,7 @@ fn allocation_rejects_pool_terms_that_do_not_match_the_saved_sale() {
             12 => changed.creator_allocation_release = CreatorAllocationRelease::AfterSetup,
             13 => changed.funded = false,
             14 => changed.trade_mode = factory_core::TradeMode::BuyAndSell,
-            _ => changed.sell_fee_bps = 1,
+            _ => changed.creator_fee_bps = 1,
         }
         let expected = if case >= 14 {
             Error::InvalidCustody
@@ -318,18 +319,12 @@ fn fixed_price_allocation_rejects_a_different_pool_buy_policy() {
 }
 
 #[test]
-fn paused_fixed_price_allocation_uses_immutable_policy_and_keeps_close_bounds() {
-    let (input, mut state) = completed();
-    state.pause_policy = curve_core::PausePolicy::AuthorityControlled;
+fn paused_fixed_price_allocation_keeps_close_bounds() {
+    let (input, state) = completed();
     let mut pool = active_pool(&state, input.receiver);
     pool.trade_control = curve_core::TradeControl::Paused;
     let response = claim_allocation(&input, &state, &pool, 0, 200).unwrap();
     assert_eq!(response.validity.timestamps.start(), Some(200_000));
-    pool.trade_control = curve_core::TradeControl::Unrestricted;
-    assert_eq!(
-        claim_allocation(&input, &state, &pool, 200, 200).err(),
-        Some(Error::InvalidState)
-    );
 }
 
 #[test]

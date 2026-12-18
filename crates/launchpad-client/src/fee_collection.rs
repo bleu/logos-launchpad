@@ -72,7 +72,7 @@ pub async fn collect_fees(
         namespace_program,
     ));
     actors.push(ata_actor(ATA_PROGRAM_ACCOUNT_ID));
-    for &(pool, collateral) in &pools {
+    for &(pool, collateral, _) in &pools {
         actors.extend([pool, ata_actor(pool.account_id), token_actor(collateral)]);
     }
     let mut call = invocation(
@@ -85,10 +85,10 @@ pub async fn collect_fees(
             sales: sales.to_vec(),
         },
     );
-    for (pool, collateral) in pools {
+    for (pool, collateral, recipient) in pools {
         call = call
             .with_ata_holding(pool.account_id, collateral)
-            .with_ata_holding(config.treasury, collateral);
+            .with_fee_holdings(config.treasury, recipient, collateral);
     }
     call.fee_payer = Some(fee_payer);
     let transaction_hash = submit_public_invocation(wallet, factory, call).await?;
@@ -103,7 +103,7 @@ async fn load_collection_pool(
     actor: Actor,
     namespace: AccountId,
     namespace_program: AccountId,
-) -> Result<(Actor, AccountId)> {
+) -> Result<(Actor, AccountId, AccountId)> {
     let bytes = read_actor_with_client(client, actor)
         .await
         .map_err(ClientError::ReadFactoryState)?;
@@ -120,6 +120,7 @@ async fn load_collection_pool(
             factory_program_id: actor.program_account_id,
             lbp_program_id: launch.lbp_program_id,
             launch_salt: launch.launch_salt,
+            token_definition: launch.token_definition_id,
             collateral_definition: launch.collateral_definition_id,
         };
         if actor.account_id
@@ -131,13 +132,14 @@ async fn load_collection_pool(
         if launch.creation_stage != LbpCreationStage::Complete {
             return Err(ClientError::PoolFundingPending);
         }
-        let pool = load_lbp_pool(client, sale, &launch, actor.account_id).await?;
+        let pool = load_lbp_pool(client, sale, &launch).await?;
         if !pool.funded {
             return Err(ClientError::PoolFundingPending);
         }
         return Ok((
             Actor::new(launch.pool_id, launch.lbp_program_id),
             launch.collateral_definition_id,
+            launch.creator_fee_recipient,
         ));
     }
     let launch = FactoryState::decode(&bytes).map_err(ClientError::DecodeFactoryState)?;
@@ -153,6 +155,7 @@ async fn load_collection_pool(
         factory_program_id: actor.program_account_id,
         curve_program_id: launch.curve_program_id,
         launch_salt: launch.launch_salt,
+        token_definition: launch.token_definition_id,
         collateral_definition: launch.collateral_definition_id,
     };
     let pool_actor = Actor::new(launch.pool_id, launch.curve_program_id);
@@ -166,5 +169,9 @@ async fn load_collection_pool(
     if !pool.funded {
         return Err(ClientError::PoolFundingPending);
     }
-    Ok((pool_actor, launch.collateral_definition_id))
+    Ok((
+        pool_actor,
+        launch.collateral_definition_id,
+        launch.creator_fee_recipient,
+    ))
 }

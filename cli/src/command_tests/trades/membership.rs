@@ -43,11 +43,11 @@ async fn curve_buys_reuse_one_membership_file_without_printing_it() {
 
     for (i, (flags, limit)) in [
         (
-            ["--tokens", "400", "--max-collateral", "260"],
-            "Maximum spend: 260 collateral",
+            ["--tokens", "400", "--max-collateral", "275"],
+            "Maximum spend: 275 collateral",
         ),
         (
-            ["--collateral", "256", "--min-tokens", "390"],
+            ["--collateral", "270", "--min-tokens", "390"],
             "Minimum receipt: 390 launch tokens",
         ),
     ]
@@ -99,7 +99,7 @@ async fn curve_buys_reuse_one_membership_file_without_printing_it() {
                 curve_core::Message::SwapExactOutput {
                     membership,
                     amount_out: 400,
-                    max_amount_in: 260,
+                    max_amount_in: 275,
                     ..
                 },
             ) => membership,
@@ -107,7 +107,7 @@ async fn curve_buys_reuse_one_membership_file_without_printing_it() {
                 1,
                 curve_core::Message::SwapExactInput {
                     membership,
-                    amount_in: 256,
+                    amount_in: 270,
                     min_amount_out: 390,
                     ..
                 },

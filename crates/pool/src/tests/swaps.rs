@@ -11,7 +11,7 @@ fn exact_input_swaps_token0_for_token1_through_the_public_pool_api() {
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })
@@ -44,7 +44,7 @@ fn exact_output_swaps_token1_for_token0_with_the_fee_inside_max_input() {
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })
@@ -77,7 +77,7 @@ fn later_quotes_continue_to_use_the_creation_time_k() {
         virtual_reserve0: 1_000,
         virtual_reserve1: 1_000,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })
@@ -119,7 +119,7 @@ fn exact_output_rejects_a_zero_cost_quote_without_mutating_the_pool() {
         virtual_reserve0: 1,
         virtual_reserve1: 1_709,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })
@@ -158,7 +158,7 @@ fn exact_output_is_the_smallest_zero_fee_input_that_reaches_the_requested_amount
             virtual_reserve0: 1_000,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None,
         })
@@ -180,7 +180,7 @@ fn exact_output_is_the_smallest_zero_fee_input_that_reaches_the_requested_amount
             virtual_reserve0: 1_000,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None,
         })
@@ -203,7 +203,7 @@ fn exact_output_is_the_smallest_zero_fee_input_that_reaches_the_requested_amount
             virtual_reserve0: 1_000,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None,
         })
@@ -232,7 +232,7 @@ fn a_swap_cannot_exceed_the_selected_real_output_reserve() {
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })
@@ -265,7 +265,7 @@ fn exact_input_rejects_a_nonzero_trade_that_rounds_to_zero_output() {
         virtual_reserve0: 1_000,
         virtual_reserve1: 1_000,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })

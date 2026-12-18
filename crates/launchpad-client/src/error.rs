@@ -6,8 +6,6 @@ use lee::AccountId;
 #[derive(Debug, thiserror::Error, strum::IntoStaticStr)]
 #[strum(serialize_all = "snake_case")]
 pub enum ClientError {
-    #[error("distribution adapter: {0:?}")]
-    Distribution(distribution_adapter::Error),
     #[error("private purchases are not supported by canonical public token holdings")]
     UnsupportedPrivateRoute,
     #[error("private authority actions are not supported by canonical public token holdings")]
@@ -121,6 +119,14 @@ pub enum ClientError {
     QuoteBuyWithCollateral(#[source] pool::SwapError),
     #[error("cannot quote LBP trade: {0}")]
     QuoteLbpTrade(#[source] lbp_core::Error),
+    #[error("reading the launch token definition {definition}")]
+    ReadTokenDefinition {
+        definition: AccountId,
+        #[source]
+        source: Box<dyn Error + Send + Sync>,
+    },
+    #[error("invalid launch token definition {0}")]
+    InvalidTokenDefinition(AccountId),
     #[error("reading the pool holding {holding}")]
     ReadTradeHolding {
         holding: AccountId,
@@ -291,12 +297,6 @@ pub enum ClientError {
     FactoryLaunchMissing,
     #[error("launch does not match the selected collateral or curve")]
     LaunchSelectionMismatch,
-    #[error("graduation hook is not configured")]
-    GraduationNotConfigured,
-    #[error("the saved graduation stage did not advance after the receipt")]
-    GraduationProgressUnverified,
-    #[error("too many graduation adapter accounts")]
-    TooManyGraduationAccounts,
     #[error("settlement did not complete; retry with the same launch salt")]
     SettlementIncomplete,
     #[error("the existing sale has different launch parameters")]

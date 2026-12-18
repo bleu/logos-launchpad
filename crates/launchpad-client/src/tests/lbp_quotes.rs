@@ -1,10 +1,7 @@
 use lee::AccountId;
-use lee_core::account::Actor;
 
 use crate::lbp::lbp_addresses;
-use crate::{
-    ClientError, EndingPolicy, GraduationPolicy, LbpQuoteRequest, TradeMode, quote_lbp_trade,
-};
+use crate::{ClientError, EndingPolicy, LbpQuoteRequest, TradeMode, quote_lbp_trade};
 
 use super::fixtures::{lbp_sale, pool_snapshot};
 
@@ -26,13 +23,11 @@ fn lbp_pool_snapshot(weighted: bool) -> (lbp_core::PoolAccount, curve_core::Conf
     let mut bytes = borsh::to_vec(&(
         (None::<u128>, None::<u64>, 0u128),
         curve_core::BuyPolicy::Open,
-        curve_core::TradeControl::Unrestricted,
+        curve_core::TradeControl::Running,
         curve_core::EarlyCloseControl::Disabled,
         curve_core::EndingPolicy::Scheduled,
         TradeMode::BuyAndSell,
-        0u16,
-        None::<Actor>,
-        GraduationPolicy::default(),
+        (0u16, AccountId::default()),
         mode,
         (true, false),
         (
@@ -54,7 +49,12 @@ fn lbp_pool_snapshot(weighted: bool) -> (lbp_core::PoolAccount, curve_core::Conf
             Some(100u64),
             lbp_core::CreatorAllocationRelease::AfterEnd,
         ),
-        (1_000u128, 0u128, lbp_core::SettlementProgress::Unselected),
+        (
+            1_000u128,
+            0u128,
+            0u128,
+            lbp_core::SettlementProgress::Unselected,
+        ),
     ))
     .unwrap();
     bytes.push(0);
@@ -240,7 +240,7 @@ fn lbp_sell_quotes_apply_net_floor_and_protect_weighted_seed() {
 }
 
 #[test]
-fn lbp_quotes_expose_independent_retained_fees_and_net_slippage() {
+fn lbp_quotes_expose_independent_creator_fees_and_net_slippage() {
     for weighted in [false, true] {
         let (mut pool, config) = lbp_pool_snapshot(weighted);
         let request = LbpQuoteRequest::SellExactInput {
@@ -248,26 +248,29 @@ fn lbp_quotes_expose_independent_retained_fees_and_net_slippage() {
             min_collateral_out: 0,
         };
         let zero = quote_lbp_trade(lbp_sale(), &pool, &config, request, 50, None).unwrap();
-        assert_eq!(zero.retained_fee, 0);
+        assert_eq!(zero.creator_fee, 0);
         let buy = LbpQuoteRequest::BuyExactInput {
             collateral_in: 25,
             min_tokens_out: 0,
         };
         let zero_buy = quote_lbp_trade(lbp_sale(), &pool, &config, buy, 50, None).unwrap();
-        pool.sell_fee_bps = 500;
+        pool.creator_fee_bps = 500;
+        pool.creator_fee_recipient = AccountId::new([17; 32]);
         let quote = quote_lbp_trade(lbp_sale(), &pool, &config, request, 50, None).unwrap();
         assert_eq!(quote.gross_collateral, zero.gross_collateral);
         assert_eq!(quote.protocol_fee, zero.protocol_fee);
-        assert!(quote.retained_fee > 0);
+        assert!(quote.creator_fee > 0);
         assert_eq!(
-            quote.amount_out + quote.protocol_fee + quote.retained_fee,
+            quote.amount_out + quote.protocol_fee + quote.creator_fee,
             quote.gross_collateral
         );
         assert_eq!(quote.net_collateral, quote.amount_out);
+        let buy = quote_lbp_trade(lbp_sale(), &pool, &config, buy, 50, None).unwrap();
         assert_eq!(
-            quote_lbp_trade(lbp_sale(), &pool, &config, buy, 50, None).unwrap(),
-            zero_buy
+            (buy.net_collateral, buy.protocol_fee, buy.creator_fee),
+            (20, 3, 2)
         );
+        assert!(buy.amount_out < zero_buy.amount_out);
         let too_high = LbpQuoteRequest::SellExactInput {
             tokens_in: 10,
             min_collateral_out: quote.amount_out + 1,

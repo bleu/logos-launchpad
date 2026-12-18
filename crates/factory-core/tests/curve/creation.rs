@@ -63,85 +63,87 @@ fn curve_creation_rejects_policy_for_another_pool() {
 }
 
 #[test]
-fn curve_creation_enforces_the_token_name_byte_limit() {
-    for (count, valid) in [(32, true), (33, false)] {
+fn curve_creation_rejects_missing_launch_tokens_and_collateral_as_inventory() {
+    for invalid in [AccountId::default(), id(41)] {
         let mut input = creation();
         let mut message: Message = borsh::from_slice(&input.message).unwrap();
-        let Message::CreateFactoryPool { name, .. } = &mut message else {
+        let Message::CreateFactoryPool {
+            token_definition_id,
+            ..
+        } = &mut message
+        else {
             unreachable!()
         };
-        *name = "é".repeat(count);
+        *token_definition_id = invalid;
         input.message = borsh::to_vec(&message).unwrap();
-        assert_eq!(
-            handle(&input).err(),
-            if valid {
-                None
-            } else {
-                Some(Error::InvalidTerms)
-            }
-        );
+        assert_eq!(handle(&input).err(), Some(Error::InvalidTerms));
     }
 }
 
 #[test]
-fn curve_mint_requires_the_pending_raw_holding_grant() {
-    let create = creation();
+fn curve_setup_takes_the_full_deposit_from_the_creator_ata() {
+    let mut create = creation();
+    create.grants.insert(ata_actor(id(42)));
     let initial = handle(&create).unwrap();
     let setup = Creation::new(&create, &initial);
     let input = setup.namespace_reply(&initial, config());
     let checked = handle(&input).unwrap();
     let ready = handle(&reply(&input, &checked, definition())).unwrap();
-    let requested =
+    let deposit =
         Creation::finish_call(create.receiver, &initial.sync_messages[1], &ready).unwrap();
-    let valid = Creation::holding_grant_reply(create.receiver, &requested);
-    let raw = valid.from.unwrap();
-
-    let mut wrong_sender = valid.clone();
-    wrong_sender.from = Some(ata_actor(raw.account_id));
-    wrong_sender.message.clear();
-    assert_eq!(handle(&wrong_sender).err(), Some(Error::Unauthorized));
-
-    let mut no_grant = valid.clone();
-    no_grant.grants.clear();
-    assert_eq!(handle(&no_grant).err(), Some(Error::Unauthorized));
-
-    let mut malformed = valid.clone();
-    malformed.message.clear();
-    assert_eq!(handle(&malformed).err(), Some(Error::InvalidMessage));
-
-    let mut wrong_holding = valid.clone();
-    wrong_holding.message = borsh::to_vec(&token::InitialHoldingGrant { holding: id(43) }).unwrap();
-    assert_eq!(handle(&wrong_holding).err(), Some(Error::WrongAccount));
-
-    let mut replay = valid;
-    replay.pre_state = handle(&replay).unwrap().post_state.unwrap();
-    assert!(handle(&replay).is_err());
+    let state = FactoryState::decode(deposit.post_state.as_ref().unwrap()).unwrap();
+    let transfer = deposit
+        .sync_messages
+        .iter()
+        .find(|call| call.to == ata_actor(id(42)))
+        .expect("creator deposit");
+    assert!(transfer.grants.contains(&ata_actor(id(42))));
+    assert_eq!(
+        borsh::from_slice::<ata::Message>(&transfer.message).unwrap(),
+        ata::Message::Transfer {
+            token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+            definition: state.token_definition_id,
+            to: holding_address(
+                compute_mint_pda(id(40), id(7), [3; 32]),
+                state.token_definition_id
+            ),
+            amount: 900,
+        }
+    );
 }
 
 #[test]
-fn curve_allocation_requires_an_empty_raw_mint_holding() {
-    let (_, mint, setup) = minted();
-    let state = FactoryState::decode(mint.post_state.as_ref().unwrap()).unwrap();
-    let mut input = setup.continuation(&mint, LbpCreationStage::Minted);
+fn curve_records_the_existing_supply_and_authority_without_depositing_the_whole_supply() {
+    let (_, deposit, setup) = deposited();
+    let mut input = setup.continuation(&deposit, LbpCreationStage::Depositing);
     let mut response = handle(&input).unwrap();
     input = proof(&input, &response, id(42));
     response = handle(&input).unwrap();
+    let definition = TokenState::Definition(TokenDefinition {
+        name: "BLUE".into(),
+        total_supply: 12_000,
+        authority: Some(id(52)),
+    });
     for bytes in [
-        launch_definition(&state),
-        holding(state.token_definition_id, 900),
-        holding(state.token_definition_id, 0),
-        holding(state.token_definition_id, 0),
+        definition.encode(),
+        holding(id(51), 900),
+        holding(id(51), 0),
+        holding(id(51), 0),
     ] {
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap();
     }
-    let input = reply(&input, &response, holding(state.token_definition_id, 1));
-    assert_eq!(handle(&input).err(), Some(Error::InvalidCustody));
+    let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
+    assert_eq!(state.token_definition_id, id(51));
+    assert_eq!(state.total_supply, 12_000);
+    assert_eq!(state.name, "BLUE");
+    assert_eq!(state.mint_authority, Some(id(52)));
+    assert_eq!(state.creation_stage, CreationStage::Allocated);
 }
 
 #[test]
 fn curve_allocation_funds_only_sale_inventory_and_locks_creator_tokens() {
-    let (_, mint, setup) = minted();
+    let (_, mint, setup) = deposited();
     let (input, response) = continued(&setup, &mint, 900, 0, 0);
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(state.creation_stage, CreationStage::Allocated);
@@ -167,7 +169,7 @@ fn curve_allocation_funds_only_sale_inventory_and_locks_creator_tokens() {
 
 #[test]
 fn curve_preparation_carries_factory_seed_and_leaves_funding_for_activation() {
-    let (_, mint, setup) = minted();
+    let (_, mint, setup) = deposited();
     let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
     let (input, response) = continued(&setup, &allocated, 0, 800, 100);
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
@@ -201,13 +203,7 @@ fn curve_preparation_carries_factory_seed_and_leaves_funding_for_activation() {
 
 fn allowlist_policy() -> curve_core::BuyPolicy {
     let factory = compute_factory_pda(id(40), id(7), [3; 32]);
-    let pool = curve_core::compute_pool_pda(
-        id(40),
-        id(6),
-        compute_definition_pda(id(40), id(7), [3; 32]),
-        id(41),
-        factory,
-    );
+    let pool = curve_core::compute_pool_pda(id(40), id(6), id(51), id(41), factory);
     curve_core::BuyPolicy::Allowlist(curve_core::AllowlistPolicy {
         version: 1,
         namespace: *id(40).value(),
@@ -219,7 +215,7 @@ fn allowlist_policy() -> curve_core::BuyPolicy {
 #[test]
 fn curve_activation_rejects_a_replaced_or_downgraded_pool_policy() {
     let policy = allowlist_policy();
-    let (_, mint, setup) = minted_with_policy(policy.clone());
+    let (_, mint, setup) = deposited_with_policy(policy.clone());
     let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
     let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
     let (input, response) = continued(&setup, &prepared, 0, 800, 100);
@@ -244,7 +240,7 @@ fn curve_activation_rejects_a_replaced_or_downgraded_pool_policy() {
 #[test]
 fn curve_allowlist_policy_is_unchanged_through_all_creation_stages() {
     let policy = allowlist_policy();
-    let (_, mint, setup) = minted_with_policy(policy.clone());
+    let (_, mint, setup) = deposited_with_policy(policy.clone());
     assert_eq!(
         FactoryState::decode(mint.post_state.as_ref().unwrap())
             .unwrap()
@@ -317,11 +313,11 @@ fn curve_activation_grants_funding_only_to_the_factory_token_call() {
 }
 
 #[test]
-fn public_supply_and_address_rules_preserve_the_original_factory_contract() {
-    assert_eq!(total_supply(800, 0, 100), Ok(900));
-    assert_eq!(total_supply(0, 0, 100), Err(CreateError::SaleReserveZero));
+fn public_deposit_and_address_rules_preserve_the_original_factory_contract() {
+    assert_eq!(required_deposit(800, 100), Ok(900));
+    assert_eq!(required_deposit(0, 100), Err(CreateError::SaleReserveZero));
     assert_eq!(
-        total_supply(u128::MAX, 0, 1),
+        required_deposit(u128::MAX, 1),
         Err(CreateError::SupplyOverflow)
     );
     assert_eq!(
@@ -347,7 +343,7 @@ fn public_supply_and_address_rules_preserve_the_original_factory_contract() {
     assert_eq!(handle(&invalid_mode).err(), Some(Error::InvalidTerms));
     let addresses = [
         compute_factory_pda(id(40), id(7), [3; 32]),
-        compute_definition_pda(id(40), id(7), [3; 32]),
+        id(51),
         compute_mint_pda(id(40), id(7), [3; 32]),
         compute_metadata_pda(id(40), id(7), [3; 32]),
         compute_escrow_pda(id(40), id(7), [3; 32]),
@@ -457,7 +453,7 @@ fn curve_rejects_malformed_saved_policies_before_resuming_setup() {
 
 #[test]
 fn curve_activation_rejects_a_valid_direct_pool_ending_policy() {
-    let (_, mint, setup) = minted();
+    let (_, mint, setup) = deposited();
     let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
     let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
     let (mut input, mut response) = continued(&setup, &prepared, 0, 800, 100);
@@ -553,43 +549,40 @@ fn curve_created_event_names_the_launch_and_immutable_terms_once() {
                 creator_role: *state.creator_role_id.value(),
                 token_definition: *state.token_definition_id.value(),
                 collateral_definition: *state.collateral_definition_id.value(),
-                graduation_reserve: state.graduation_reserve,
                 sale_inventory: 800,
                 creator_allocation: 100,
-                graduation_policy: GraduationPolicy {
-                    launch_bps: 0,
-                    collateral_bps: 0
-                },
                 collateral_seed: 0,
                 start_timestamp: None,
                 end_timestamp: Some(400),
                 policies: EventPoliciesV1 {
                     ending: EndingPolicy::Either,
-                    pause: PausePolicy::Disabled,
-                    sell_fee_bps: 0
+                    creator_fee_bps: 0,
+                    creator_fee_recipient: [0; 32]
                 }
             }
         )]
     );
-    let (_, minted, _) = minted();
-    assert!(minted.events.is_empty());
+    let (_, deposited, _) = deposited();
+    assert!(deposited.events.is_empty());
     let mut replay = input;
-    replay.pre_state = minted.post_state.unwrap();
+    replay.pre_state = deposited.post_state.unwrap();
     assert_eq!(handle(&replay).err(), Some(Error::AlreadyInitialized));
 }
 
 #[test]
-fn curve_forwards_the_retained_fee_and_purchase_limit() {
+fn curve_forwards_the_creator_fee_and_purchase_limit() {
     for rate in [0, 125, 9999] {
         let mut input = creation();
         let mut command: Message = borsh::from_slice(&input.message).unwrap();
         if let Message::CreateFactoryPool {
-            sell_fee_bps,
+            creator_fee_bps,
+            creator_fee_recipient,
             per_block_token_limit,
             ..
         } = &mut command
         {
-            *sell_fee_bps = rate;
+            *creator_fee_bps = rate;
+            *creator_fee_recipient = id(73);
             *per_block_token_limit = Some(500);
         }
         input.message = borsh::to_vec(&command).unwrap();
@@ -598,39 +591,51 @@ fn curve_forwards_the_retained_fee_and_purchase_limit() {
         let input = setup.namespace_reply(&initial, config());
         let checked = handle(&input).unwrap();
         let ready = handle(&reply(&input, &checked, definition())).unwrap();
-        let mint = setup.finish_mint(&ready);
+        let mint = setup.finish_deposit(&ready);
         for response in [&checked, &mint] {
             assert_eq!(
                 FactoryState::decode(response.post_state.as_ref().unwrap())
                     .unwrap()
-                    .sell_fee_bps,
+                    .creator_fee_bps,
                 rate
             );
         }
         let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
         let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
         let state = FactoryState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
-        assert_eq!(state.sell_fee_bps, rate);
+        assert_eq!(state.creator_fee_bps, rate);
         assert_eq!(state.per_block_token_limit, Some(500));
         let prepare = prepared
             .sync_messages
             .iter()
             .find(|call| call.to == Actor::new(input.receiver.account_id, state.curve_program_id))
             .unwrap();
-        assert!(
-            matches!(borsh::from_slice::<curve_core::Message>(&prepare.message).unwrap(), curve_core::Message::CreatePool { sell_fee_bps, per_block_token_limit: Some(500), .. } if sell_fee_bps == rate)
-        );
-        for case in 0..5 {
+        let curve_core::Message::CreatePool {
+            creator_fee_bps,
+            creator_fee_recipient,
+            per_block_token_limit,
+            ..
+        } = borsh::from_slice(&prepare.message).unwrap()
+        else {
+            panic!("expected pool creation");
+        };
+        assert_eq!(creator_fee_bps, rate);
+        assert_eq!(creator_fee_recipient, id(73));
+        assert_eq!(per_block_token_limit, Some(500));
+        for case in 0..8 {
             let (mut request, response) = continued(&setup, &prepared, 0, 800, 100);
             let mut saved = pool_state(&state, request.receiver, false);
             match case {
                 0 => {}
-                1 => saved.pool.sell_fee_bps = if rate == 0 { 1 } else { 0 },
+                1 => saved.pool.creator_fee_bps = if rate == 0 { 1 } else { 0 },
                 2 => {
                     saved.pool.k += 1;
                     saved.pool.virtual_reserve1 += 1;
                 }
                 3 => saved.pool.initial_k -= 1,
+                4 => saved.creator_fee_recipient = id(74),
+                5 => saved.pool.creator_fees_accrued = 1,
+                6 => saved.pool.fees_accrued = 1,
                 _ => saved.block_allocation.limit = Some(501),
             }
             request = reply(&request, &response, borsh::to_vec(&saved).unwrap());
@@ -652,52 +657,24 @@ fn curve_forwards_the_retained_fee_and_purchase_limit() {
 }
 
 #[test]
-fn curve_creation_rejects_invalid_shares_and_shares_without_an_adapter() {
-    for (hook, launch_bps, collateral_bps) in [
-        (false, 1, 0),
-        (false, 0, 1),
-        (true, 10001, 0),
-        (true, 0, 10001),
-    ] {
+fn creator_allocation_counts_toward_deposit_but_not_curve_pricing() {
+    for allocation in [0, 120, u128::MAX] {
         let mut input = creation();
         let mut command: Message = borsh::from_slice(&input.message).unwrap();
         if let Message::CreateFactoryPool {
-            graduation_hook_program_id,
-            graduation_policy,
-            ..
+            creator_allocation, ..
         } = &mut command
         {
-            *graduation_hook_program_id = hook.then_some(id(9));
-            *graduation_policy = GraduationPolicy {
-                launch_bps,
-                collateral_bps,
-            };
-        }
-        input.message = borsh::to_vec(&command).unwrap();
-        assert_eq!(handle(&input).err(), Some(Error::InvalidTerms));
-    }
-}
-
-#[test]
-fn graduation_reserve_is_in_initial_supply_but_not_curve_pricing() {
-    for reserve in [0, 120, u128::MAX] {
-        let mut input = creation();
-        let mut command: Message = borsh::from_slice(&input.message).unwrap();
-        if let Message::CreateFactoryPool {
-            graduation_reserve, ..
-        } = &mut command
-        {
-            *graduation_reserve = reserve;
+            *creator_allocation = allocation;
         }
         input.message = borsh::to_vec(&command).unwrap();
         let response = handle(&input);
-        if reserve == u128::MAX {
+        if allocation == u128::MAX {
             assert_eq!(response.err(), Some(Error::InvalidTerms));
         } else {
             let state =
                 FactoryState::decode(response.unwrap().post_state.as_ref().unwrap()).unwrap();
-            assert_eq!(state.graduation_reserve, reserve);
-            assert_eq!(state.total_supply, 900 + reserve);
+            assert_eq!(state.deposit, 800 + allocation);
             assert_eq!(
                 (
                     state.sale_reserve,
@@ -708,11 +685,7 @@ fn graduation_reserve_is_in_initial_supply_but_not_curve_pricing() {
             );
         }
     }
-    assert_eq!(total_supply(1, u128::MAX - 2, 1), Ok(u128::MAX));
-    assert_eq!(
-        total_supply(1, u128::MAX - 2, 2),
-        Err(CreateError::SupplyOverflow)
-    );
+    assert_eq!(required_deposit(1, u128::MAX - 1), Ok(u128::MAX));
 }
 
 #[test]
@@ -743,8 +716,8 @@ fn short_curve_sale_still_requires_inclusion_before_expiry() {
 
 #[test]
 fn internal_curve_continuation_rejects_a_hint_at_or_after_expiry() {
-    let (_, mint, setup) = minted();
-    let mut input = setup.continuation(&mint, LbpCreationStage::Minted);
+    let (_, mint, setup) = deposited();
+    let mut input = setup.continuation(&mint, LbpCreationStage::Depositing);
     for now in [399, 400, u64::MAX] {
         input.message = borsh::to_vec(&Message::ContinueCreation {
             creator: id(42),
@@ -768,7 +741,7 @@ fn curve_setup_keeps_an_exclusive_expiry_and_no_lower_bound() {
     let input = setup.namespace_reply(&initial, config());
     let checked = handle(&input).unwrap();
     let ready = handle(&reply(&input, &checked, definition())).unwrap();
-    let mint = setup.finish_mint(&ready);
+    let mint = setup.finish_deposit(&ready);
     let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
     let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
     let (mut input, funding) = continued(&setup, &prepared, 0, 800, 100);
@@ -804,17 +777,30 @@ fn curve_setup_keeps_an_exclusive_expiry_and_no_lower_bound() {
 }
 
 #[test]
-fn curve_creation_rejects_invalid_retained_sell_fees_before_side_effects() {
-    for rate in [10_000, u16::MAX] {
+fn curve_creation_rejects_invalid_or_unaddressed_creator_fees_before_side_effects() {
+    let mut state = FactoryState::decode(active().1.post_state.as_ref().unwrap()).unwrap();
+    for (rate, recipient) in [
+        (0, state.pool_id),
+        (1, state.pool_id),
+        (1, AccountId::default()),
+        (10_000, id(73)),
+        (u16::MAX, id(73)),
+    ] {
         let mut input = creation();
         let mut command: Message = borsh::from_slice(&input.message).unwrap();
-        if let Message::CreateFactoryPool { sell_fee_bps, .. } = &mut command {
-            *sell_fee_bps = rate;
+        if let Message::CreateFactoryPool {
+            creator_fee_bps,
+            creator_fee_recipient,
+            ..
+        } = &mut command
+        {
+            *creator_fee_recipient = recipient;
+            *creator_fee_bps = rate;
         }
         input.message = borsh::to_vec(&command).unwrap();
         assert_eq!(handle(&input).err(), Some(Error::InvalidTerms));
-        let mut state = FactoryState::decode(active().1.post_state.as_ref().unwrap()).unwrap();
-        state.sell_fee_bps = rate;
+        state.creator_fee_recipient = recipient;
+        state.creator_fee_bps = rate;
         assert!(state.validate(input.receiver).is_err());
     }
 }

@@ -1,4 +1,4 @@
-//! Creator-authorized forwarding of curve controls.
+//! Authorized forwarding of curve controls.
 use super::*;
 
 pub(crate) fn begin_control(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
@@ -8,7 +8,20 @@ pub(crate) fn begin_control(input: &ReceiveInput, command: Message) -> Result<Re
         return Err(Error::CreationPending);
     }
     let creator = match command {
-        Message::SetPaused { creator, .. } | Message::CloseSale { creator } => creator,
+        Message::SetPaused {
+            emergency_authority,
+            ..
+        } => {
+            state.pending = Some(Pending::pause(
+                input,
+                command,
+                state.namespace,
+                state.curve_program_id,
+                emergency_authority,
+            )?);
+            return Ok(state.next());
+        }
+        Message::CloseSale { creator } => creator,
         _ => return Err(Error::InvalidMessage),
     };
     state.pending = Some(Pending {

@@ -11,8 +11,8 @@
 #![deny(clippy::arithmetic_side_effects)]
 
 use borsh::{BorshDeserialize, BorshSerialize};
+use sale_policy::{CreatorFeeRate, FeeError, FeeRate};
 pub use sale_policy::{EndingDecision, EndingError, EndingPolicy, TimeBounds};
-use sale_policy::{FeeError, FeeRate, SellFeeRate};
 
 /// Why a pool could not be created.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -24,14 +24,14 @@ pub enum CreateError {
     /// A configured depletion side must begin with a positive real reserve.
     DepletionReserveZero,
     InvalidEndingPolicy,
-    InvalidSellFee,
+    InvalidCreatorFee,
     InvalidInvariant,
 }
 
 impl std::fmt::Display for CreateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::InvalidSellFee => f.write_str("sell fee must be below 10,000 basis points"),
+            Self::InvalidCreatorFee => f.write_str("creator fee must be below 10,000 basis points"),
             Self::InvalidInvariant => f.write_str("the saved pricing invariant is invalid"),
             Self::InvalidEndingPolicy => f.write_str("inconsistent curve ending policy"),
             Self::VirtualReserveAboveBound => {
@@ -56,7 +56,6 @@ impl std::fmt::Display for CreateError {
 impl std::error::Error for CreateError {}
 
 /// Both initial virtual reserves stay below 2^64 so creation-time `k` fits `u128`.
-/// Retained sell collateral increases the pricing invariant after creation.
 pub const VIRTUAL_RESERVE_BOUND: u128 = 1 << 64;
 
 /// A bounded constant-product pool with ordered token roles.
@@ -70,10 +69,11 @@ pub struct Pool {
     pub real_reserve1: u128,
     /// Uncollected token1 fees, excluded from real and virtual reserves.
     pub fees_accrued: u128,
+    pub creator_fees_accrued: u128,
     /// Cumulative token1 fees paid to treasury.
     pub fees_collected: u128,
     pub ending_policy: EndingPolicy,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
     pub close_timestamp: Option<u64>,
     pub close_on_depletion: Option<TokenSide>,
     pub lifecycle: PoolLifecycle,
@@ -92,7 +92,7 @@ pub struct PoolCreateParams {
     pub virtual_reserve0: u128,
     pub virtual_reserve1: u128,
     pub ending_policy: EndingPolicy,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
     pub close_timestamp: Option<u64>,
     pub close_on_depletion: Option<TokenSide>,
 }
@@ -151,7 +151,7 @@ pub struct SwapOutcome {
     pub amount_out: u128,
     /// Fee accrued in the collateral vault for later collection.
     pub protocol_fee: u128,
-    pub retained_fee: u128,
+    pub creator_fee: u128,
     /// Buys charge the collateral input; sells charge the collateral output.
     pub protocol_fee_side: FeeSide,
 }
@@ -224,7 +224,7 @@ impl Pool {
             virtual_reserve0,
             virtual_reserve1,
             ending_policy,
-            sell_fee_bps,
+            creator_fee_bps,
             close_timestamp,
             close_on_depletion,
         } = params;
@@ -239,7 +239,7 @@ impl Pool {
         {
             return Err(CreateError::DepletionReserveZero);
         }
-        SellFeeRate::new(sell_fee_bps).map_err(|_| CreateError::InvalidSellFee)?;
+        CreatorFeeRate::new(creator_fee_bps).map_err(|_| CreateError::InvalidCreatorFee)?;
         validate_policies(ending_policy, close_timestamp, close_on_depletion)?;
         let k = virtual_reserve0
             .checked_mul(virtual_reserve1)
@@ -252,9 +252,10 @@ impl Pool {
             real_reserve0: token0_amount,
             real_reserve1: token1_amount,
             fees_accrued: 0,
+            creator_fees_accrued: 0,
             fees_collected: 0,
             ending_policy,
-            sell_fee_bps,
+            creator_fee_bps,
             close_timestamp,
             close_on_depletion,
             lifecycle: PoolLifecycle::Open,
@@ -277,17 +278,13 @@ impl Pool {
         if pool_fee_bps != 0 {
             return Err(SwapError::PoolFeeUnsupported);
         }
-        let fee_rate = FeeRate::new(protocol_fee_bps).map_err(map_fee_error)?;
-        let is_buy = token_in == TokenSide::Token1;
-        let (effective_input, protocol_fee) = if is_buy {
-            let split = fee_rate.split(amount_in).map_err(map_fee_error)?;
-            (split.net, split.fee)
-        } else {
-            (amount_in, 0)
-        };
-        if effective_input == 0 {
-            return Err(SwapError::InputConsumedByFees);
-        }
+        FeeRate::new(protocol_fee_bps).map_err(map_fee_error)?;
+        let rate = CreatorFeeRate::new(self.creator_fee_bps).map_err(map_fee_error)?;
+        let buy = (token_in == TokenSide::Token1)
+            .then(|| rate.split(amount_in, protocol_fee_bps))
+            .transpose()
+            .map_err(map_fee_error)?;
+        let effective_input = buy.map_or(amount_in, |split| split.net);
         let (virtual_in, virtual_out, _, _) = self.reserves(token_in);
         let amount_out = curve_math::exact_input_amount_out_floor(
             virtual_in,
@@ -299,23 +296,28 @@ impl Pool {
         if amount_out == 0 {
             return Err(SwapError::OutputTooSmall);
         }
-        let (recipient_amount_out, protocol_fee, retained_fee, protocol_fee_side) = if is_buy {
-            (amount_out, protocol_fee, 0, FeeSide::Input)
-        } else {
-            let split = SellFeeRate::new(self.sell_fee_bps)
-                .map_err(map_fee_error)?
-                .split(amount_out, protocol_fee_bps)
-                .map_err(|error| match error {
-                    FeeError::InputConsumedByFees => SwapError::OutputTooSmall,
-                    other => map_fee_error(other),
-                })?;
-            (
-                split.net,
-                split.protocol_fee,
-                split.retained_fee,
-                FeeSide::Output,
-            )
-        };
+        let (recipient_amount_out, protocol_fee, creator_fee, protocol_fee_side) =
+            if let Some(split) = buy {
+                (
+                    amount_out,
+                    split.protocol_fee,
+                    split.creator_fee,
+                    FeeSide::Input,
+                )
+            } else {
+                let split =
+                    rate.split(amount_out, protocol_fee_bps)
+                        .map_err(|error| match error {
+                            FeeError::InputConsumedByFees => SwapError::OutputTooSmall,
+                            other => map_fee_error(other),
+                        })?;
+                (
+                    split.net,
+                    split.protocol_fee,
+                    split.creator_fee,
+                    FeeSide::Output,
+                )
+            };
         if recipient_amount_out < min_amount_out {
             return Err(SwapError::SlippageExceeded);
         }
@@ -327,7 +329,7 @@ impl Pool {
                 raw_amount_out: amount_out,
                 amount_out: recipient_amount_out,
                 protocol_fee,
-                retained_fee,
+                creator_fee,
                 protocol_fee_side,
             },
         )
@@ -347,7 +349,7 @@ impl Pool {
         if amount_out == 0 {
             return Err(SwapError::ZeroAmount);
         }
-        let split = SellFeeRate::new(self.sell_fee_bps)
+        let split = CreatorFeeRate::new(self.creator_fee_bps)
             .and_then(|rate| rate.gross_up(amount_out, protocol_fee_bps))
             .map_err(map_fee_error)?;
         if split.gross > self.real_reserve1 {
@@ -374,7 +376,7 @@ impl Pool {
                 raw_amount_out: split.gross,
                 amount_out: split.net,
                 protocol_fee: split.protocol_fee,
-                retained_fee: split.retained_fee,
+                creator_fee: split.creator_fee,
                 protocol_fee_side: FeeSide::Output,
             },
         )
@@ -389,7 +391,7 @@ impl Pool {
             effective_amount_in: effective_input,
             raw_amount_out: amount_out,
             protocol_fee,
-            retained_fee,
+            creator_fee,
             ..
         } = outcome;
         let (virtual_in, virtual_out, real_in, real_out) = self.reserves(token_in);
@@ -401,16 +403,11 @@ impl Pool {
             .ok_or(SwapError::Arithmetic)?;
         let new_virtual_out = virtual_out
             .checked_sub(amount_out)
-            .and_then(|reserve| reserve.checked_add(retained_fee))
             .ok_or(SwapError::Arithmetic)?;
-        let new_k = if token_in == TokenSide::Token1 {
-            self.k
-        } else {
-            new_virtual_in
-                .checked_mul(retained_fee)
-                .and_then(|growth| self.k.checked_add(growth))
-                .ok_or(SwapError::Arithmetic)?
-        };
+        let creator_fees_accrued = self
+            .creator_fees_accrued
+            .checked_add(creator_fee)
+            .ok_or(SwapError::Arithmetic)?;
         let fees_accrued = self
             .fees_accrued
             .checked_add(protocol_fee)
@@ -422,13 +419,12 @@ impl Pool {
         let collateral_reserve = if token_in == TokenSide::Token1 {
             real_in.checked_add(effective_input)
         } else {
-            real_out
-                .checked_sub(amount_out)
-                .and_then(|reserve| reserve.checked_add(retained_fee))
+            real_out.checked_sub(amount_out)
         }
         .ok_or(SwapError::Arithmetic)?;
         collateral_reserve
             .checked_add(fees_accrued)
+            .and_then(|balance| balance.checked_add(creator_fees_accrued))
             .ok_or(SwapError::Arithmetic)?;
         self.set_reserves(
             token_in,
@@ -439,10 +435,9 @@ impl Pool {
                 .ok_or(SwapError::Arithmetic)?,
             real_out
                 .checked_sub(amount_out)
-                .and_then(|reserve| reserve.checked_add(retained_fee))
                 .ok_or(SwapError::Arithmetic)?,
         );
-        self.k = new_k;
+        self.creator_fees_accrued = creator_fees_accrued;
         self.fees_accrued = fees_accrued;
         self.close_if_depleted();
         Ok(outcome)
@@ -470,7 +465,7 @@ impl Pool {
         if amount_out == 0 {
             return Err(SwapError::ZeroAmount);
         }
-        let (virtual_in, virtual_out, real_in, real_out) = self.reserves(token_in);
+        let (virtual_in, virtual_out, _, real_out) = self.reserves(token_in);
         if amount_out > real_out {
             return Err(SwapError::InsufficientRealOutputReserve);
         }
@@ -483,65 +478,28 @@ impl Pool {
             0 => return Err(SwapError::InputTooSmall),
             input => input,
         };
-        let rate = FeeRate::new(protocol_fee_bps).map_err(map_fee_error)?;
-        let split = rate
-            .gross_up(required_effective_input)
+        let split = CreatorFeeRate::new(self.creator_fee_bps)
+            .and_then(|rate| rate.gross_up(required_effective_input, protocol_fee_bps))
             .map_err(map_fee_error)?;
-        let amount_in = split.gross;
-        let protocol_fee = split.fee;
-        let effective_input = split.net;
-        if amount_in > max_amount_in {
+        if split.gross > max_amount_in {
             return Err(SwapError::SlippageExceeded);
         }
-        let new_virtual_in = virtual_in
-            .checked_add(effective_input)
-            .ok_or(SwapError::Arithmetic)?;
-        let new_virtual_out = virtual_out
-            .checked_sub(amount_out)
-            .ok_or(SwapError::Arithmetic)?;
-        let fees_accrued = self
-            .fees_accrued
-            .checked_add(protocol_fee)
-            .ok_or(SwapError::Arithmetic)?;
-        self.fees_collected
-            .checked_add(fees_accrued)
-            .ok_or(SwapError::Arithmetic)?;
-        // Check vault accounting before mutating any state.
-        let collateral_reserve = if token_in == TokenSide::Token1 {
-            real_in.checked_add(effective_input)
-        } else {
-            real_out.checked_sub(amount_out)
-        }
-        .ok_or(SwapError::Arithmetic)?;
-        collateral_reserve
-            .checked_add(fees_accrued)
-            .ok_or(SwapError::Arithmetic)?;
-        self.set_reserves(
+        self.apply_swap(
             token_in,
-            new_virtual_in,
-            new_virtual_out,
-            real_in
-                .checked_add(effective_input)
-                .ok_or(SwapError::Arithmetic)?,
-            real_out
-                .checked_sub(amount_out)
-                .ok_or(SwapError::Arithmetic)?,
-        );
-        self.fees_accrued = fees_accrued;
-        self.close_if_depleted();
-        Ok(SwapOutcome {
-            amount_in,
-            effective_amount_in: effective_input,
-            raw_amount_out: amount_out,
-            amount_out,
-            protocol_fee,
-            retained_fee: 0,
-            protocol_fee_side: FeeSide::Input,
-        })
+            SwapOutcome {
+                amount_in: split.gross,
+                effective_amount_in: split.net,
+                raw_amount_out: amount_out,
+                amount_out,
+                protocol_fee: split.protocol_fee,
+                creator_fee: split.creator_fee,
+                protocol_fee_side: FeeSide::Input,
+            },
+        )
     }
 
     /// Permissionless and idempotent; neither pricing nor lifecycle changes.
-    pub fn collect_fees(&mut self) -> Result<u128, SwapError> {
+    pub fn collect_fees(&mut self) -> Result<(u128, u128), SwapError> {
         self.validate_policy()
             .map_err(|_| SwapError::InvalidPolicy)?;
         let amount = self.fees_accrued;
@@ -551,7 +509,8 @@ impl Pool {
             .ok_or(SwapError::Arithmetic)?;
         self.fees_collected = total;
         self.fees_accrued = 0;
-        Ok(amount)
+        let creator = std::mem::take(&mut self.creator_fees_accrued);
+        Ok((amount, creator))
     }
 
     pub fn close_pool(&mut self, now: u64) -> Result<(), CloseError> {
@@ -592,12 +551,11 @@ impl Pool {
     }
 
     pub fn validate_policy(&self) -> Result<(), CreateError> {
-        SellFeeRate::new(self.sell_fee_bps).map_err(|_| CreateError::InvalidSellFee)?;
+        CreatorFeeRate::new(self.creator_fee_bps).map_err(|_| CreateError::InvalidCreatorFee)?;
         if self.initial_k == 0
-            || self.k < self.initial_k
+            || self.k != self.initial_k
             || self.virtual_reserve0 == 0
             || self.virtual_reserve1 < self.k.div_ceil(self.virtual_reserve0)
-            || self.sell_fee_bps == 0 && self.k != self.initial_k
         {
             return Err(CreateError::InvalidInvariant);
         }

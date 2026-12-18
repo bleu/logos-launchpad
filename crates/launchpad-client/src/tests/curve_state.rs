@@ -79,19 +79,18 @@ fn loaded_factory_pool_checks_all_immutable_policy_and_pricing_terms() {
     let state = valid_factory_state(sale());
     let pool = matching_factory_pool(&state);
     validate_factory_pool(sale(), &state, &pool).unwrap();
-    for change in 1..=10 {
+    for change in 1..=9 {
         let mut changed = pool.clone();
         match change {
             1 => changed.pool.ending_policy = curve_core::EndingPolicy::Manual,
             2 => changed.pool.close_timestamp = Some(100),
             3 => changed.pool.close_on_depletion = Some(pool::TokenSide::Token1),
             4 => changed.allowed_input_token = Some(pool::TokenSide::Token1),
-            5 => changed.trade_control = curve_core::TradeControl::Running,
+            5 => changed.owner_program.1[0] ^= 1,
             6 => changed.pool.initial_k += 1,
             7 => changed.owner_program.0 = AccountId::new([98; 32]),
             8 => changed.token0_definition_id = AccountId::new([99; 32]),
             9 => changed.buy_policy = fixed_creation().buy_policy,
-            10 => changed.owner_program.1[0] ^= 1,
             _ => unreachable!(),
         }
         assert!(
@@ -102,11 +101,9 @@ fn loaded_factory_pool_checks_all_immutable_policy_and_pricing_terms() {
             "change {change}"
         );
     }
-    let mut paused_state = state.clone();
-    paused_state.pause_policy = curve_core::PausePolicy::AuthorityControlled;
     let mut paused_pool = pool.clone();
     paused_pool.trade_control = curve_core::TradeControl::Paused;
-    validate_factory_pool(sale(), &paused_state, &paused_pool).unwrap();
+    validate_factory_pool(sale(), &state, &paused_pool).unwrap();
     let mut traded_pool = pool;
     traded_pool.pool.virtual_reserve0 -= 1;
     traded_pool.pool.virtual_reserve1 += 1;
@@ -150,9 +147,10 @@ fn loaded_factory_pool_matches_each_selected_ending() {
 }
 
 #[test]
-fn factory_pool_binds_initial_k_and_accepts_current_k_after_retained_sell() {
+fn factory_pool_binds_creator_fee_terms_and_keeps_initial_k_after_a_sell() {
     let mut state = valid_factory_state(sale());
-    state.sell_fee_bps = 1_000;
+    state.creator_fee_bps = 1_000;
+    state.creator_fee_recipient = lee::AccountId::new([17; 32]);
     let mut pool = matching_factory_pool(&state);
     let initial = pool.pool.initial_k;
     let quote = pool
@@ -166,18 +164,25 @@ fn factory_pool_binds_initial_k_and_accepts_current_k_after_retained_sell() {
             now: 1,
         })
         .unwrap();
-    assert!(quote.retained_fee > 0);
-    assert!(pool.pool.k > initial);
+    assert!(quote.creator_fee > 0);
+    assert_eq!(pool.pool.creator_fees_accrued, quote.creator_fee);
+    assert_eq!(pool.pool.k, initial);
     assert_eq!(pool.pool.initial_k, initial);
     validate_factory_pool(sale(), &state, &pool).unwrap();
     let mut changed = pool.clone();
+    changed.creator_fee_recipient = lee::AccountId::new([18; 32]);
+    assert!(matches!(
+        validate_factory_pool(sale(), &state, &changed),
+        Err(ClientError::FactorySaleMismatch)
+    ));
+    changed = pool.clone();
     changed.pool.initial_k += 1;
     assert!(matches!(
         validate_factory_pool(sale(), &state, &changed),
         Err(ClientError::FactorySaleMismatch)
     ));
     changed = pool.clone();
-    changed.pool.sell_fee_bps = 999;
+    changed.pool.creator_fee_bps = 999;
     assert!(matches!(
         validate_factory_pool(sale(), &state, &changed),
         Err(ClientError::FactorySaleMismatch)

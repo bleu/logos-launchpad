@@ -30,7 +30,8 @@ struct TradePreview {
     #[serde(skip_serializing_if = "Option::is_none")]
     same_total_tokens: Option<u128>,
     namespace_fee: u128,
-    retained_sell_fee: u128,
+    creator_fee: u128,
+    creator_fee_bps: u16,
     #[serde(skip_serializing_if = "Option::is_none")]
     pricing_time: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -67,7 +68,8 @@ fn write_preview(
         amount_out: quote.amounts.amount_out,
         same_total_tokens: quote.same_total_tokens,
         namespace_fee: quote.amounts.protocol_fee,
-        retained_sell_fee: quote.amounts.retained_fee,
+        creator_fee: quote.amounts.creator_fee,
+        creator_fee_bps: quote.amounts.creator_fee_bps,
         pricing_time: quote.pricing_time,
         slippage_bps: match quote.limit {
             TradeLimit::SlippageBps(bps) => Some(bps),
@@ -120,12 +122,12 @@ fn write_preview(
         ) {
             "Receipt is after both fees."
         } else {
-            "Spend includes the namespace fee."
+            "Spend includes both fees."
         };
         writeln!(
             output,
-            "  Namespace fee: {} collateral; retained sell fee: {} collateral. {fee_treatment}",
-            preview.namespace_fee, preview.retained_sell_fee
+            "  Namespace fee: {} collateral; creator fee: {} collateral ({} bps). {fee_treatment}",
+            preview.namespace_fee, preview.creator_fee, preview.creator_fee_bps
         )?;
         let choice = preview.slippage_bps.map_or_else(
             || "explicit limit".to_owned(),

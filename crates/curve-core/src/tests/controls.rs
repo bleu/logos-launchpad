@@ -86,7 +86,6 @@ fn namespace_freeze_blocks_each_swap_and_unfreeze_does_not_reopen_expired_pools(
 #[test]
 fn pause_controls_emit_only_authenticated_changes() {
     let mut state = pool_state();
-    state.trade_control = crate::TradeControl::new(crate::PausePolicy::AuthorityControlled);
     for paused in [false, true, true, false, false] {
         let response = start(&state, Message::SetPaused { paused }).unwrap();
         assert!(response.sync_messages.is_empty());
@@ -101,21 +100,19 @@ fn pause_controls_emit_only_authenticated_changes() {
         assert_eq!(response.validity.timestamps.end(), Some(42_000));
         let next = PoolAccount::decode(&response.post_state.unwrap()).unwrap();
         let mut expected = state.clone();
-        expected.trade_control.set_paused(paused).unwrap();
+        expected.trade_control = if paused {
+            TradeControl::Paused
+        } else {
+            TradeControl::Running
+        };
         assert_eq!(next, expected);
         state = next;
     }
 }
 
 #[test]
-fn pause_controls_reject_disabled_closed_withdrawn_and_unfunded_pools() {
+fn pause_controls_reject_closed_withdrawn_and_unfunded_pools() {
     let mut state = pool_state();
-    for paused in [true, false] {
-        assert!(matches!(
-            start(&state, Message::SetPaused { paused }),
-            Err(crate::Error::PauseDisabled)
-        ));
-    }
     state.trade_control = crate::TradeControl::Paused;
     for lifecycle in [pool::PoolLifecycle::Closed, pool::PoolLifecycle::Withdrawn] {
         state.pool.lifecycle = lifecycle;
@@ -181,6 +178,17 @@ fn pause_controls_bind_expiry_even_for_no_ops_and_check_conversion() {
 fn paused_curve_blocks_both_swap_forms_and_directions_at_both_boundaries() {
     let mut state = pool_state();
     state.trade_control = crate::TradeControl::Paused;
+    assert!(matches!(
+        start(
+            &state,
+            Message::SellExactOutput {
+                amount_out: 1,
+                max_amount_in: 100,
+                now: 1
+            }
+        ),
+        Err(Error::Paused)
+    ));
     for token_in in [TOKEN0, TOKEN1] {
         for message in [
             Message::SwapExactInput {

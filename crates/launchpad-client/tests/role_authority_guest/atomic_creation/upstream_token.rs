@@ -23,7 +23,7 @@ const COLLATERAL_SUPPLY: u128 = 1_000;
 #[ignore = "requires fresh application and upstream Token/ATA ELFs and the pinned clock ELF"]
 fn sdk_first_fixed_buy_creates_buyer_ata_and_credits_both_holdings() {
     let (mut state, buyer, sale) = fixed_buy_fixture();
-    let definition = factory_core::compute_definition_pda(sale.namespace, FACTORY, SALT);
+    let definition = sale.token_definition;
     let buyer_ata = ata_address(id(&buyer), definition);
     assert!(state.get_account_by_id_ref(buyer_ata).is_none());
 
@@ -118,16 +118,31 @@ fn fixed_buy_fixture() -> (V03State, TestSigner, LbpSale) {
     let namespace = id(&namespace_signer);
     let mut state = upstream_fixture(&namespace_signer);
     let collateral = create_collateral(&mut state, &buyer_signer);
-    let call = fixed_create(namespace, FACTORY, id(&creator_signer), collateral);
-    execute_create(&mut state, &creator_signer, &call, INCLUSION_TIMESTAMP_MS);
+    let token_definition = issue_token(
+        &mut state,
+        67,
+        "BLUE",
+        Some(id(&creator_signer)),
+        &[(id(&creator_signer), 1_200)],
+    );
     let sale = LbpSale {
         namespace,
         namespace_program_id: CURVE,
         factory_program_id: FACTORY,
         lbp_program_id: LBP,
         launch_salt: SALT,
+        token_definition,
         collateral_definition: collateral,
     };
+    let call = fixed_create(sale, id(&creator_signer));
+    execute_create(&mut state, &creator_signer, &call, INCLUSION_TIMESTAMP_MS);
+    let (factory, _, _) = fixed_addresses(sale);
+    let saved = factory_core::LbpLaunchState::decode(
+        state.get_account_by_id(factory).data.actor_state(FACTORY),
+    )
+    .unwrap();
+    assert_eq!(saved.mint_authority, Some(id(&creator_signer)));
+    assert_eq!(saved.total_supply, 1_200);
     (state, buyer_signer, sale)
 }
 
@@ -146,7 +161,7 @@ fn fixed_buy(sale: LbpSale, buyer: AccountId) -> PublicInvocation<lbp_core::Mess
 
 fn fixed_addresses(sale: LbpSale) -> (AccountId, AccountId, AccountId) {
     let factory = factory_core::compute_factory_pda(sale.namespace, FACTORY, SALT);
-    let definition = factory_core::compute_definition_pda(sale.namespace, FACTORY, SALT);
+    let definition = sale.token_definition;
     let pool = lbp_core::compute_pool_pda(
         sale.namespace,
         LBP,
@@ -227,8 +242,18 @@ fn create_collateral(state: &mut V03State, owner: &TestSigner) -> AccountId {
 }
 
 pub(crate) fn issue_collateral(state: &mut V03State, funding: &[(AccountId, u128)]) -> AccountId {
-    let definition_signer = key(64);
-    let initial_holding_signer = key(65);
+    issue_token(state, 64, "Collateral", None, funding)
+}
+
+fn issue_token(
+    state: &mut V03State,
+    signer: u8,
+    name: &str,
+    mint_authority: Option<AccountId>,
+    funding: &[(AccountId, u128)],
+) -> AccountId {
+    let definition_signer = key(signer);
+    let initial_holding_signer = key(signer + 1);
     let definition_id = id(&definition_signer);
     let initial_holding = Actor::new(id(&initial_holding_signer), TOKEN);
     let definition = Actor::new(definition_id, TOKEN);
@@ -237,14 +262,14 @@ pub(crate) fn issue_collateral(state: &mut V03State, funding: &[(AccountId, u128
         definition,
         declare(&[], &[definition, initial_holding]),
         token::Message::NewDefinition {
-            name: "Collateral".into(),
+            name: name.into(),
             total_supply: funding.iter().map(|(_, amount)| *amount).sum(),
-            mint_authority: None,
+            mint_authority,
             holding: initial_holding.account_id,
         },
         &[&definition_signer, &initial_holding_signer],
     )
-    .expect("create fresh collateral with the Token guest");
+    .expect("create a token definition with the Token guest");
 
     let receiver = Actor::new(ATA, ATA);
     for &(owner, amount) in funding {
@@ -263,7 +288,7 @@ pub(crate) fn issue_collateral(state: &mut V03State, funding: &[(AccountId, u128
             vec![PublicAccountEvidence::Pda { program: ATA, seed }],
             INCLUSION_TIMESTAMP_MS,
         )
-        .expect("create the collateral ATA with the ATA guest");
+        .expect("create the owner ATA with the ATA guest");
         if amount != 0 {
             execute(
                 state,
@@ -275,7 +300,7 @@ pub(crate) fn issue_collateral(state: &mut V03State, funding: &[(AccountId, u128
                 },
                 &[&initial_holding_signer],
             )
-            .expect("fund the collateral ATA with the Token guest");
+            .expect("fund the owner ATA with the Token guest");
         }
         assert_eq!(ata_balance(state, owner, definition_id), amount);
     }

@@ -38,7 +38,7 @@ impl Journey {
         let sell = Order::SellExactInput { tokens: 20 };
         let refused = sdk.prepare(sale.pool, sell, seller).await?;
         let included = sdk.prepare(sale.pool, sell, seller).await?;
-        self.set_paused(&sale, self.fixture.creator, true).await?;
+        self.set_paused(&sale, true).await?;
         let paused = self.trade_state(&sale, seller).await?;
         let rejection = refused.submit(&wallet).await;
         ensure!(
@@ -57,7 +57,7 @@ impl Journey {
         println!("paused sell: refused by simulation and unchanged after an included revert");
         wallet.set_allow_revert(false);
 
-        self.set_paused(&sale, self.fixture.creator, false).await?;
+        self.set_paused(&sale, false).await?;
         self.trade(&sale, Trade::BuyTokens, INVENTORY - ORDER_SIZE)
             .await?;
         assert_eq!(

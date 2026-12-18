@@ -13,14 +13,18 @@ fn sellout_settlement_collects_fees_and_pays_all_recorded_creator_proceeds() {
     state.remaining_inventory = 0;
     state.recorded_collateral = 1_200;
     state.accrued_fees = 13;
+    state.creator_fee_bps = 100;
+    state.accrued_creator_fees = 12;
     let response = settle(&input, &state, 100, config(100, id(43), false), [1_230, 17]).unwrap();
     let next = state_of(&response);
     assert!(next.settlement_progress.is_complete());
     assert_eq!((next.recorded_collateral, next.accrued_fees), (0, 0));
-    assert_eq!(response.sync_messages.len(), 4);
+    assert_eq!(next.accrued_creator_fees, 0);
+    assert_eq!(response.sync_messages.len(), 6);
     for (call, recipient, amount) in [
         (&response.sync_messages[1], id(43), 13),
-        (&response.sync_messages[3], id(60), 1_200),
+        (&response.sync_messages[3], id(61), 12),
+        (&response.sync_messages[5], id(60), 1_200),
     ] {
         assert_eq!(call.to, ata_actor(input.receiver.account_id));
         assert_eq!(
@@ -504,55 +508,59 @@ fn fixed_atomic_settlement_records_accounted_balances_once() {
 fn fixed_completed_retries_still_check_factory_mode_and_recipient() {
     use lbp_core::SettlementProgress;
     let (mut input, mut state) = funded();
-    for progress in [
-        SettlementProgress::ManualComplete,
-        SettlementProgress::Graduated,
+    state.settlement_progress = SettlementProgress::ManualComplete;
+    input.pre_state = borsh::to_vec(&state).unwrap().into();
+    input.message = borsh::to_vec(&Message::SettleFixedPrice {
+        creator: id(60),
+        now: 0,
+    })
+    .unwrap();
+    for from in [
+        None,
+        Some(Actor::new(id(60), id(8))),
+        Some(Actor::new(id(99), state.factory_program_id)),
+        Some(Actor::new(state.factory_owner, id(99))),
     ] {
-        state.settlement_progress = progress;
-        input.pre_state = borsh::to_vec(&state).unwrap().into();
-        input.message = borsh::to_vec(&Message::SettleFixedPrice {
-            creator: id(60),
-            now: 0,
-        })
-        .unwrap();
-        for from in [
-            None,
-            Some(Actor::new(id(60), id(8))),
-            Some(Actor::new(id(99), state.factory_program_id)),
-            Some(Actor::new(state.factory_owner, id(99))),
-        ] {
-            input.from = from;
-            assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
-        }
-        input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
-        let retry = handle(&input).unwrap();
-        assert_eq!(state_of(&retry), state);
-        assert!(retry.sync_messages.is_empty());
-        input.message = borsh::to_vec(&Message::SettleFixedPrice {
-            creator: AccountId::default(),
-            now: 0,
-        })
-        .unwrap();
+        input.from = from;
         assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
-        input.message = borsh::to_vec(&Message::SettleWeighted { creator: id(60) }).unwrap();
-        assert_eq!(handle(&input).err(), Some(lbp_core::Error::InvalidMessage));
     }
+    input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
+    let retry = handle(&input).unwrap();
+    assert_eq!(state_of(&retry), state);
+    assert!(retry.sync_messages.is_empty());
+    input.message = borsh::to_vec(&Message::SettleFixedPrice {
+        creator: AccountId::default(),
+        now: 0,
+    })
+    .unwrap();
+    assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
+    input.message = borsh::to_vec(&Message::SettleWeighted { creator: id(60) }).unwrap();
+    assert_eq!(handle(&input).err(), Some(lbp_core::Error::InvalidMessage));
 }
 
 #[test]
 fn receipt_settlement_requires_saved_namespace_and_canonical_vault_replies() {
     let (mut input, mut state) = funded();
-    state.graduation_adapter = Some(Actor::new(id(70), id(71)));
     state.recorded_collateral = 49;
     state.accrued_fees = 2;
     input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
     input.pre_state = borsh::to_vec(&state).unwrap().into();
     input.message = borsh::to_vec(&Message::Settle {
-        route: lbp_core::SettlementRoute::Graduation,
-        creator: id(60),
-        adapter: state.graduation_adapter,
+        creator: AccountId::default(),
     })
     .unwrap();
+    assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
+    input.message = borsh::to_vec(&Message::Settle { creator: id(60) }).unwrap();
+    for from in [
+        None,
+        Some(Actor::new(id(60), input.receiver.program_account_id)),
+        Some(Actor::new(id(99), state.factory_program_id)),
+        Some(Actor::new(state.factory_owner, id(99))),
+    ] {
+        let mut wrong = input.clone();
+        wrong.from = from;
+        assert_eq!(handle(&wrong).err(), Some(lbp_core::Error::Unauthorized));
+    }
     let mut response = handle(&input).unwrap();
     for (step, bytes) in [
         config(100, id(43), false),
@@ -592,5 +600,27 @@ fn receipt_settlement_requires_saved_namespace_and_canonical_vault_replies() {
     };
     assert_eq!(receipt.eligible.collateral, 49);
     assert_eq!(receipt.pool, input.receiver);
-    assert_eq!(receipt.adapter, state.graduation_adapter);
+    assert_eq!(receipt.creator, id(60));
+    assert_eq!(
+        receipt.progress,
+        lbp_core::SettlementProgress::ManualComplete
+    );
+}
+
+#[test]
+fn collection_rejects_creator_fees_without_a_recipient() {
+    let (input, mut state) = funded();
+    state.creator_fee_recipient = AccountId::default();
+    state.accrued_creator_fees = 1;
+    assert_eq!(
+        operation(
+            &input,
+            &state,
+            Message::CollectFees,
+            config(0, id(43), false),
+            [1, 800, 0]
+        )
+        .err(),
+        Some(lbp_core::Error::InvalidState)
+    );
 }

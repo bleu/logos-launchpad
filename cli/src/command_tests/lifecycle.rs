@@ -25,74 +25,11 @@ use super::{
 use crate::args::Cli;
 
 mod creator_handover;
-mod graduation;
-
-#[tokio::test]
-async fn pause_sale_uses_the_saved_curve_sale() {
-    assert_curve_pause("pause-sale", true).await;
-}
-
-#[tokio::test]
-async fn resume_sale_uses_the_saved_curve_sale() {
-    assert_curve_pause("resume-sale", false).await;
-}
-
-async fn assert_curve_pause(command: &str, paused: bool) {
-    let (mut node, [address, _]) = fee_collection_fixture();
-    assert_sale_pause(
-        &mut node,
-        Actor::new(address, curve_sale().factory_program_id),
-        command,
-        paused,
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn pause_sale_uses_the_saved_fixed_price_and_weighted_sales() {
-    for weighted in [false, true] {
-        let (mut node, factory, _) = funded_lbp_sale(weighted);
-        assert_sale_pause(&mut node, factory, "pause-sale", true).await;
-    }
-}
-
-#[tokio::test]
-async fn resume_sale_uses_the_saved_fixed_price_and_weighted_sales() {
-    for weighted in [false, true] {
-        let (mut node, factory, _) = funded_lbp_sale(weighted);
-        assert_sale_pause(&mut node, factory, "resume-sale", false).await;
-    }
-}
-
-#[tokio::test]
-async fn pause_sale_rejects_a_pool_that_is_not_funded() {
-    let (node, factory, launch) = funded_lbp_sale(false);
-    let mut pool = super::lbp_sale::funded_pool(factory, &launch);
-    pool.funded = false;
-    node.save_live(
-        Actor::new(launch.pool_id, launch.lbp_program_id),
-        borsh::to_vec(&pool).unwrap(),
-    );
-    let (_home, path, wallet, creator) = test_wallet(&node);
-    let (code, result) = run_sale_command(
-        wallet,
-        factory,
-        launch.namespace,
-        "pause-sale",
-        &path,
-        &["--creator", &creator.to_string()],
-        &mut Vec::new(),
-    )
-    .await;
-    assert_eq!(code, 1, "{result}");
-    assert_eq!(result["error"]["category"], "pool_funding_pending");
-    assert_eq!(node.sent_count(), 0);
-}
+mod pause;
 
 fn funded_lbp_sale(weighted: bool) -> (FixtureTransport, Actor, factory_core::LbpLaunchState) {
     let (factory, mut launch) = super::reads::lbp_state(weighted);
     launch.creation_stage = factory_core::LbpCreationStage::Complete;
-    launch.pause_policy = curve_core::PausePolicy::AuthorityControlled;
     let mut node = FixtureTransport::default();
     let pool = super::lbp_sale::funded_pool(factory, &launch);
     node.deploy(factory.program_account_id, programs::clock().id());
@@ -102,39 +39,6 @@ fn funded_lbp_sale(weighted: bool) -> (FixtureTransport, Actor, factory_core::Lb
         borsh::to_vec(&pool).unwrap(),
     );
     (node, factory, launch)
-}
-
-async fn assert_sale_pause(
-    node: &mut FixtureTransport,
-    factory: Actor,
-    command: &str,
-    paused: bool,
-) {
-    use wallet::WalletSequencerClient;
-
-    let hash = HashType([32; 32]);
-    node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
-    let (_home, path, wallet, creator) = test_wallet(node);
-    let (code, result) = run_sale_command(
-        wallet,
-        factory,
-        curve_sale().namespace,
-        command,
-        &path,
-        &["--creator", &creator.to_string()],
-        &mut Vec::new(),
-    )
-    .await;
-    assert_eq!(code, 0, "{result}");
-    assert_eq!(result["status"], "executed");
-    assert_eq!(result["transaction_hash"], hex::encode(hash));
-    let (transaction, _) = node.get_transaction(hash).await.unwrap().unwrap();
-    let (target, bytes) = transaction.public_call().unwrap();
-    assert_eq!(target, factory);
-    assert!(matches!(
-        borsh::from_slice::<factory_core::Message>(bytes).unwrap(),
-        factory_core::Message::SetPaused { creator: signer, paused: flag } if signer == creator && flag == paused
-    ));
 }
 
 #[tokio::test]
@@ -261,6 +165,28 @@ async fn unfreeze_namespace_clears_only_the_emergency_freeze() {
     ));
 }
 
+fn save_emergency_config(
+    node: &FixtureTransport,
+    namespace: AccountId,
+    program: AccountId,
+    authority: AccountId,
+    frozen: bool,
+) {
+    node.save_live(
+        Actor::new(curve_core::compute_config_pda(namespace, program), program),
+        borsh::to_vec(&(
+            *b"LZNSCONF",
+            3_u16,
+            namespace,
+            0_u16,
+            id(5),
+            authority,
+            frozen,
+        ))
+        .unwrap(),
+    );
+}
+
 const FREEZE_HASH: HashType = HashType([33; 32]);
 
 async fn run_namespace_freeze(
@@ -272,18 +198,12 @@ async fn run_namespace_freeze(
     node.deploy(program, programs::clock().id());
     node.acknowledge(FREEZE_HASH, Some(TransactionReceipt::EXEMPT));
     let (_home, path, wallet, signer) = test_wallet(&node);
-    node.save_live(
-        Actor::new(curve_core::compute_config_pda(namespace, program), program),
-        borsh::to_vec(&(
-            *b"LZNSCONF",
-            3_u16,
-            namespace,
-            0_u16,
-            id(5),
-            if holds_role { signer } else { id(6) },
-            command == "unfreeze-namespace",
-        ))
-        .unwrap(),
+    save_emergency_config(
+        &node,
+        namespace,
+        program,
+        if holds_role { signer } else { id(6) },
+        command == "unfreeze-namespace",
     );
     let cli = Cli::try_parse_from([
         "launchpad",
@@ -427,38 +347,6 @@ fn assert_ata_mentioned(transaction: &LeeTransaction, owner: AccountId, definiti
 }
 
 #[tokio::test]
-async fn withdraw_cannot_bypass_a_saved_adapter_with_zero_shares() {
-    let (curve_node, curve_factory, curve) = curve_graduation_fixture();
-    let (lbp_node, lbp_factory, mut lbp) = funded_lbp_sale(true);
-    lbp.graduation_hook = curve.graduation_hook;
-    lbp_node.save_live(lbp_factory, borsh::to_vec(&lbp).unwrap());
-    let pool = super::lbp_sale::funded_pool(lbp_factory, &lbp);
-    lbp_node.save_live(
-        Actor::new(lbp.pool_id, lbp.lbp_program_id),
-        borsh::to_vec(&pool).unwrap(),
-    );
-    for (node, factory, namespace) in [
-        (curve_node, curve_factory, curve.namespace),
-        (lbp_node, lbp_factory, lbp.namespace),
-    ] {
-        let (_home, path, wallet, creator) = test_wallet(&node);
-        let (code, result) = run_sale_command(
-            wallet,
-            factory,
-            namespace,
-            "withdraw",
-            &path,
-            &["--creator", &creator.to_string()],
-            &mut Vec::new(),
-        )
-        .await;
-        assert_eq!(code, 1, "{result}");
-        assert_eq!(result["error"]["category"], "factory_policy");
-        assert_eq!(node.sent_count(), 0);
-    }
-}
-
-#[tokio::test]
 async fn completed_lbp_withdrawal_checks_the_current_creator() {
     let (node, factory, mut launch) = funded_lbp_sale(false);
     launch.settlement_progress = lbp_core::SettlementProgress::ManualComplete;
@@ -520,20 +408,6 @@ fn save_namespace_config(
         ))
         .unwrap(),
     );
-}
-
-fn curve_graduation_fixture() -> (FixtureTransport, Actor, factory_core::FactoryState) {
-    let (mut node, [address, _]) = fee_collection_fixture();
-    let sale = curve_sale();
-    let factory = Actor::new(address, sale.factory_program_id);
-    let mut launch = curve_state(sale);
-    launch.creation_stage = CreationStage::Active;
-    launch.graduation_hook = Some(factory_core::GraduationHook {
-        program_id: id(22),
-        configuration: vec![],
-    });
-    node.save(factory, borsh::to_vec(&launch).unwrap());
-    (node, factory, launch)
 }
 
 fn test_wallet(

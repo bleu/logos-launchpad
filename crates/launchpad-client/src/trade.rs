@@ -91,7 +91,8 @@ pub struct TradeAmounts {
     pub raw_amount_out: u128,
     pub amount_out: u128,
     pub protocol_fee: u128,
-    pub retained_fee: u128,
+    pub creator_fee: u128,
+    pub creator_fee_bps: u16,
 }
 
 impl TradeQuote {
@@ -108,7 +109,8 @@ impl TradeQuote {
                 raw_amount_out: quote.amounts.raw_amount_out,
                 amount_out: quote.amounts.amount_out,
                 protocol_fee: quote.amounts.protocol_fee,
-                retained_fee: quote.amounts.retained_fee,
+                creator_fee: quote.amounts.creator_fee,
+                creator_fee_bps: quote.creator_fee_bps,
             },
             same_total_tokens: quote.same_total_tokens,
             limit: quote.limit,
@@ -397,7 +399,8 @@ async fn observe_lbp_trade(
         },
         amount_out: quote.amount_out,
         protocol_fee: quote.protocol_fee,
-        retained_fee: quote.retained_fee,
+        creator_fee: quote.creator_fee,
+        creator_fee_bps: quote.creator_fee_bps,
     };
     let bound = resolve_bound(trade, amounts.amount_in, amounts.amount_out, limit)?;
     Ok(TradeQuote {

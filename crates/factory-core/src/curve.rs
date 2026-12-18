@@ -15,7 +15,8 @@ fn validate_pool(
     saved: &curve_core::PoolAccount,
 ) -> Result<(), Error> {
     if saved.pool.ending_policy != state.ending_policy
-        || saved.pool.sell_fee_bps != state.sell_fee_bps
+        || saved.creator_fee_recipient != state.creator_fee_recipient
+        || saved.pool.creator_fee_bps != state.creator_fee_bps
         || saved.block_allocation.limit != state.per_block_token_limit
     {
         return Err(Error::InvalidCustody);
@@ -25,7 +26,6 @@ fn validate_pool(
         .validate_policy()
         .map_err(|_| Error::InvalidState)?;
     if saved.buy_policy != state.buy_policy
-        || saved.trade_control.policy() != state.pause_policy
         || saved.early_close.policy() != state.early_close_policy
         || saved.namespace != state.namespace
         || saved.owner != actor.account_id
@@ -91,43 +91,19 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
     let mut pending = state.pending.take()?;
     Some((|| {
         state.validate(input.receiver)?;
-        if matches!(pending.command, Message::ExecuteGraduationHook { .. })
-            && pending.reads.is_empty()
-        {
-            return settlement::finish_graduation(input, state, pending);
-        }
         if pending.proof {
             let creator = match pending.command {
                 Message::CreateFactoryPool { creator, .. }
                 | Message::ContinueCreation { creator, .. }
                 | Message::ClaimCreatorAllocation { creator, .. }
                 | Message::WithdrawFactoryProceeds { creator, .. }
-                | Message::SetPaused { creator, .. }
                 | Message::CloseSale { creator } => creator,
-                Message::ExecuteGraduationHook { creator_hint } => {
-                    creator_hint.ok_or(Error::Unauthorized)?
-                }
                 _ => return Err(Error::InvalidState),
             };
             let role = Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID);
-            if matches!(pending.command, Message::ExecuteGraduationHook { .. }) {
-                if authority::verify_resolved(input, role)? != creator {
-                    return Err(Error::Unauthorized);
-                }
-            } else {
-                authority::verify(input, role, creator)?;
-            }
-            match pending.command {
-                Message::SetPaused { paused, .. } => {
-                    return Ok(controls::forward(
-                        &state,
-                        &curve_core::Message::SetPaused { paused },
-                    ));
-                }
-                Message::CloseSale { .. } => {
-                    return Ok(controls::forward(&state, &curve_core::Message::CloseEarly));
-                }
-                _ => {}
+            authority::verify(input, role, creator)?;
+            if matches!(pending.command, Message::CloseSale { .. }) {
+                return Ok(controls::forward(&state, &curve_core::Message::CloseEarly));
             }
             pending.proof = false;
             state.pending = Some(pending);
@@ -139,10 +115,10 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             if input.from != Some(input.receiver) {
                 return Err(Error::Unauthorized);
             }
-            if input.message != creation::MINT_COMMIT {
+            if input.message != creation::DEPOSIT_COMMIT {
                 return Err(Error::InvalidMessage);
             }
-            return creation::request_mint(input, state, creator, pending);
+            return creation::collect_deposit(input, state, creator, pending);
         }
         let expected = pending
             .reads
@@ -151,13 +127,19 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         if input.from != Some(expected.actor) {
             return Err(Error::Unauthorized);
         }
-        if matches!(pending.command, Message::CreateFactoryPool { .. })
-            && *expected == creation::holding_grant(input.receiver, &state)
-        {
-            return creation::issue_mint(input, state);
-        }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
+        if let Message::SetPaused {
+            emergency_authority,
+            paused,
+        } = pending.command
+        {
+            verify_emergency(&reply, state.namespace, emergency_authority)?;
+            return Ok(controls::forward(
+                &state,
+                &curve_core::Message::SetPaused { paused },
+            ));
+        }
         if matches!(pending.command, Message::CollectFees { .. }) {
             let pool =
                 curve_core::PoolAccount::decode(&reply.state).map_err(|_| Error::InvalidState)?;
@@ -178,9 +160,8 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             Message::ClaimCreatorAllocation { creator, .. } => {
                 settlement::finish_claim(input, state, creator, &pending.values)
             }
-            command @ (Message::WithdrawFactoryProceeds { .. }
-            | Message::ExecuteGraduationHook { .. }) => {
-                settlement::finish_payout(input, state, command, &pending.values)
+            Message::WithdrawFactoryProceeds { creator, now } => {
+                settlement::finish_payout(input, state, creator, now, &pending.values)
             }
             Message::ContinueCreation { now, .. } => {
                 creation::finish_stage(input, state, now, &pending.values)
