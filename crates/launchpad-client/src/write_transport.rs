@@ -23,7 +23,8 @@ pub struct WriteTransport<C> {
     inner: C,
     before_send: Option<Arc<BeforeSend>>,
     #[cfg(feature = "standalone-test")]
-    private_lost_reply: Option<Arc<BeforeSend>>,
+    private_lost_reply: bool,
+    before_private_send: Option<Arc<BeforeSend>>,
 }
 
 impl<C> WriteTransport<C> {
@@ -32,7 +33,8 @@ impl<C> WriteTransport<C> {
             inner,
             before_send: None,
             #[cfg(feature = "standalone-test")]
-            private_lost_reply: None,
+            private_lost_reply: false,
+            before_private_send: None,
         }
     }
 
@@ -46,6 +48,15 @@ impl<C> WriteTransport<C> {
         self
     }
 
+    /// Record the signed private hash before submission. A callback error blocks the send.
+    pub fn with_before_private_send(
+        mut self,
+        callback: impl Fn(HashType) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        self.before_private_send = Some(Arc::new(callback));
+        self
+    }
+
     /// Save the signed private transaction hash before sending, then drop a successful reply.
     /// The callback must reject duplicate attempts. A callback error blocks the send.
     #[cfg(feature = "standalone-test")]
@@ -53,8 +64,8 @@ impl<C> WriteTransport<C> {
         mut self,
         callback: impl Fn(HashType) -> io::Result<()> + Send + Sync + 'static,
     ) -> Self {
-        self.private_lost_reply = Some(Arc::new(callback));
-        self
+        self.private_lost_reply = true;
+        self.with_before_private_send(callback)
     }
 
     #[cfg(feature = "standalone-test")]
@@ -130,26 +141,25 @@ impl<C: WalletSequencerClient> WalletSequencerClient for WriteTransport<C> {
 
     async fn send_transaction(&self, tx: LeeTransaction) -> Result<HashType, Self::Error> {
         let hash = tx.hash();
-        if matches!(tx, LeeTransaction::Public(_))
-            && let Some(before_send) = &self.before_send
-        {
+        let private = matches!(tx, LeeTransaction::PrivacyPreserving(_));
+        let callback = if private {
+            &self.before_private_send
+        } else {
+            &self.before_send
+        };
+        if let Some(before_send) = callback {
             before_send(hash).map_err(TransportError::BeforeSend)?;
         }
-        #[cfg(feature = "standalone-test")]
-        if let (LeeTransaction::PrivacyPreserving(_), Some(callback)) =
-            (&tx, &self.private_lost_reply)
-        {
-            callback(hash).map_err(TransportError::BeforeSend)?;
-            self.inner
-                .send_transaction(tx)
-                .await
-                .map_err(|source| TransportError::Send { hash, source })?;
-            return Err(TransportError::PrivateLostReply);
-        }
-        self.inner
+        let acknowledged = self
+            .inner
             .send_transaction(tx)
             .await
-            .map_err(|source| TransportError::Send { hash, source })
+            .map_err(|source| TransportError::Send { hash, source })?;
+        #[cfg(feature = "standalone-test")]
+        if private && self.private_lost_reply {
+            return Err(TransportError::PrivateLostReply);
+        }
+        Ok(acknowledged)
     }
 
     async fn get_zone_id(&self) -> Result<[u8; 32], Self::Error> {
@@ -319,6 +329,16 @@ mod tests {
             WitnessSet::from_raw_parts(vec![], Proof::from_inner(vec![1])),
         ));
         let hash = tx.hash();
+        let mut normal = fixture::FixtureTransport::default();
+        normal.acknowledge(hash, None);
+        let transport =
+            WriteTransport::new(normal.clone()).with_before_private_send(move |saved| {
+                assert_eq!(saved, hash);
+                assert_eq!(normal.sent_count(), 0);
+                Ok(())
+            });
+        assert_eq!(transport.send_transaction(tx.clone()).await.unwrap(), hash);
+
         let mut node = fixture::FixtureTransport::default();
         node.acknowledge(hash, None);
         let journal = Arc::new(Mutex::new(None));

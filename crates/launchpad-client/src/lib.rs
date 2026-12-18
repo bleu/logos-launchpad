@@ -12,6 +12,7 @@ mod lifecycle;
 mod namespace;
 mod namespace_builders;
 mod private_attempt;
+mod private_collection;
 mod private_holding;
 mod quotes;
 mod sale_info;
@@ -77,6 +78,11 @@ pub use private_attempt::{
     PrivateAttempt, PrivateAttemptError, PrivateAttemptJournal, PrivateAttemptStatus,
     PrivateSubmission,
 };
+pub use private_collection::{
+    PrivateReturns, PrivateStep, PrivateTradeProgress, PrivateTradeSession,
+};
+#[cfg(feature = "standalone-test")]
+pub use private_holding::{DirectCurveBuy, prepare_direct_curve_buy};
 pub use private_holding::{PrivateHoldingSetup, prepare_private_holding, prepare_private_return};
 pub use quotes::{quote_buy, quote_buy_with_collateral, quote_lbp_trade, quote_sell};
 pub use sale_info::{
