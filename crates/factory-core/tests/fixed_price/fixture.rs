@@ -9,7 +9,6 @@ pub(super) fn inputs() -> FixedPriceInputs {
     FixedPriceInputs {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
-        pause_policy: curve_core::PausePolicy::Disabled,
         early_close_policy: factory_core::EarlyClosePolicy::default(),
         ending_policy: factory_core::EndingPolicy::Either,
         trade_mode: factory_core::TradeMode::BuyOnly,
@@ -92,7 +91,6 @@ pub(super) fn prepared_pool(
     let inputs = lbp_core::FixedPricePoolInputs {
         per_block_token_limit: state.per_block_token_limit,
         buy_policy: state.buy_policy.clone(),
-        pause_policy: state.pause_policy,
         early_close_policy: state.early_close_policy,
         ending_policy: state.ending_policy,
         trade_mode: state.trade_mode,

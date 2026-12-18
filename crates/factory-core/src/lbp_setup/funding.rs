@@ -112,7 +112,6 @@ pub(super) fn prepare(
             inputs: lbp_core::FixedPricePoolInputs {
                 per_block_token_limit: state.per_block_token_limit,
                 buy_policy: state.buy_policy.clone(),
-                pause_policy: state.pause_policy,
                 early_close_policy: state.early_close_policy,
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
@@ -139,7 +138,6 @@ pub(super) fn prepare(
             inputs: lbp_core::WeightedPoolInputs {
                 per_block_token_limit: state.per_block_token_limit,
                 buy_policy: state.buy_policy.clone(),
-                pause_policy: state.pause_policy,
                 early_close_policy: state.early_close_policy,
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
@@ -184,7 +182,6 @@ pub(super) fn validate_completion(
         return Err(Error::InvalidCustody);
     }
     if pool.buy_policy != state.buy_policy
-        || pool.trade_control.policy() != state.pause_policy
         || pool.early_close != curve_core::EarlyCloseControl::new(state.early_close_policy)
         || pool.funded
         || pool.settlement_progress != SettlementProgress::Unselected

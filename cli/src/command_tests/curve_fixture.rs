@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use factory_core::{CreationStage, FactoryState, SettlementStage, TradeMode};
-use launchpad_client::{BuyPolicy, EndingPolicy, FactorySale, PausePolicy};
+use launchpad_client::{BuyPolicy, EndingPolicy, FactorySale};
 use lee::AccountId;
 use lee_core::account::Actor;
 
@@ -55,7 +55,6 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
     let bytes = borsh::to_vec(&(
         (
             BuyPolicy::Open,
-            PausePolicy::Disabled,
             curve_core::EarlyClosePolicy::Disabled,
             EndingPolicy::Depletion,
             TradeMode::BuyAndSell,
@@ -108,7 +107,7 @@ pub(super) fn curve_transport() -> FixtureTransport {
 pub(super) fn funded_curve_pool(state: &FactoryState, factory: Actor) -> curve_core::PoolAccount {
     curve_core::PoolAccount {
         buy_policy: state.buy_policy.clone(),
-        trade_control: curve_core::TradeControl::Unrestricted,
+        trade_control: curve_core::TradeControl::Running,
         early_close: curve_core::EarlyCloseControl::new(state.early_close_policy),
         allowed_input_token: None,
         funded: true,

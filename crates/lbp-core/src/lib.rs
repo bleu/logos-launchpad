@@ -2,8 +2,8 @@
 
 pub use curve_core::{AllowlistPolicy, BuyPolicy, MembershipPath};
 pub use sale_policy::{
-    EarlyCloseControl, EarlyClosePolicy, EndingPolicy, PausePolicy, SettlementAmounts,
-    SettlementProgress, TradeControl, TradeMode,
+    EarlyCloseControl, EarlyClosePolicy, EndingPolicy, SettlementAmounts, SettlementProgress,
+    TradeControl, TradeMode,
 };
 use sale_policy::{EndingDecision, EndingError, TimeBounds};
 
@@ -70,7 +70,6 @@ pub enum CreatorAllocationRelease {
 pub struct FixedPricePoolInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
@@ -101,7 +100,6 @@ pub struct FixedPricePoolInputs {
 pub struct WeightedPoolInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
@@ -297,7 +295,6 @@ pub enum Error {
     MathAccuracy,
     PowerUnderflow,
     Underfunded,
-    PauseDisabled,
     TradeDirectionUnsupported,
     BlockAllocationExceeded,
     EarlyCloseDisabled,
@@ -682,7 +679,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             let state = PoolAccount {
                 block_allocation: BlockAllocation::new(inputs.per_block_token_limit)?,
                 buy_policy: inputs.buy_policy,
-                trade_control: TradeControl::new(inputs.pause_policy),
+                trade_control: TradeControl::Running,
                 early_close: EarlyCloseControl::new(inputs.early_close_policy),
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
@@ -809,7 +806,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             let state = PoolAccount {
                 block_allocation: BlockAllocation::new(inputs.per_block_token_limit)?,
                 buy_policy: inputs.buy_policy,
-                trade_control: TradeControl::new(inputs.pause_policy),
+                trade_control: TradeControl::Running,
                 early_close: EarlyCloseControl::new(inputs.early_close_policy),
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,

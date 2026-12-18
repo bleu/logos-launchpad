@@ -53,6 +53,30 @@ impl FixedFactoryEnv {
         )
     }
 
+    pub(super) fn set_paused(
+        &mut self,
+        paused: bool,
+        timestamp: u64,
+    ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
+        let pool = if self.actors.contains(&Actor::new(self.pool, CURVE)) {
+            Actor::new(self.pool, CURVE)
+        } else {
+            Actor::new(self.pool, LBP)
+        };
+        let key = emergency_key();
+        pause_at(
+            &mut self.state,
+            self.factory,
+            pool,
+            &key,
+            factory_core::Message::SetPaused {
+                emergency_authority: public_account_id(&key),
+                paused,
+            },
+            timestamp,
+        )
+    }
+
     pub(super) fn buy(&mut self, amount_out: u128, max_amount_in: u128) {
         fixed_execute_at(
             &mut self.state,
@@ -74,18 +98,9 @@ pub(super) fn fixed_factory_env(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_policy(end, release, curve_core::PausePolicy::Disabled)
-}
-
-pub(super) fn fixed_factory_env_with_policy(
-    end: Option<u64>,
-    release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
-) -> FixedFactoryEnv {
     fixed_factory_env_with_ending(
         end,
         release,
-        pause_policy,
         if end.is_some() {
             lbp_core::EndingPolicy::Either
         } else {
@@ -97,32 +112,23 @@ pub(super) fn fixed_factory_env_with_policy(
 pub(super) fn fixed_factory_env_with_ending(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_trade_mode(
-        end,
-        release,
-        pause_policy,
-        ending_policy,
-        lbp_core::TradeMode::BuyOnly,
-    )
+    fixed_factory_env_with_trade_mode(end, release, ending_policy, lbp_core::TradeMode::BuyOnly)
 }
 
 pub(super) fn fixed_factory_env_with_trade_mode(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     trade_mode: lbp_core::TradeMode,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_sell_fee(end, release, pause_policy, ending_policy, trade_mode, 0)
+    fixed_factory_env_with_sell_fee(end, release, ending_policy, trade_mode, 0)
 }
 
 pub(super) fn fixed_factory_env_with_sell_fee(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     trade_mode: lbp_core::TradeMode,
     sell_fee_bps: u16,
@@ -130,7 +136,6 @@ pub(super) fn fixed_factory_env_with_sell_fee(
     fixed_factory_env_with_early_close(
         end,
         release,
-        pause_policy,
         ending_policy,
         trade_mode,
         sell_fee_bps,
@@ -141,7 +146,6 @@ pub(super) fn fixed_factory_env_with_sell_fee(
 pub(super) fn fixed_factory_env_with_early_close(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
-    pause_policy: curve_core::PausePolicy,
     ending_policy: lbp_core::EndingPolicy,
     trade_mode: lbp_core::TradeMode,
     sell_fee_bps: u16,
@@ -228,7 +232,6 @@ pub(super) fn fixed_factory_env_with_early_close(
             inputs: factory_core::FixedPriceInputs {
                 per_block_token_limit: None,
                 buy_policy: policy.clone(),
-                pause_policy,
                 early_close_policy,
                 ending_policy,
                 trade_mode,

@@ -675,8 +675,7 @@ async fn buy_only_rejects_a_sell_against_valid_saved_state() {
 async fn a_paused_frozen_or_ended_sale_cannot_be_quoted() {
     let trade = Trade::BuyExactOutput { tokens: 400 };
     let mut transport = trade_fixture();
-    let (mut state, mut pool) = trade_state();
-    state.pause_policy = crate::PausePolicy::AuthorityControlled;
+    let (state, mut pool) = trade_state();
     pool.trade_control = crate::TradeControl::Paused;
     save_trade_state(&mut transport, &state, &pool);
     assert!(matches!(

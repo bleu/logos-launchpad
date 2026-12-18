@@ -16,7 +16,6 @@ pub(super) fn creation() -> ReceiveInput {
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::CreateFactoryPool {
             buy_policy: curve_core::BuyPolicy::Open,
-            pause_policy: curve_core::PausePolicy::Disabled,
             early_close_policy: factory_core::EarlyClosePolicy::default(),
             ending_policy: factory_core::EndingPolicy::Either,
             trade_mode: 0,
@@ -181,7 +180,7 @@ pub(super) fn pool_state(
 ) -> curve_core::PoolAccount {
     curve_core::PoolAccount {
         buy_policy: state.buy_policy.clone(),
-        trade_control: curve_core::TradeControl::new(state.pause_policy),
+        trade_control: curve_core::TradeControl::Running,
         early_close: curve_core::EarlyCloseControl::new(state.early_close_policy),
         allowed_input_token: match state.trade_mode {
             TradeMode::BuyOnly => Some(pool::TokenSide::Token1),

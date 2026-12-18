@@ -64,7 +64,7 @@ fn weighted_repeated_pause_succeeds_without_event() {
 #[test]
 fn weighted_pause_blocks_both_buy_forms() {
     let (mut input, mut state) = funded();
-    state.trade_control.set_paused(true).unwrap();
+    state.trade_control.set_paused(true);
     for message in [
         Message::BuyWeightedExactInput {
             membership: None,
@@ -110,7 +110,7 @@ fn weighted_fees_collectible_when_paused() {
     let (input, mut state) = funded();
     state.accrued_fees = 5;
     state.recorded_collateral = 100;
-    state.trade_control.set_paused(true).unwrap();
+    state.trade_control.set_paused(true);
     let response = operation(
         &input,
         &state,
@@ -189,10 +189,7 @@ fn common_weighted_controls_match_legacy_events_and_keep_the_scheduled_end() {
         assert_eq!(common.validity.timestamps.start(), None);
         assert_eq!(common.validity.timestamps.end(), Some(3_000_000));
         state = state_of(&common);
-        assert_eq!(
-            state.trade_control.policy(),
-            lbp_core::PausePolicy::AuthorityControlled
-        );
+        assert_eq!(state.trade_control.is_paused(), paused);
         for from in [
             None,
             Some(Actor::new(id(50), id(8))),
@@ -218,7 +215,7 @@ fn common_weighted_controls_match_legacy_events_and_keep_the_scheduled_end() {
 }
 
 #[test]
-fn weighted_controls_reject_disabled_unfunded_settled_and_overflow_even_on_noops() {
+fn weighted_controls_reject_unfunded_settled_and_overflow_even_on_noops() {
     let (mut input, original) = funded();
     input.from = Some(Actor::new(
         original.factory_owner,
@@ -226,14 +223,10 @@ fn weighted_controls_reject_disabled_unfunded_settled_and_overflow_even_on_noops
     ));
     for legacy in [false, true] {
         for paused in [false, true] {
-            for case in 0..4 {
+            for case in 1..=3 {
                 let mut state = original.clone();
-                state.trade_control.set_paused(paused).unwrap();
+                state.trade_control.set_paused(paused);
                 let expected = match case {
-                    0 => {
-                        state.trade_control = lbp_core::TradeControl::Unrestricted;
-                        lbp_core::Error::PauseDisabled
-                    }
                     1 => {
                         state.funded = false;
                         lbp_core::Error::PendingFunding

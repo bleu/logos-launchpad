@@ -30,7 +30,6 @@
     ],
     "eligibility_policy": [],
     "events": [
-      "controls",
       "terms"
     ],
     "factory": [
@@ -187,36 +186,17 @@
           }
         ]
       },
-      "PausePolicy": {
-        "variants": [
-          {
-            "fields": [],
-            "name": "Disabled",
-            "tag": 0
-          },
-          {
-            "fields": [],
-            "name": "AuthorityControlled",
-            "tag": 1
-          }
-        ]
-      },
       "TradeControl": {
         "variants": [
           {
             "fields": [],
-            "name": "Unrestricted",
+            "name": "Running",
             "tag": 0
           },
           {
             "fields": [],
-            "name": "Running",
-            "tag": 1
-          },
-          {
-            "fields": [],
             "name": "Paused",
-            "tag": 2
+            "tag": 1
           }
         ]
       }
@@ -365,10 +345,6 @@
               {
                 "name": "buy_policy",
                 "type": "BuyPolicy"
-              },
-              {
-                "name": "pause_policy",
-                "type": "PausePolicy"
               },
               {
                 "name": "early_close_policy",
@@ -726,10 +702,6 @@
           {
             "name": "ending",
             "type": "EndingPolicy"
-          },
-          {
-            "name": "pause",
-            "type": "PausePolicy"
           },
           {
             "name": "sell_fee_bps",
@@ -1229,10 +1201,6 @@
             "type": "BuyPolicy"
           },
           {
-            "name": "pause_policy",
-            "type": "PausePolicy"
-          },
-          {
             "name": "early_close_policy",
             "type": "EarlyClosePolicy"
           },
@@ -1349,10 +1317,6 @@
               {
                 "name": "buy_policy",
                 "type": "BuyPolicy"
-              },
-              {
-                "name": "pause_policy",
-                "type": "PausePolicy"
               },
               {
                 "name": "early_close_policy",
@@ -1532,7 +1496,7 @@
           {
             "fields": [
               {
-                "name": "creator",
+                "name": "emergency_authority",
                 "type": "AccountId"
               },
               {
@@ -1566,7 +1530,7 @@
           {
             "fields": [
               {
-                "name": "creator",
+                "name": "emergency_authority",
                 "type": "AccountId"
               },
               {
@@ -1727,10 +1691,6 @@
           {
             "name": "buy_policy",
             "type": "BuyPolicy"
-          },
-          {
-            "name": "pause_policy",
-            "type": "PausePolicy"
           },
           {
             "name": "early_close_policy",
@@ -2252,10 +2212,6 @@
             "type": "BuyPolicy"
           },
           {
-            "name": "pause_policy",
-            "type": "PausePolicy"
-          },
-          {
             "name": "early_close_policy",
             "type": "EarlyClosePolicy"
           },
@@ -2420,10 +2376,6 @@
             "type": "curve::BuyPolicy"
           },
           {
-            "name": "pause_policy",
-            "type": "PausePolicy"
-          },
-          {
             "name": "early_close_policy",
             "type": "EarlyClosePolicy"
           },
@@ -2534,10 +2486,6 @@
           {
             "name": "buy_policy",
             "type": "curve::BuyPolicy"
-          },
-          {
-            "name": "pause_policy",
-            "type": "PausePolicy"
           },
           {
             "name": "early_close_policy",
@@ -2757,10 +2705,6 @@
           {
             "name": "buy_policy",
             "type": "curve::BuyPolicy"
-          },
-          {
-            "name": "pause_policy",
-            "type": "PausePolicy"
           },
           {
             "name": "early_close_policy",

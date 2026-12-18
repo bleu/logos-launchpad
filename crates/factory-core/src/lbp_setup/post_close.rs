@@ -21,10 +21,25 @@ pub(crate) fn begin_payout(input: &ReceiveInput, command: Message) -> Result<Res
         return Err(Error::CreationPending);
     }
     let creator = match command {
+        Message::SetPaused {
+            emergency_authority,
+            ..
+        }
+        | Message::SetWeightedPaused {
+            emergency_authority,
+            ..
+        } => {
+            state.pending = Some(Pending::pause(
+                input,
+                command,
+                state.namespace,
+                state.namespace_program_id,
+                emergency_authority,
+            )?);
+            return Ok(state.next());
+        }
         Message::WithdrawFactoryProceeds { creator, .. }
         | Message::ClaimCreatorAllocation { creator, .. }
-        | Message::SetPaused { creator, .. }
-        | Message::SetWeightedPaused { creator, .. }
         | Message::CloseSale { creator }
         | Message::WithdrawWeightedProceeds { creator }
         | Message::ClaimWeightedAllocation { creator } => creator,
@@ -78,8 +93,8 @@ pub(super) fn resume_authorized(
             &lbp_core::Message::SetPaused { paused },
         )),
         Message::CloseSale { .. } => Ok(forward_control(&state, &lbp_core::Message::CloseEarly)),
-        Message::SetWeightedPaused { paused, .. } => Ok(state.response().send_sync(
-            Actor::new(state.pool_id, state.lbp_program_id),
+        Message::SetWeightedPaused { paused, .. } => Ok(forward_control(
+            &state,
             &lbp_core::Message::SetWeightedPaused { paused },
         )),
         Message::ClaimCreatorAllocation { .. } | Message::ClaimWeightedAllocation { .. }
@@ -219,7 +234,6 @@ impl LbpLaunchState {
             return Err(Error::InvalidCustody);
         }
         if pool.buy_policy != self.buy_policy
-            || pool.trade_control.policy() != self.pause_policy
             || pool.early_close.policy() != self.early_close_policy
             || !payout_mode_matches(self.mode, pool.mode)
             || pool.namespace != self.namespace

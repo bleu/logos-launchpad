@@ -10,13 +10,7 @@ const PRIVATE: &str = "Private/11111111111111111111111111111111";
 #[test]
 fn private_creator_lifecycle_is_rejected_before_wallet_access() {
     let salt = "11".repeat(32);
-    for command in [
-        "pause-sale",
-        "resume-sale",
-        "close-sale",
-        "withdraw",
-        "claim",
-    ] {
+    for command in ["close-sale", "withdraw", "claim"] {
         let error = Cli::try_parse_from([
             "launchpad",
             command,
@@ -414,10 +408,6 @@ fn create_sale_validates_sell_fees_and_creator_controls() {
         launchpad_client::EndingPolicy::Depletion
     );
     assert_eq!(
-        args.sale_request().pause_policy,
-        launchpad_client::PausePolicy::Disabled
-    );
-    assert_eq!(
         args.sale_request().early_close_policy,
         launchpad_client::EarlyClosePolicy::Disabled
     );
@@ -462,15 +452,12 @@ fn create_sale_validates_sell_fees_and_creator_controls() {
             .validate_route()
             .is_err()
     );
+    assert!(Cli::try_parse_from(arguments.iter().copied().chain(["--pausable"])).is_err());
     let mut creator_controls = arguments.clone();
-    creator_controls.extend(["--pausable", "--allow-early-close"]);
+    creator_controls.push("--allow-early-close");
     let Command::CreateSale(args) = Cli::try_parse_from(creator_controls).unwrap().command else {
         panic!("create sale")
     };
-    assert_eq!(
-        args.sale_request().pause_policy,
-        launchpad_client::PausePolicy::AuthorityControlled
-    );
     assert_eq!(
         args.sale_request().early_close_policy,
         launchpad_client::EarlyClosePolicy::CreatorControlled

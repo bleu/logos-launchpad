@@ -125,6 +125,42 @@ pub(super) struct FactoryPoolAddresses {
     pub(super) pool: AccountId,
 }
 
+pub(super) fn pause_invocation(
+    namespace: AccountId,
+    namespace_program: AccountId,
+    salt: [u8; 32],
+    factory: Actor,
+    pool: Actor,
+    emergency_authority: AccountId,
+    paused: bool,
+) -> PublicInvocation<factory_core::Message> {
+    let signer = Actor::new(emergency_authority, namespace_program);
+    let config = curve_core::compute_config_pda(namespace, namespace_program);
+    invocation(
+        factory,
+        vec![
+            signer,
+            Actor::new(config, namespace_program),
+            Actor::new(factory.account_id, pool.program_account_id),
+            pool,
+            clock_actor(),
+        ],
+        vec![signer],
+        factory_core::Message::SetPaused {
+            emergency_authority,
+            paused,
+        },
+    )
+    .with_pda(
+        factory.program_account_id,
+        factory_core::compute_factory_seed(namespace, salt),
+    )
+    .with_pda(
+        namespace_program,
+        curve_core::compute_config_pda_seed(namespace),
+    )
+}
+
 /// Builds a nomination signed by the current holder. An all-zero `next` cancels the nomination.
 pub fn build_nominate_role_invocation(
     role: AccountId,

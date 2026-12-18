@@ -508,7 +508,6 @@ fn fixed_live_namespace_rate_only_combines_with_retention_for_sells() {
     state.trade_mode = lbp_core::TradeMode::BuyAndSell;
     state.sell_fee_bps = 6000;
     state.recorded_collateral = 100;
-    state.trade_control = lbp_core::TradeControl::Running;
     for namespace_bps in [4000, 5000, 9999] {
         assert_eq!(
             quote_trade(

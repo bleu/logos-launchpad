@@ -199,7 +199,6 @@ fn terms(terms: &SavedSaleTerms) -> Value {
         "current_total_supply": terms.current_total_supply,
         "current_mint_authority": terms.current_mint_authority.map(|id| id.to_string()),
         "buy_policy": terms.buy_policy,
-        "pause_policy": terms.pause_policy,
         "early_close_policy": terms.early_close_policy,
         "ending_policy": terms.ending_policy,
         "trade_mode": TradeModeArg::from(terms.trade_mode),

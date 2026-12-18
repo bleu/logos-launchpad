@@ -151,7 +151,6 @@ fn verify_lbp_creation(info: SaleInfo, request: &LbpCreateRequest) -> Result<Acc
                 && terms.sale_inventory == $inputs.sale_inventory
                 && terms.creator_allocation == $inputs.creator_allocation
                 && terms.buy_policy == $inputs.buy_policy
-                && terms.pause_policy == $inputs.pause_policy
                 && terms.early_close_policy == $inputs.early_close_policy
                 && terms.ending_policy == $inputs.ending_policy
                 && terms.trade_mode == $inputs.trade_mode
@@ -263,23 +262,31 @@ pub async fn submit_creator_handover(
     .await
 }
 
-/// Set the creator pause state on a funded factory sale.
+/// Pause or resume a funded sale with the current namespace emergency authority.
 pub async fn set_sale_paused(
     wallet: &PublicWriteWallet<impl WalletSequencerClient>,
     factory: &ProgramHandle,
     namespace: AccountId,
     launch_salt: [u8; 32],
-    creator: AccountId,
     paused: bool,
 ) -> Result<HashType> {
     let sale =
         load_funded_sale(wallet.client(), namespace, factory.account_id, launch_salt).await?;
+    let namespace_program = match &sale {
+        SavedFactorySale::Curve(sale, _) => sale.curve_program_id,
+        SavedFactorySale::Lbp(sale, _) => sale.namespace_program_id,
+    };
+    let config = crate::load_curve_config(namespace, wallet.client(), namespace_program).await?;
+    let signer = config.emergency.authority();
+    wallet
+        .get_account_initial_key(signer)
+        .ok_or(ClientError::PublicSigningKeyUnavailable(signer))?;
     let call = match sale {
         SavedFactorySale::Curve(sale, _) => {
-            crate::build_set_factory_paused_invocation(sale, creator, paused)
+            crate::build_set_factory_paused_invocation(sale, signer, paused)
         }
         SavedFactorySale::Lbp(sale, _) => {
-            crate::build_set_lbp_paused_invocation(sale, creator, paused)
+            crate::build_set_lbp_paused_invocation(sale, signer, paused)
         }
     };
     submit_public_invocation(wallet, factory, call).await
@@ -581,7 +588,6 @@ fn validate_completed_creation(
         return Err(ClientError::CreationIncomplete);
     }
     if !(state.buy_policy == request.buy_policy
-        && state.pause_policy == request.pause_policy
         && state.early_close_policy == request.early_close_policy
         && state.ending_policy == request.ending_policy
         && state.trade_mode == request.trade_mode

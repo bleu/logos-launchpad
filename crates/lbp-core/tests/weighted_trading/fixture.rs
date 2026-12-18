@@ -24,7 +24,6 @@ pub(super) fn weighted_inputs() -> WeightedPoolInputs {
     WeightedPoolInputs {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
-        pause_policy: lbp_core::PausePolicy::AuthorityControlled,
         early_close_policy: lbp_core::EarlyClosePolicy::default(),
         ending_policy: lbp_core::EndingPolicy::Scheduled,
         trade_mode: lbp_core::TradeMode::BuyOnly,

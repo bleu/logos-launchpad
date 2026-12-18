@@ -318,18 +318,12 @@ fn fixed_price_allocation_rejects_a_different_pool_buy_policy() {
 }
 
 #[test]
-fn paused_fixed_price_allocation_uses_immutable_policy_and_keeps_close_bounds() {
-    let (input, mut state) = completed();
-    state.pause_policy = curve_core::PausePolicy::AuthorityControlled;
+fn paused_fixed_price_allocation_keeps_close_bounds() {
+    let (input, state) = completed();
     let mut pool = active_pool(&state, input.receiver);
     pool.trade_control = curve_core::TradeControl::Paused;
     let response = claim_allocation(&input, &state, &pool, 0, 200).unwrap();
     assert_eq!(response.validity.timestamps.start(), Some(200_000));
-    pool.trade_control = curve_core::TradeControl::Unrestricted;
-    assert_eq!(
-        claim_allocation(&input, &state, &pool, 200, 200).err(),
-        Some(Error::InvalidState)
-    );
 }
 
 #[test]

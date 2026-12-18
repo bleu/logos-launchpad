@@ -37,12 +37,8 @@ async fn demonstrate_sale_journeys_on_standalone_lez() -> Result<()> {
     let curve = journey.create(Engine::Curve, end).await?;
     let fixed = journey.create(Engine::FixedPrice, end).await?;
     journey.handover_creator(&curve).await?;
-    for (sale, creator) in [
-        (&curve, journey.fixture.successor),
-        (&fixed, journey.fixture.creator),
-        (&weighted, journey.fixture.creator),
-    ] {
-        exercise_trades(&journey, sale, creator).await?;
+    for sale in [&curve, &fixed, &weighted] {
+        exercise_trades(&journey, sale).await?;
     }
 
     journey.handover_namespace_admin().await?;
@@ -69,11 +65,11 @@ async fn demonstrate_sale_journeys_on_standalone_lez() -> Result<()> {
     journey.check_competing_buys().await
 }
 
-async fn exercise_trades(journey: &Journey, sale: &Sale, creator: AccountId) -> Result<()> {
+async fn exercise_trades(journey: &Journey, sale: &Sale) -> Result<()> {
     journey.wait_for_open(sale).await?;
     journey.trade(sale, Trade::BuyTokens, 100).await?;
-    journey.set_paused(sale, creator, true).await?;
-    journey.set_paused(sale, creator, false).await?;
+    journey.set_paused(sale, true).await?;
+    journey.set_paused(sale, false).await?;
     journey.trade(sale, Trade::BuyCollateral, 100).await?;
     journey.trade(sale, Trade::SellTokens, 20).await?;
     journey.trade(sale, Trade::SellCollateral, 35).await?;

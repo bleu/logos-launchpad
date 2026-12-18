@@ -93,11 +93,7 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
             .pool
             .trade_bounds()
             .map_err(|_| Error::Closed)?;
-        let changed = pending
-            .state
-            .trade_control
-            .set_paused(paused)
-            .map_err(|_| Error::PauseDisabled)?;
+        let changed = pending.state.trade_control.set_paused(paused);
         let response = crate::with_time_bounds(
             Response::set_state(borsh::to_vec(&pending.state).unwrap()),
             bounds.at_least,

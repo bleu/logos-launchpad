@@ -104,7 +104,6 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
             inputs: WeightedInputs {
                 per_block_token_limit: Some(800),
                 buy_policy: policy.clone(),
-                pause_policy: curve_core::PausePolicy::AuthorityControlled,
                 early_close_policy: curve_core::EarlyClosePolicy::Disabled,
                 ending_policy,
                 trade_mode: lbp_core::TradeMode::BuyOnly,
@@ -332,7 +331,7 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
 
 #[test]
 fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
-    use curve_core::{EndingPolicy, PausePolicy};
+    use curve_core::EndingPolicy;
     let key = PublicAccountSecret::new([23; 32]);
     let creator = public_account_id(&key);
     let salt = [24; 32];
@@ -419,7 +418,6 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
             ] {
                 commands.push(factory_core::Message::CreateFactoryPool {
                     buy_policy: curve_core::BuyPolicy::Open,
-                    pause_policy: PausePolicy::Disabled,
                     early_close_policy: curve_core::EarlyClosePolicy::Disabled,
                     ending_policy,
                     trade_mode: 0,
@@ -451,7 +449,6 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                     inputs: factory_core::FixedPriceInputs {
                         per_block_token_limit: None,
                         buy_policy: curve_core::BuyPolicy::Open,
-                        pause_policy: PausePolicy::Disabled,
                         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
                         ending_policy,
                         trade_mode: lbp_core::TradeMode::BuyOnly,
@@ -482,7 +479,6 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                     inputs: factory_core::WeightedInputs {
                         per_block_token_limit: None,
                         buy_policy: curve_core::BuyPolicy::Open,
-                        pause_policy: PausePolicy::Disabled,
                         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
                         ending_policy,
                         trade_mode: lbp_core::TradeMode::BuyOnly,
@@ -549,7 +545,6 @@ fn curve_short_setup_is_atomic_and_enforces_exclusive_expiry() {
     let (factory, pool, launch, creator) = (env.factory, env.pool, env.launch, env.creator());
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: curve_core::BuyPolicy::Open,
-        pause_policy: curve_core::PausePolicy::Disabled,
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: 1,
@@ -632,7 +627,6 @@ fn standalone_signer_cannot_prepare_a_curve_pool() {
         curve_core::compute_pool_pda_seed(NAMESPACE, env.launch, COLLATERAL, env.factory);
     let create = CurveMessage::CreatePool {
         buy_policy: curve_core::BuyPolicy::Open,
-        pause_policy: curve_core::PausePolicy::Disabled,
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Depletion,
         sell_fee_bps: 0,
@@ -679,7 +673,6 @@ fn standalone_signer_cannot_prepare_fixed_price_or_weighted_pools() {
         inputs: lbp_core::FixedPricePoolInputs {
             per_block_token_limit: None,
             buy_policy: lbp_core::BuyPolicy::Open,
-            pause_policy: lbp_core::PausePolicy::Disabled,
             early_close_policy: curve_core::EarlyClosePolicy::Disabled,
             ending_policy: lbp_core::EndingPolicy::Scheduled,
             trade_mode: lbp_core::TradeMode::BuyOnly,
@@ -705,7 +698,6 @@ fn standalone_signer_cannot_prepare_fixed_price_or_weighted_pools() {
         inputs: lbp_core::WeightedPoolInputs {
             per_block_token_limit: None,
             buy_policy: lbp_core::BuyPolicy::Open,
-            pause_policy: lbp_core::PausePolicy::Disabled,
             early_close_policy: curve_core::EarlyClosePolicy::Disabled,
             ending_policy: lbp_core::EndingPolicy::Scheduled,
             trade_mode: lbp_core::TradeMode::BuyOnly,

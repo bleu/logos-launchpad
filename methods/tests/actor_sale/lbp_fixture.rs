@@ -12,7 +12,7 @@ pub(super) fn fixed_config(
         NAMESPACE,
         fee_bps,
         treasury,
-        (AccountId::new([13; 32]), frozen),
+        (public_account_id(&emergency_key()), frozen),
     ))
     .unwrap();
     curve_core::Config::decode(&config).unwrap();
@@ -32,7 +32,7 @@ pub(super) fn fixed_state(buyer: AccountId, end: Option<u64>) -> (V03State, Acco
         (None::<u128>, None::<u64>, 0u128),
         (
             curve_core::BuyPolicy::Open,
-            lbp_core::TradeControl::Unrestricted,
+            lbp_core::TradeControl::Running,
             lbp_core::EarlyCloseControl::Disabled,
             if end.is_some() {
                 lbp_core::EndingPolicy::Either
@@ -184,11 +184,8 @@ pub(super) fn lbp_manual_env(weighted: bool, buy: bool) -> FixedFactoryEnv {
             path,
         }
     } else {
-        let mut env = fixed_factory_env_with_policy(
-            Some(300),
-            factory_core::CreatorAllocationRelease::AfterEnd,
-            curve_core::PausePolicy::AuthorityControlled,
-        );
+        let mut env =
+            fixed_factory_env(Some(300), factory_core::CreatorAllocationRelease::AfterEnd);
         if buy {
             env.buy(100, 156);
         }

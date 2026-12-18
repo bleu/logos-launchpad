@@ -22,7 +22,6 @@ pub(super) fn sale() -> FactorySale {
 pub(super) fn creation() -> CreateSaleRequest {
     CreateSaleRequest {
         buy_policy: curve_core::BuyPolicy::Open,
-        pause_policy: curve_core::PausePolicy::Disabled,
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Depletion,
         trade_mode: factory_core::TradeMode::BuyAndSell,
@@ -43,7 +42,7 @@ pub(super) fn pool_snapshot() -> (curve_core::PoolAccount, curve_core::Config) {
     let addresses = factory_pool_addresses(sale);
     let pool = curve_core::PoolAccount {
         buy_policy: curve_core::BuyPolicy::Open,
-        trade_control: curve_core::TradeControl::Unrestricted,
+        trade_control: curve_core::TradeControl::Running,
         early_close: curve_core::EarlyCloseControl::Disabled,
         allowed_input_token: None,
         funded: true,
@@ -94,7 +93,6 @@ pub(super) fn valid_factory_state(sale: FactorySale) -> FactoryState {
         };
     }
     field!(curve_core::BuyPolicy::Open);
-    field!(curve_core::PausePolicy::Disabled);
     field!(curve_core::EarlyClosePolicy::Disabled);
     field!(curve_core::EndingPolicy::Depletion);
     field!(factory_core::TradeMode::BuyAndSell);
@@ -189,7 +187,6 @@ pub(super) fn fixed_creation() -> factory_core::FixedPriceInputs {
             sale_policy_id: *pool.value(),
             root: [42; 32],
         }),
-        pause_policy: curve_core::PausePolicy::Disabled,
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Either,
         trade_mode: TradeMode::BuyOnly,
@@ -220,7 +217,6 @@ pub(super) fn weighted_creation() -> factory_core::WeightedInputs {
     factory_core::WeightedInputs {
         per_block_token_limit: None,
         buy_policy: fixed.buy_policy,
-        pause_policy: curve_core::PausePolicy::AuthorityControlled,
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: TradeMode::BuyOnly,
@@ -255,7 +251,6 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     }
     field!(None::<u128>);
     field!(curve_core::BuyPolicy::Open);
-    field!(curve_core::PausePolicy::Disabled);
     field!(curve_core::EarlyClosePolicy::Disabled);
     field!(if weighted {
         curve_core::EndingPolicy::Scheduled

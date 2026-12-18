@@ -21,7 +21,7 @@ pub fn funded_pool(factory: Actor, launch: &LbpLaunchState) -> PoolAccount {
     let mut bytes = borsh::to_vec(&(
         BlockAllocation::new(launch.per_block_token_limit).unwrap(),
         &launch.buy_policy,
-        TradeControl::new(launch.pause_policy),
+        TradeControl::Running,
         EarlyCloseControl::new(launch.early_close_policy),
         launch.ending_policy,
         launch.trade_mode,

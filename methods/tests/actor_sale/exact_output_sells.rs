@@ -10,7 +10,6 @@ fn signed_exact_output_sell_fixed_price_pays_exact_collateral() {
     let mut env = fixed_factory_env_with_sell_fee(
         Some(200),
         factory_core::CreatorAllocationRelease::AfterEnd,
-        curve_core::PausePolicy::AuthorityControlled,
         lbp_core::EndingPolicy::Scheduled,
         lbp_core::TradeMode::BuyAndSell,
         RETAINED_BPS,

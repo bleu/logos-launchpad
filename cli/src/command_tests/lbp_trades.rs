@@ -319,9 +319,7 @@ async fn lbp_buy_only_sales_reject_both_sell_forms() {
 async fn fixed_price_paused_and_frozen_sales_do_not_quote() {
     let mut node = custom_trade_fixture(
         false,
-        |launch| {
-            launch.pause_policy = launchpad_client::PausePolicy::AuthorityControlled;
-        },
+        |_| {},
         |pool| pool.trade_control = launchpad_client::TradeControl::Paused,
     );
     let (code, result) = price(&node, &["--collateral", "257"]).await;

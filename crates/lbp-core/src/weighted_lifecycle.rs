@@ -38,10 +38,7 @@ pub(super) fn set_paused(input: &ReceiveInput, paused: bool) -> Result<Response,
         return Err(Error::Closed);
     }
     let bounds = state.trade_bounds()?;
-    let changed = state
-        .trade_control
-        .set_paused(paused)
-        .map_err(|_| Error::PauseDisabled)?;
+    let changed = state.trade_control.set_paused(paused);
     let response = curve_core::with_time_bounds(state.response(), None, bounds.before)
         .map_err(|_| Error::InvalidTerms)?;
     let response = if changed {

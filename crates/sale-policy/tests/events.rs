@@ -1,14 +1,13 @@
 use borsh::{BorshDeserialize, BorshSerialize};
+use sale_policy::EndingPolicy;
 use sale_policy::events::{
     EventPoliciesV1, EventSubjectV1, EventTimeBoundsV1, PricingEngineV1, SaleEventKindV1,
     SaleEventV1, TradeFormV1, WeightedCheckpoint, WeightedPauseChanged,
 };
-use sale_policy::{EndingPolicy, PausePolicy};
 
 fn policies() -> EventPoliciesV1 {
     EventPoliciesV1 {
         ending: EndingPolicy::Depletion,
-        pause: PausePolicy::AuthorityControlled,
         sell_fee_bps: 200,
     }
 }
@@ -66,7 +65,7 @@ fn envelope_has_a_fixed_borsh_field_order() {
 fn retained_fee_fields_have_distinct_wire_slots() {
     assert_eq!(
         borsh::to_vec(&policies()).unwrap(),
-        borsh::to_vec(&(2u8, 1u8, 200u16)).unwrap()
+        borsh::to_vec(&(2u8, 200u16)).unwrap()
     );
     let trade = SaleEventKindV1::Trade {
         trader: [1; 32],

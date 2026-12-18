@@ -10,7 +10,6 @@ pub(super) fn inputs() -> WeightedInputs {
     WeightedInputs {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
-        pause_policy: curve_core::PausePolicy::AuthorityControlled,
         early_close_policy: factory_core::EarlyClosePolicy::default(),
         ending_policy: factory_core::EndingPolicy::Scheduled,
         trade_mode: factory_core::TradeMode::BuyOnly,
@@ -213,7 +212,6 @@ pub(super) fn prepared_with_terms(
     terms: WeightedInputs,
 ) -> (ReceiveInput, Response, Vec<u8>, Creation) {
     let policy = terms.buy_policy.clone();
-    let pause_policy = terms.pause_policy;
     let policies = terms.ending_policy;
     let trade_mode = terms.trade_mode;
     let sell_fee_bps = terms.sell_fee_bps;
@@ -221,22 +219,10 @@ pub(super) fn prepared_with_terms(
     assert_eq!(
         LbpLaunchState::decode(response.post_state.as_ref().unwrap())
             .unwrap()
-            .pause_policy,
-        pause_policy
-    );
-    assert_eq!(
-        LbpLaunchState::decode(response.post_state.as_ref().unwrap())
-            .unwrap()
             .buy_policy,
         policy
     );
     let allocated = advance(&setup, &response, vec![]).unwrap();
-    assert_eq!(
-        LbpLaunchState::decode(allocated.post_state.as_ref().unwrap())
-            .unwrap()
-            .pause_policy,
-        pause_policy
-    );
     assert_eq!(
         LbpLaunchState::decode(allocated.post_state.as_ref().unwrap())
             .unwrap()

@@ -71,10 +71,10 @@ pub(super) enum Command {
     /// Fund one sale with existing tokens from the creator's associated token account.
     #[command(alias = "launch")]
     CreateSale(Box<CreateSaleArgs>),
-    /// Pause trades on one factory sale.
-    PauseSale(SaleCreatorArgs),
-    /// Resume trades on one factory sale, subject to its ending rules.
-    ResumeSale(SaleCreatorArgs),
+    /// Pause trades on one sale with the namespace emergency authority.
+    PauseSale(FactoryLaunchArgs),
+    /// Resume trades with the namespace emergency authority, subject to the sale ending rules.
+    ResumeSale(FactoryLaunchArgs),
     /// Permanently close one sale that allows creator early close.
     CloseSale(SaleCreatorArgs),
     /// Nominate a new creator for a funded curve sale or cancel the current nomination.
@@ -320,9 +320,6 @@ pub(super) struct CreateSaleArgs {
     /// Maximum launch tokens all buys can receive per block, in smallest units.
     #[arg(long)]
     per_block_token_limit: Option<u128>,
-    /// Let the current creator pause and resume swaps.
-    #[arg(long)]
-    pausable: bool,
     /// Let the current creator close the sale early. The sale cannot reopen.
     #[arg(long)]
     allow_early_close: bool,
@@ -463,7 +460,6 @@ impl CreateSaleArgs {
         };
         Ok(FixedPriceInputs {
             buy_policy,
-            pause_policy: self.pause_policy(),
             early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
@@ -500,7 +496,6 @@ impl CreateSaleArgs {
     ) -> WeightedInputs {
         WeightedInputs {
             buy_policy,
-            pause_policy: self.pause_policy(),
             early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
@@ -539,14 +534,6 @@ impl CreateSaleArgs {
         }
     }
 
-    fn pause_policy(&self) -> launchpad_client::PausePolicy {
-        if self.pausable {
-            launchpad_client::PausePolicy::AuthorityControlled
-        } else {
-            launchpad_client::PausePolicy::Disabled
-        }
-    }
-
     fn ending_policy(&self) -> launchpad_client::EndingPolicy {
         self.ending_policy.map(Into::into).unwrap_or_else(|| {
             if self.end_timestamp.is_some() {
@@ -560,7 +547,6 @@ impl CreateSaleArgs {
     pub(super) fn sale_request(&self) -> CreateSaleRequest {
         CreateSaleRequest {
             buy_policy: launchpad_client::BuyPolicy::Open,
-            pause_policy: self.pause_policy(),
             early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),

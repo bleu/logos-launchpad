@@ -189,7 +189,6 @@ fn transferred_curve_creator_claims_allocation_and_settles_without_pool_custody(
             &creator,
             factory_core::Message::CreateFactoryPool {
                 buy_policy: curve_core::BuyPolicy::Open,
-                pause_policy: curve_core::PausePolicy::Disabled,
                 early_close_policy: curve_core::EarlyClosePolicy::Disabled,
                 ending_policy: curve_core::EndingPolicy::Either,
                 trade_mode: 0,

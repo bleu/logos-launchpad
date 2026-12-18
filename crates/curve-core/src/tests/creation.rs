@@ -353,30 +353,21 @@ fn activation_binds_open_and_expired_branches_to_inclusion_time() {
 
 #[test]
 fn controls_survive_deferred_creation_and_activation() {
-    for (pause, early_close) in [
-        (
-            crate::PausePolicy::Disabled,
-            crate::EarlyClosePolicy::default(),
-        ),
-        (
-            crate::PausePolicy::AuthorityControlled,
-            crate::EarlyClosePolicy::CreatorControlled,
-        ),
+    for early_close in [
+        crate::EarlyClosePolicy::default(),
+        crate::EarlyClosePolicy::CreatorControlled,
     ] {
         let mut message = create_message();
         if let Message::CreatePool {
-            pause_policy,
-            early_close_policy,
-            ..
+            early_close_policy, ..
         } = &mut message
         {
-            *pause_policy = pause;
             *early_close_policy = early_close;
         }
         let created = handle(&create_request(message)).unwrap();
         let created = answer_reads(created, &pool_state(), namespace(), [0, 0]).unwrap();
         let state = PoolAccount::decode(&created.post_state.unwrap()).unwrap();
-        assert_eq!(state.trade_control, crate::TradeControl::new(pause));
+        assert_eq!(state.trade_control, crate::TradeControl::Running);
         assert_eq!(
             state.early_close,
             crate::EarlyCloseControl::new(early_close)

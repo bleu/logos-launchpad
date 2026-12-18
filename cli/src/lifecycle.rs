@@ -6,7 +6,9 @@ use wallet::WalletSequencerClient;
 
 use super::{
     allowlist::creation_policy,
-    args::{CollectFeesArgs, CreateSaleArgs, CreatorHandoverArgs, SaleCreatorArgs},
+    args::{
+        CollectFeesArgs, CreateSaleArgs, CreatorHandoverArgs, FactoryLaunchArgs, SaleCreatorArgs,
+    },
     current_time, load_deployment,
     write_result::{WriteSuccess, sale_addresses},
 };
@@ -64,17 +66,15 @@ pub(super) async fn create_sale<C: WalletSequencerClient>(
 
 pub(super) async fn set_sale_paused<C: WalletSequencerClient>(
     namespace: lee::AccountId,
-    args: SaleCreatorArgs,
+    sale: FactoryLaunchArgs,
     paused: bool,
     open_wallet: impl FnOnce() -> Result<PublicWriteWallet<C>>,
 ) -> Result<WriteSuccess> {
-    let sale = args.sale;
     let factory = load_deployment(&sale.factory_program_path, sale.factory_program_account)?;
     let wallet = open_wallet()?;
     let salt = sale.launch.launch_salt;
     let hash =
-        launchpad_client::set_sale_paused(&wallet, &factory, namespace, salt, args.creator, paused)
-            .await?;
+        launchpad_client::set_sale_paused(&wallet, &factory, namespace, salt, paused).await?;
     Ok(WriteSuccess::single(hash, Some(salt)))
 }
 

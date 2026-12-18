@@ -276,7 +276,6 @@ fn weighted_setup_events_preserve_configured_seed_and_activated_accounting() {
             reserve1: 100,
             policies: EventPoliciesV1 {
                 ending: lbp_core::EndingPolicy::Scheduled,
-                pause: lbp_core::PausePolicy::AuthorityControlled,
                 sell_fee_bps: 0,
             }
         }

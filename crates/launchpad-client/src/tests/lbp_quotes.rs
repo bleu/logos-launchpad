@@ -23,7 +23,7 @@ fn lbp_pool_snapshot(weighted: bool) -> (lbp_core::PoolAccount, curve_core::Conf
     let mut bytes = borsh::to_vec(&(
         (None::<u128>, None::<u64>, 0u128),
         curve_core::BuyPolicy::Open,
-        curve_core::TradeControl::Unrestricted,
+        curve_core::TradeControl::Running,
         curve_core::EarlyCloseControl::Disabled,
         curve_core::EndingPolicy::Scheduled,
         TradeMode::BuyAndSell,

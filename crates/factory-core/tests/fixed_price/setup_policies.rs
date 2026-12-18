@@ -79,7 +79,6 @@ fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
     let version_offset = borsh::to_vec(&(
         state.per_block_token_limit,
         state.buy_policy,
-        state.pause_policy,
         state.early_close_policy,
         state.ending_policy,
         state.trade_mode,

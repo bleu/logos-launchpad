@@ -206,7 +206,7 @@ mod tests {
         let state = PoolAccount {
             block_allocation: crate::BlockAllocation::default(),
             buy_policy: BuyPolicy::Open,
-            trade_control: TradeControl::Unrestricted,
+            trade_control: TradeControl::Running,
             early_close: crate::EarlyCloseControl::Disabled,
             ending_policy: if weighted {
                 EndingPolicy::Scheduled

@@ -507,7 +507,6 @@ fn curve_created_event_names_the_launch_and_immutable_terms_once() {
                 end_timestamp: Some(400),
                 policies: EventPoliciesV1 {
                     ending: EndingPolicy::Either,
-                    pause: PausePolicy::Disabled,
                     sell_fee_bps: 0
                 }
             }

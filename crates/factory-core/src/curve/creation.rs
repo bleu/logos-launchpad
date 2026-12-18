@@ -7,7 +7,6 @@ pub(super) const DEPOSIT_COMMIT: [u8; 8] = *b"LZCVDEPO";
 pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response, Error> {
     let Message::CreateFactoryPool {
         buy_policy,
-        pause_policy,
         early_close_policy,
         ending_policy,
         trade_mode,
@@ -61,7 +60,6 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
     }
     let state = FactoryState {
         buy_policy,
-        pause_policy,
         early_close_policy,
         ending_policy,
         trade_mode: TradeMode::try_from(trade_mode).map_err(|_| Error::InvalidTerms)?,
@@ -136,7 +134,6 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
             end_timestamp: state.end_timestamp,
             policies: EventPoliciesV1 {
                 ending: state.ending_policy,
-                pause: state.pause_policy,
                 sell_fee_bps: state.sell_fee_bps,
             },
         },
@@ -313,7 +310,6 @@ pub(super) fn finish_stage(
                 Actor::new(input.receiver.account_id, state.curve_program_id),
                 &curve_core::Message::CreatePool {
                     buy_policy: state.buy_policy.clone(),
-                    pause_policy: state.pause_policy,
                     early_close_policy: state.early_close_policy,
                     ending_policy: state.ending_policy,
                     sell_fee_bps: state.sell_fee_bps,

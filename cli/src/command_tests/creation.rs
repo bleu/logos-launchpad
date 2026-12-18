@@ -3,7 +3,7 @@ use std::path::Path;
 use clap::Parser;
 use common::{HashType, block::TransactionReceipt};
 use factory_core::CreationStage;
-use launchpad_client::{BuyPolicy, PausePolicy, PublicWriteWallet, WriteTransport};
+use launchpad_client::{BuyPolicy, PublicWriteWallet, WriteTransport};
 use lee::AccountId;
 use lee_core::account::Actor;
 use serde_json::Value;
@@ -657,19 +657,13 @@ async fn create_sale_uses_the_explicit_weighted_schedule_and_seed() {
     let hash = HashType([42; 32]);
     let (actor, mut state) = lbp_state(true);
     state.creation_stage = factory_core::LbpCreationStage::Complete;
-    state.pause_policy = PausePolicy::AuthorityControlled;
     state.early_close_policy = launchpad_client::EarlyClosePolicy::CreatorControlled;
     state.allocation_release = factory_core::CreatorAllocationRelease::AfterSetup;
     state.creator_allocation_released = true;
     let mut transport = FixtureTransport::default();
     transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
     let mut args = WEIGHTED_ARGS.to_vec();
-    args.extend([
-        "--pausable",
-        "--allow-early-close",
-        "--allocation-release",
-        "after-setup",
-    ]);
+    args.extend(["--allow-early-close", "--allocation-release", "after-setup"]);
     let (code, result) = run_lbp_creation_command(
         transport.clone(),
         "weighted",
@@ -696,7 +690,6 @@ async fn create_sale_uses_the_explicit_weighted_schedule_and_seed() {
     assert_eq!((inputs.start_timestamp, inputs.end_timestamp), (9, 100));
     assert_eq!(inputs.collateral_seed, 100);
     assert_eq!(inputs.buy_policy, BuyPolicy::Open);
-    assert_eq!(inputs.pause_policy, PausePolicy::AuthorityControlled);
     assert_eq!(inputs.early_close_policy, state.early_close_policy);
     assert_eq!(
         inputs.allocation_release,

@@ -5,7 +5,6 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
     let mut env = fixed_factory_env_with_trade_mode(
         Some(200),
         factory_core::CreatorAllocationRelease::AfterSetup,
-        curve_core::PausePolicy::AuthorityControlled,
         lbp_core::EndingPolicy::Scheduled,
         lbp_core::TradeMode::BuyAndSell,
     );
@@ -275,7 +274,6 @@ fn signed_common_sells_selected_depletion_and_scheduled_refill() {
                 Some(200)
             },
             factory_core::CreatorAllocationRelease::AfterEnd,
-            curve_core::PausePolicy::Disabled,
             ending,
             lbp_core::TradeMode::BuyAndSell,
         );
@@ -449,7 +447,6 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
                 let mut env = fixed_factory_env_with_sell_fee(
                     Some(200),
                     factory_core::CreatorAllocationRelease::AfterEnd,
-                    curve_core::PausePolicy::AuthorityControlled,
                     lbp_core::EndingPolicy::Scheduled,
                     lbp_core::TradeMode::BuyAndSell,
                     retained_bps,
@@ -638,20 +635,25 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
             now * 1_000,
         )
         .unwrap();
+        let emergency = emergency_key();
+        let emergency_authority = public_account_id(&emergency);
         for paused in [true, false] {
             let control = if weighted {
-                factory_core::Message::SetWeightedPaused { creator, paused }
+                factory_core::Message::SetWeightedPaused {
+                    emergency_authority,
+                    paused,
+                }
             } else {
-                factory_core::Message::SetPaused { creator, paused }
+                factory_core::Message::SetPaused {
+                    emergency_authority,
+                    paused,
+                }
             };
-            factory_execute_at(
+            pause_at(
                 &mut state,
                 factory,
-                &actors,
-                &key,
-                salt,
-                launch,
-                pool,
+                Actor::new(pool, LBP),
+                &emergency,
                 control,
                 now * 1_000,
             )
@@ -859,14 +861,7 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
     )
     .unwrap();
     for paused in [true, false] {
-        env.execute(
-            factory_core::Message::SetPaused {
-                creator: trader,
-                paused,
-            },
-            1_000,
-        )
-        .unwrap();
+        env.set_paused(paused, 1_000).unwrap();
     }
     let final_state = read(&env.state);
     assert_eq!(final_state.pool.sell_fee_bps, 777);

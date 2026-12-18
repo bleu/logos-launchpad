@@ -386,46 +386,6 @@ fn creation_admits_the_factory_curve_relay_without_authorization() {
 }
 
 #[test]
-fn creation_preserves_pause_policy_and_checks_it_on_the_active_sale() {
-    for policy in [
-        curve_core::PausePolicy::Disabled,
-        curve_core::PausePolicy::AuthorityControlled,
-    ] {
-        let mut request = creation();
-        request.pause_policy = policy;
-        let call =
-            build_create_sale_invocation(sale(), AccountId::new([9; 32]), request.clone()).unwrap();
-        assert!(
-            matches!(call.instruction, factory_core::Message::CreateFactoryPool { pause_policy, .. } if pause_policy == policy)
-        );
-        let mut state = valid_factory_state(sale());
-        state.pause_policy = policy;
-        assert!(
-            next_creation_invocation(
-                sale(),
-                AccountId::new([9; 32]),
-                request.clone(),
-                Some(&state)
-            )
-            .is_ok()
-        );
-        state.pause_policy = match policy {
-            curve_core::PausePolicy::Disabled => curve_core::PausePolicy::AuthorityControlled,
-            curve_core::PausePolicy::AuthorityControlled => curve_core::PausePolicy::Disabled,
-        };
-        assert!(matches!(
-            next_creation_invocation(
-                sale(),
-                AccountId::new([9; 32]),
-                request.clone(),
-                Some(&state)
-            ),
-            Err(ClientError::LaunchParametersMismatch)
-        ));
-    }
-}
-
-#[test]
 fn creation_binds_the_early_close_policy_to_the_saved_sale() {
     use curve_core::EarlyClosePolicy::{CreatorControlled, Disabled};
 

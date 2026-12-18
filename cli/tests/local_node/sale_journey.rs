@@ -346,7 +346,6 @@ impl Journey {
         args.extend([
             "--trade-mode",
             "buy-and-sell",
-            "--pausable",
             "--creator",
             &creator,
             "--factory-program-path",
@@ -444,7 +443,6 @@ impl Journey {
         assert_eq!(terms.get("current_mint_authority"), Some(&Value::Null));
         assert_eq!(terms["end_timestamp"], serde_json::json!(end));
         assert_eq!(terms["trade_mode"], "buy-and-sell");
-        assert_eq!(terms["pause_policy"], "AuthorityControlled");
         if allowlisted {
             assert!(terms["buy_policy"].get("Allowlist").is_some());
         } else {
@@ -607,7 +605,7 @@ impl Journey {
         }
     }
 
-    fn creator_args<'a>(&'a self, sale: &'a Sale, creator: &'a str) -> [&'a str; 8] {
+    fn sale_args<'a>(&'a self, sale: &'a Sale) -> [&'a str; 6] {
         [
             "--launch-salt",
             &sale.salt,
@@ -615,8 +613,6 @@ impl Journey {
             &self.factory,
             "--factory-program-path",
             &self.factory_elf,
-            "--creator",
-            creator,
         ]
     }
 
@@ -624,20 +620,11 @@ impl Journey {
         self.wait_until(sale.start).await
     }
 
-    pub(super) async fn set_paused(
-        &self,
-        sale: &Sale,
-        creator: AccountId,
-        paused: bool,
-    ) -> Result<()> {
+    pub(super) async fn set_paused(&self, sale: &Sale, paused: bool) -> Result<()> {
         assert_eq!(self.paused(sale).await?, !paused);
         let command = if paused { "pause-sale" } else { "resume-sale" };
-        self.write_during(
-            command,
-            &self.creator_args(sale, &creator.to_string()),
-            sale.trade_window(),
-        )
-        .await?;
+        self.write_during(command, &self.sale_args(sale), sale.trade_window())
+            .await?;
         assert_eq!(self.paused(sale).await?, paused);
         println!("pool={} paused={paused}", sale.pool);
         Ok(())
@@ -716,7 +703,8 @@ impl Journey {
         let creator_collateral = self.holding(creator, collateral).await?;
         let treasury_collateral = self.holding(treasury, collateral).await?;
         let creator_arg = creator.to_string();
-        let args = self.creator_args(sale, &creator_arg);
+        let mut args = self.sale_args(sale).to_vec();
+        args.extend(["--creator", &creator_arg]);
         let window = sale.end.unwrap_or(0)..=u64::MAX;
         self.write_during("withdraw", &args, window.clone()).await?;
         let settled = self.info(sale.pool)?;

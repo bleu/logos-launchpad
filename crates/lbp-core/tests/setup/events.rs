@@ -32,7 +32,6 @@ fn fixed_setup_events_describe_saved_policies_and_reserves() {
             reserve1: 0,
             policies: EventPoliciesV1 {
                 ending: lbp_core::EndingPolicy::Either,
-                pause: lbp_core::PausePolicy::Disabled,
                 sell_fee_bps: 0,
             }
         }

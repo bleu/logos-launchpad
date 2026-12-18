@@ -15,7 +15,7 @@ mod fee_collection;
 mod lbp_setup;
 mod token_creation;
 pub use curve_core::{
-    AUTHORITY_PROGRAM_ACCOUNT_ID, EarlyClosePolicy, EndingPolicy, PausePolicy, SettlementAmounts,
+    AUTHORITY_PROGRAM_ACCOUNT_ID, EarlyClosePolicy, EndingPolicy, SettlementAmounts,
     SettlementError, SettlementProgress, TOKEN_PROGRAM_ACCOUNT_ID,
 };
 pub use lbp_core::{SettlementReceipt, SettlementReply};
@@ -62,7 +62,6 @@ impl SettlementStage {
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct FactoryState {
     pub buy_policy: BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
@@ -199,7 +198,6 @@ impl FactoryState {
 pub enum Message {
     CreateFactoryPool {
         buy_policy: BuyPolicy,
-        pause_policy: PausePolicy,
         early_close_policy: EarlyClosePolicy,
         ending_policy: EndingPolicy,
         trade_mode: u8,
@@ -248,7 +246,7 @@ pub enum Message {
         creator: AccountId,
     },
     SetWeightedPaused {
-        creator: AccountId,
+        emergency_authority: AccountId,
         paused: bool,
     },
     WithdrawWeightedProceeds {
@@ -258,7 +256,7 @@ pub enum Message {
         creator: AccountId,
     },
     SetPaused {
-        creator: AccountId,
+        emergency_authority: AccountId,
         paused: bool,
     },
     CollectFees {
@@ -431,6 +429,44 @@ struct Read {
     actor: Actor,
     message: Vec<u8>,
 }
+impl Pending {
+    fn pause(
+        input: &ReceiveInput,
+        command: Message,
+        namespace: AccountId,
+        program: AccountId,
+        emergency_authority: AccountId,
+    ) -> Result<Self, Error> {
+        if !input
+            .grants
+            .contains(&Actor::new(emergency_authority, program))
+        {
+            return Err(Error::Unauthorized);
+        }
+        Ok(Self {
+            command,
+            proof: false,
+            reads: vec![Read::new(
+                Actor::new(curve_core::compute_config_pda(namespace, program), program),
+                &curve_core::Message::ReadNamespace { namespace },
+            )],
+            values: vec![],
+        })
+    }
+}
+
+fn verify_emergency(
+    reply: &StateReply,
+    namespace: AccountId,
+    signer: AccountId,
+) -> Result<(), Error> {
+    let config = curve_core::Config::decode(&reply.state).map_err(|_| Error::InvalidState)?;
+    if config.namespace != namespace || config.emergency.authority() != signer {
+        return Err(Error::Unauthorized);
+    }
+    Ok(())
+}
+
 impl Read {
     fn new<T: BorshSerialize>(actor: Actor, message: &T) -> Self {
         Self {

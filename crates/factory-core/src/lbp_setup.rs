@@ -24,7 +24,6 @@ pub enum SaleStart {
 pub struct FixedPriceInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: curve_core::BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
@@ -49,7 +48,6 @@ pub struct FixedPriceInputs {
 pub struct WeightedInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: curve_core::BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
@@ -114,7 +112,6 @@ pub enum LbpCreationStage {
 pub struct LbpLaunchState {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: curve_core::BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
@@ -162,7 +159,6 @@ enum LbpSettlementPhase {
 struct SetupInputs {
     per_block_token_limit: Option<u128>,
     buy_policy: curve_core::BuyPolicy,
-    pause_policy: PausePolicy,
     early_close_policy: EarlyClosePolicy,
     ending_policy: EndingPolicy,
     trade_mode: TradeMode,
@@ -196,7 +192,6 @@ pub(super) fn create_fixed(
         SetupInputs {
             per_block_token_limit: inputs.per_block_token_limit,
             buy_policy: inputs.buy_policy,
-            pause_policy: inputs.pause_policy,
             early_close_policy: inputs.early_close_policy,
             ending_policy: inputs.ending_policy,
             trade_mode: inputs.trade_mode,
@@ -261,7 +256,6 @@ pub(super) fn create_weighted(
         SetupInputs {
             per_block_token_limit: inputs.per_block_token_limit,
             buy_policy: inputs.buy_policy,
-            pause_policy: inputs.pause_policy,
             early_close_policy: inputs.early_close_policy,
             ending_policy: inputs.ending_policy,
             trade_mode: inputs.trade_mode,
@@ -389,7 +383,6 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
     let state = LbpLaunchState {
         per_block_token_limit: inputs.per_block_token_limit,
         buy_policy: inputs.buy_policy,
-        pause_policy: inputs.pause_policy,
         early_close_policy: inputs.early_close_policy,
         ending_policy: inputs.ending_policy,
         trade_mode: inputs.trade_mode,
@@ -467,7 +460,6 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
                 end_timestamp: state.end_timestamp,
                 policies: EventPoliciesV1 {
                     ending: state.ending_policy,
-                    pause: state.pause_policy,
                     sell_fee_bps: state.sell_fee_bps,
                 },
             },
@@ -583,8 +575,6 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 | Message::ContinueWeightedCreation { creator, .. }
                 | Message::ClaimCreatorAllocation { creator, .. }
                 | Message::WithdrawFactoryProceeds { creator, .. }
-                | Message::SetPaused { creator, .. }
-                | Message::SetWeightedPaused { creator, .. }
                 | Message::CloseSale { creator }
                 | Message::WithdrawWeightedProceeds { creator }
                 | Message::ClaimWeightedAllocation { creator } => creator,
@@ -597,9 +587,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             )?;
             if matches!(
                 pending.command,
-                Message::SetPaused { .. }
-                    | Message::SetWeightedPaused { .. }
-                    | Message::CloseSale { .. }
+                Message::CloseSale { .. }
                     | Message::WithdrawWeightedProceeds { .. }
                     | Message::WithdrawFactoryProceeds { .. }
                     | Message::ClaimCreatorAllocation { .. }
@@ -662,6 +650,18 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         }
         let reply: StateReply =
             borsh::from_slice(&input.message).map_err(|_| Error::InvalidMessage)?;
+        if let Message::SetPaused {
+            emergency_authority,
+            ..
+        }
+        | Message::SetWeightedPaused {
+            emergency_authority,
+            ..
+        } = pending.command
+        {
+            verify_emergency(&reply, state.namespace, emergency_authority)?;
+            return post_close::resume_authorized(state, pending);
+        }
         if matches!(pending.command, Message::CollectFees { .. }) {
             let pool =
                 lbp_core::PoolAccount::decode(&reply.state).map_err(|_| Error::InvalidState)?;

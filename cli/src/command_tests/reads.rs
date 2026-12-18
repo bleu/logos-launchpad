@@ -1,7 +1,7 @@
 use clap::Parser;
 use factory_core::TradeMode;
 use launchpad_client::{
-    BuyPolicy, EndingPolicy, PausePolicy, PoolProgram, PublicWriteWallet, TrustedDeployment,
+    BuyPolicy, EndingPolicy, PoolProgram, PublicWriteWallet, TrustedDeployment,
 };
 use lee_core::account::Actor;
 use serde_json::Value;
@@ -145,7 +145,6 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
         (
             None::<u128>,
             BuyPolicy::Open,
-            PausePolicy::Disabled,
             curve_core::EarlyClosePolicy::Disabled,
             ending,
             TradeMode::BuyOnly,
@@ -228,10 +227,9 @@ async fn sale_info_shows_the_exact_saved_fixed_price() {
 async fn sale_info_shows_funded_pool_observations_without_a_trading_estimate() {
     let (actor, mut state) = lbp_state(false);
     state.creation_stage = factory_core::LbpCreationStage::Complete;
-    state.pause_policy = PausePolicy::AuthorityControlled;
     state.early_close_policy = launchpad_client::EarlyClosePolicy::CreatorControlled;
     let mut pool = lbp_sale::funded_pool(actor, &state);
-    pool.trade_control.set_paused(true).unwrap();
+    pool.trade_control = launchpad_client::TradeControl::Paused;
     pool.early_close.exercise().unwrap();
     pool.closure_observed = true;
     pool.settlement_progress = lbp_core::SettlementProgress::ManualComplete;

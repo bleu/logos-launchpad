@@ -401,7 +401,6 @@ async fn weighted_creation_preserves_the_explicit_schedule_and_seed() {
     inputs.creator = signer;
     let mut state = valid_lbp_factory_state(true);
     state.buy_policy = inputs.buy_policy.clone();
-    state.pause_policy = inputs.pause_policy;
     state.allocation_release = inputs.allocation_release;
     state.creator_allocation_released = true;
     let actor = factory_actor(sale);
