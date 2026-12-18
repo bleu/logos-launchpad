@@ -26,9 +26,11 @@ git -C ../logos-execution-zone checkout --detach 347821138182b9daf09b5a8472ef003
 LEZ_SRC=../logos-execution-zone bash verify/demo-standalone.sh --private-curve-buy
 ```
 
-This development check uses a temporary public trader. It does not test [direct private payment and deferred collection](private-participation.md).
+This development check uses a temporary public trader. It tests separate claims but does not test [direct private payment](private-participation.md) or a price change during proving.
 
 The buy check verifies that one exact-output buy on a bonding-curve sale without an allowlist returns the purchased launch tokens and unused collateral to private Token holdings in the same transaction. Neither return needs a claim or a second send. Both public trader holdings are empty after the buy.
+
+The deferred check uses another exact-output buy. The SDK prepares missing private holdings before the buy and skips setup for matching holdings. The wallet receives two pending Token messages at blinded addresses. Neither private holding has a balance after the buy. The first claim credits only the launch tokens. The second credits the collateral change. Neither message remains pending.
 
 The rollback check uses a separate sale and a fresh public trader. The final Token transfer asks for one unit more than the public collateral holding contains. The check matches that call to a failed receipt in the inclusion block and verifies that the sale, pool, vaults, and public and private Token holdings stay unchanged. The runner keeps raw node traces and private wallet data out of its logs.
 
