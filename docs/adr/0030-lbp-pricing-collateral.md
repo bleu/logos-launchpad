@@ -4,11 +4,11 @@ Status: Accepted internally; local execution evidence only; real proofs pending.
 
 ## Decision
 
-Keep weighted pricing collateral separate from actual vault collateral. During trading, pricing collateral equals recorded collateral: initial seed plus net buyer inputs minus gross sell outputs plus retained sell collateral. Buys price net input; exact output grosses up required net collateral under [ADR 0015](0015-fee-accounting.md).
+Keep weighted pricing collateral separate from actual vault collateral. During trading, pricing collateral equals recorded collateral: initial seed plus net buyer inputs minus gross sell outputs. Buys price net input; exact output grosses up required net collateral under [ADR 0015](0015-fee-accounting.md).
 
 Require `vault >= recorded collateral + accrued fees`. Collection reduces vault and accrued fees together, leaving pricing and recorded collateral unchanged. Surplus enters neither record.
 
-Under `BuyAndSell`, checked reverse quotes cap gross sell output at recorded buyer proceeds above the saved seed. This gross budget excludes seed, namespace fees and surplus even if retained fees reduce the debit. Debit pricing and recorded collateral by `gross_output - retained_fee`. Apply [trade limits](0017-quotes-and-slippage.md).
+Under `BuyAndSell`, checked reverse quotes cap gross sell output at recorded buyer proceeds above the saved seed. This gross budget excludes seed, both fees and surplus. Debit pricing and recorded collateral by `gross_output`. Apply [trade limits](0017-quotes-and-slippage.md).
 
 [Manual settlement](0020-settlement-and-graduation.md) pays recorded collateral, including the seed, once to the current creator. Pricing collateral grants no separate payout right. [ADR 0033](0033-fixed-price-lbp-recorded-collateral.md) defines the distinct fixed-price accounting boundary.
 
