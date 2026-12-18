@@ -15,14 +15,24 @@ use lee_core::{
 const OUTPUT: AccountId = AccountId::new([71; 32]);
 const CHANGE: AccountId = AccountId::new([72; 32]);
 
-fn buy(payment: u128, min_tokens: u128, exact_tokens: Option<u128>) -> Message {
-    Message::PrivateBuy {
-        collateral: TOKEN1,
+fn buy(payment: u128, min_output: u128, exact_output: Option<u128>) -> Message {
+    trade(TOKEN1, payment, min_output, exact_output)
+}
+
+fn trade(
+    token_in: AccountId,
+    payment: u128,
+    min_output: u128,
+    exact_output: Option<u128>,
+) -> Message {
+    Message::PrivateTrade {
+        token_in,
         payment,
-        min_tokens,
-        exact_tokens,
+        min_output,
+        exact_output,
         output: OUTPUT,
         change: CHANGE,
+        now: 1,
     }
 }
 
@@ -36,8 +46,14 @@ fn request(state: &PoolAccount, message: Message) -> ReceiveInput {
 }
 
 fn execute(state: &PoolAccount, message: Message, credited: u128) -> Result<Response, Error> {
+    let balances = if matches!(message, Message::PrivateTrade { token_in, .. } if token_in == TOKEN0)
+    {
+        [800 + credited, 100]
+    } else {
+        [800, 100 + credited]
+    };
     let response = handle(&request(state, message))?;
-    answer_reads(response, state, namespace(), [800, 100 + credited])
+    answer_reads(response, state, namespace(), balances)
 }
 
 fn transfer(definition: AccountId, to: AccountId, amount: u128) -> ata::Message {
@@ -50,7 +66,7 @@ fn transfer(definition: AccountId, to: AccountId, amount: u128) -> ata::Message 
 }
 
 #[test]
-fn only_the_payment_program_can_start_a_private_buy() {
+fn only_the_payment_program_can_start_a_private_trade() {
     let state = pool_state();
     let message = buy(28, 0, None);
     let mut input = request(&state, message.clone());
@@ -76,10 +92,7 @@ fn only_the_payment_program_can_start_a_private_buy() {
 #[test]
 fn private_buys_reject_wrong_assets_short_credit_and_allowlists() {
     let mut state = pool_state();
-    let mut wrong = buy(28, 0, None);
-    if let Message::PrivateBuy { collateral, .. } = &mut wrong {
-        *collateral = TOKEN0;
-    }
+    let wrong = trade(HOLDER, 28, 0, None);
     assert!(matches!(
         execute(&state, wrong, 28),
         Err(Error::InvalidToken)
@@ -88,16 +101,22 @@ fn private_buys_reject_wrong_assets_short_credit_and_allowlists() {
         execute(&state, buy(28, 0, Some(100)), 27),
         Err(Error::Underfunded)
     ));
-    state.buy_policy = crate::BuyPolicy::Allowlist(crate::AllowlistPolicy {
+    state.buy_policy = allowlist();
+    for exact_output in [None, Some(100)] {
+        assert!(matches!(
+            handle(&request(&state, buy(28, 0, exact_output))),
+            Err(Error::Unauthorized)
+        ));
+    }
+}
+
+fn allowlist() -> crate::BuyPolicy {
+    crate::BuyPolicy::Allowlist(crate::AllowlistPolicy {
         version: 1,
         namespace: *NS.value(),
         sale_policy_id: *pool_id().value(),
         root: [8; 32],
-    });
-    assert!(matches!(
-        handle(&request(&state, buy(28, 0, None))),
-        Err(Error::Unauthorized)
-    ));
+    })
 }
 
 #[test]
@@ -217,4 +236,90 @@ fn private_buys_share_the_public_block_limit() {
         reply_to(ready.post_state.unwrap(), commit, commit.message.clone()),
         Err(Error::BlockAllocationExceeded)
     ));
+}
+
+#[test]
+fn private_sells_pay_net_collateral_and_return_unused_launch_tokens() {
+    let mut state = pool_state();
+    state.buy_policy = allowlist();
+    state.block_allocation = crate::BlockAllocation::new(Some(1)).unwrap();
+    state.pool.creator_fee_bps = 200;
+    state.creator_fee_recipient = owner();
+    for (form, payment, exact_output, change) in [
+        (TradeFormV1::ExactInput, 667, None, 0),
+        (TradeFormV1::ExactOutput, 700, Some(38), 33),
+    ] {
+        let response = execute(
+            &state,
+            trade(TOKEN0, payment, 38, exact_output),
+            payment + 10,
+        )
+        .unwrap();
+        let updated = PoolAccount::decode(response.post_state.as_ref().unwrap()).unwrap();
+        assert_eq!(updated.pool.real_reserve0, 1467);
+        assert_eq!(updated.pool.real_reserve1, 60);
+        assert_eq!(updated.pool.fees_accrued, 1);
+        assert_eq!(updated.pool.creator_fees_accrued, 1);
+        assert_eq!(updated.block_allocation, state.block_allocation);
+        let [
+            SaleEventKindV1::PrivateTrade {
+                form: actual_form,
+                amount_in: 667,
+                gross_output: 40,
+                amount_out: 38,
+                fee_definition,
+                fee_amount: 1,
+                creator_fee: 1,
+                change: actual_change,
+                ..
+            },
+        ] = event_kinds(&response)[..]
+        else {
+            panic!("expected a private sell")
+        };
+        assert_eq!(actual_form, form);
+        assert_eq!(fee_definition, *TOKEN1.value());
+        assert_eq!(actual_change, change);
+        let mut transfers = vec![transfer(TOKEN1, OUTPUT, 38)];
+        if change > 0 {
+            transfers.push(transfer(TOKEN0, CHANGE, change));
+        }
+        assert_eq!(ata_transfers(&response), transfers);
+        for call in &response.sync_messages {
+            assert_eq!(
+                call.pda_seeds,
+                [crate::compute_pool_pda_seed(NS, TOKEN0, TOKEN1, owner())].into()
+            );
+        }
+    }
+}
+
+#[test]
+fn private_sells_enforce_limits_custody_and_buy_only_mode() {
+    let mut state = pool_state();
+    assert!(matches!(
+        execute(&state, trade(TOKEN0, 667, 40, None), 667),
+        Err(Error::InvalidPool)
+    ));
+    assert!(matches!(
+        execute(&state, trade(TOKEN0, 666, 0, Some(39)), 700),
+        Err(Error::InvalidPool)
+    ));
+    assert!(matches!(
+        execute(&state, trade(TOKEN0, 700, 40, Some(39)), 700),
+        Err(Error::InvalidMessage)
+    ));
+    for exact_output in [None, Some(39)] {
+        let message = trade(TOKEN0, 700, 0, exact_output);
+        assert!(matches!(
+            execute(&state, message.clone(), 699),
+            Err(Error::Underfunded)
+        ));
+        state.allowed_input_token = Some(pool::TokenSide::Token1);
+        assert!(matches!(
+            execute(&state, message, 700),
+            Err(Error::Restricted)
+        ));
+        state.allowed_input_token = None;
+    }
 }

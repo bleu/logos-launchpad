@@ -167,6 +167,7 @@ deploy="$cache/cli/debug/examples/deploy_local_guest"
 
 if $direct_buy; then
   # Pin the exact guest from the first build before rebuilding the pool.
+  export LAUNCHPAD_LOCAL_LBP_ELF="$lbp_bin" LAUNCHPAD_LOCAL_CLOCK_ELF="$lez/artifacts/lez/programs/clock.bin"
   export LAUNCHPAD_LOCAL_DIRECT_BUY_ELF="$scratch/direct_curve_buy.bin"
   cp "$app_guests/$guest_suffix/direct_curve_buy.bin" "$LAUNCHPAD_LOCAL_DIRECT_BUY_ELF"
   build cli -p launchpad-cli --features standalone-test --example private_payment_pin
@@ -231,7 +232,7 @@ if $private_buy; then
       label="$(< "$scratch/private-stage")"
       if [[ "$label" == rollback-* ]]; then result='private bonding-curve buy rollback unverified'; fi
       case "$label" in
-        direct-setup|direct-exact-input|direct-exact-output|direct-price-move|direct-send|\
+        direct-restart|direct-sell|direct-fixed|direct-weighted|direct-setup|direct-exact-input|direct-exact-output|direct-price-move|direct-send|\
         direct-receipt|direct-balances|direct-claim-output|direct-claim-change) stage="$label" ;;
         setup) stage='sale setup' ;;
         private-setup) stage='private Token holding setup and funding' ;;
@@ -266,7 +267,7 @@ if $private_buy; then
   [ -f "$scratch/private-stage" ] && [ "$(< "$scratch/private-stage")" = complete ] \
     || fail 'private bonding-curve buy did not complete'
   if $direct_buy; then
-    printf 'Direct bonding-curve buy passed on the local node in RISC0 development mode\n'
+    printf 'Direct private trades passed on the local node in RISC0 development mode\n'
     exit 0
   fi
   printf 'Private bonding-curve buy, separate claims, and rollback passed on the local node in RISC0 development mode\n'

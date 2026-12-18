@@ -544,7 +544,7 @@
           {
             "fields": [
               {
-                "name": "collateral",
+                "name": "token_in",
                 "type": "AccountId"
               },
               {
@@ -552,11 +552,11 @@
                 "type": "u128"
               },
               {
-                "name": "min_tokens",
+                "name": "min_output",
                 "type": "u128"
               },
               {
-                "name": "exact_tokens",
+                "name": "exact_output",
                 "type": "Option<u128>"
               },
               {
@@ -566,9 +566,13 @@
               {
                 "name": "change",
                 "type": "AccountId"
+              },
+              {
+                "name": "now",
+                "type": "u64"
               }
             ],
-            "name": "PrivateBuy",
+            "name": "PrivateTrade",
             "tag": 18
           }
         ]
@@ -2169,6 +2173,40 @@
             "fields": [],
             "name": "CloseEarly",
             "tag": 22
+          },
+          {
+            "fields": [
+              {
+                "name": "token_in",
+                "type": "AccountId"
+              },
+              {
+                "name": "payment",
+                "type": "u128"
+              },
+              {
+                "name": "min_output",
+                "type": "u128"
+              },
+              {
+                "name": "exact_output",
+                "type": "Option<u128>"
+              },
+              {
+                "name": "output",
+                "type": "AccountId"
+              },
+              {
+                "name": "change",
+                "type": "AccountId"
+              },
+              {
+                "name": "now",
+                "type": "u64"
+              }
+            ],
+            "name": "PrivateTrade",
+            "tag": 23
           }
         ]
       },

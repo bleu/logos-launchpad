@@ -216,6 +216,16 @@ pub enum Message {
         max_amount_in: u128,
     },
     CloseEarly,
+    /// Prepaid by the private payment program. Weighted sales ignore `now`.
+    PrivateTrade {
+        token_in: AccountId,
+        payment: u128,
+        min_output: u128,
+        exact_output: Option<u128>,
+        output: AccountId,
+        change: AccountId,
+        now: u64,
+    },
 }
 pub type Instruction = Message;
 
@@ -935,6 +945,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
         | Message::SellWeightedExactInput { .. }
         | Message::SellExactOutput { .. }
         | Message::SellWeightedExactOutput { .. }
+        | Message::PrivateTrade { .. }
         | Message::SettleFixedPrice { .. }
         | Message::CollectFees => trading::begin(input, message),
         Message::SetWeightedPaused { paused } => {

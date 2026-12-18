@@ -130,13 +130,14 @@ pub enum Message {
         now: u64,
     },
     CloseEarly,
-    PrivateBuy {
-        collateral: AccountId,
+    PrivateTrade {
+        token_in: AccountId,
         payment: u128,
-        min_tokens: u128,
-        exact_tokens: Option<u128>,
+        min_output: u128,
+        exact_output: Option<u128>,
         output: AccountId,
         change: AccountId,
+        now: u64,
     },
 }
 pub type Instruction = Message;
@@ -282,7 +283,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
         | Message::CloseEarly => pool_lifecycle::begin(input, message, factory_program_account),
         Message::SwapExactInput { .. }
         | Message::SwapExactOutput { .. }
-        | Message::PrivateBuy { .. }
+        | Message::PrivateTrade { .. }
         | Message::SellExactOutput { .. } => pool_swap::begin(input, message),
         Message::ActivatePool { .. } => pool_create::activate(input, message),
         Message::CreatePool { .. } => pool_create::begin(input, message, factory_program_account),

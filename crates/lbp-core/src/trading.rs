@@ -6,11 +6,17 @@ use curve_core::Config;
 use curve_core::events::{SaleEventKindV1, SettlementStepV1, TradeFormV1};
 use curve_core::token_custody::{
     ata_actor, holding_address, holding_balance, token, token_actor, transfer, transfer_from_pda,
+    transfer_to_holding,
 };
 use lee_core::{
     account::{AccountId, Actor},
     program::{ReceiveInput, Response, StateReply, SyncMessage},
 };
+
+#[cfg(not(test))]
+use curve_core::PRIVATE_PAYMENT_PROGRAM_ACCOUNT_ID;
+#[cfg(test)]
+const PRIVATE_PAYMENT_PROGRAM_ACCOUNT_ID: AccountId = AccountId::new([189; 32]);
 
 const TRADE_COMMIT: [u8; 8] = *b"LZLBPSWP";
 const TRADE_READY: u8 = 6;
@@ -35,7 +41,7 @@ impl Pending {
             2 => (receiver.account_id, self.state.token_definition_id),
             _ => (
                 self.buyer,
-                if is_sell(&self.message) {
+                if is_sell(&self.state, &self.message) {
                     self.state.token_definition_id
                 } else {
                     self.state.collateral_definition_id
@@ -59,16 +65,21 @@ impl Pending {
         let (owner, definition) = self.holding(receiver);
         token_actor(holding_address(owner, definition))
     }
-    fn advance(self, receiver: Actor) -> Result<Response, Error> {
+    fn advance(mut self, receiver: Actor) -> Result<Response, Error> {
+        if self.step == 3
+            && let Message::PrivateTrade { payment, .. } = self.message
+        {
+            // Restore pre-payment vault balances before checking reserves and fees.
+            let vault = usize::from(is_sell(&self.state, &self.message));
+            self.balances[vault] = self.balances[vault]
+                .checked_sub(payment)
+                .ok_or(Error::Underfunded)?;
+            self.balances[2] = payment;
+            self.step = 4;
+        }
         if self.step == 4
             && self.pricing_time.is_none()
-            && matches!(
-                self.message,
-                Message::BuyWeightedExactInput { .. }
-                    | Message::BuyWeightedExactOutput { .. }
-                    | Message::SellWeightedExactInput { .. }
-                    | Message::SellWeightedExactOutput { .. }
-            )
+            && matches!(self.state.mode, PoolMode::Weighted { .. })
         {
             return Ok(
                 Response::set_state(borsh::to_vec(&self).unwrap()).send_sync(
@@ -79,7 +90,7 @@ impl Pending {
         }
         if self.step == 4
             && self.state.block_allocation.limit.is_some()
-            && !is_sell(&self.message)
+            && !is_sell(&self.state, &self.message)
             && !matches!(self.message, Message::CollectFees)
             && self.allocation_block.is_none()
         {
@@ -201,13 +212,14 @@ impl Pending {
             return Err(Error::Paused);
         }
         validate_trade_window(&self.state, &self.message)?;
-        let request = quote_request(&self.message)?;
-        let sell = is_sell(&self.message);
+        let sell = is_sell(&self.state, &self.message);
+        let request = quote_request(&self.message, sell)?;
         let pricing_time = match self.message {
             Message::BuyExactInput { now, .. }
             | Message::BuyExactOutput { now, .. }
             | Message::SellExactInput { now, .. }
             | Message::SellExactOutput { now, .. } => now,
+            Message::PrivateTrade { now, .. } if self.state.mode == PoolMode::FixedPrice => now,
             _ => self.pricing_time.ok_or(Error::InvalidState)?,
         };
         let quote = quote_trade(&self.state, request, config.protocol_fee_bps, pricing_time)?;
@@ -315,89 +327,121 @@ impl Pending {
         } else {
             response
         };
-        let response = response.event(
-            self.state.event(
-                receiver,
-                SaleEventKindV1::Trade {
-                    trader: *self.buyer.value(),
-                    form: match self.message {
-                        Message::BuyExactOutput { .. }
-                        | Message::BuyWeightedExactOutput { .. }
-                        | Message::SellExactOutput { .. }
-                        | Message::SellWeightedExactOutput { .. } => TradeFormV1::ExactOutput,
-                        _ => TradeFormV1::ExactInput,
-                    },
-                    token_in: *if sell {
-                        self.state.token_definition_id
-                    } else {
-                        self.state.collateral_definition_id
-                    }
-                    .value(),
-                    token_out: *if sell {
-                        self.state.collateral_definition_id
-                    } else {
-                        self.state.token_definition_id
-                    }
-                    .value(),
-                    amount_in,
-                    pricing_input: if sell {
-                        amount_in
-                    } else {
-                        quote.net_collateral
-                    },
-                    gross_output: if sell {
-                        quote.gross_collateral
-                    } else {
-                        amount_out
-                    },
-                    amount_out,
-                    fee_definition: *self.state.collateral_definition_id.value(),
-                    fee_amount: quote.protocol_fee,
-                    fee_bps: config.protocol_fee_bps,
-                    creator_fee: quote.creator_fee,
-                    creator_fee_bps: quote.creator_fee_bps,
-                    pricing_time: self.pricing_time,
-                },
-            ),
-        );
-        let response = if let Some(event) = closure_event {
-            response.event(event)
-        } else {
-            response
-        };
-        let token_owner = ata_actor(self.buyer);
-        if token_grant != Some(token_owner) {
-            return Err(Error::Unauthorized);
-        }
-        let response = response.send(
-            transfer(
-                self.buyer,
-                if sell {
-                    self.state.token_definition_id
-                } else {
-                    self.state.collateral_definition_id
-                },
-                receiver.account_id,
-                amount_in,
+        let (token_in, token_out) = if sell {
+            (
+                self.state.token_definition_id,
+                self.state.collateral_definition_id,
             )
-            .with_grants(token_grant),
-        );
-        Ok(payout(
-            response,
-            &self.state,
-            receiver,
-            if sell {
-                self.state.collateral_definition_id
-            } else {
-                self.state.token_definition_id
-            },
-            self.buyer,
-            amount_out,
-        ))
+        } else {
+            (
+                self.state.collateral_definition_id,
+                self.state.token_definition_id,
+            )
+        };
+        let form = match request {
+            QuoteRequest::BuyExactOutput { .. } | QuoteRequest::SellExactOutput { .. } => {
+                TradeFormV1::ExactOutput
+            }
+            _ => TradeFormV1::ExactInput,
+        };
+        let pricing_input = if sell {
+            amount_in
+        } else {
+            quote.net_collateral
+        };
+        let gross_output = if sell {
+            quote.gross_collateral
+        } else {
+            amount_out
+        };
+        let mut response = response;
+        let event = if let Message::PrivateTrade {
+            payment,
+            output,
+            change,
+            ..
+        } = self.message
+        {
+            let refund = payment.checked_sub(amount_in).ok_or(Error::Arithmetic)?;
+            let seed = compute_pool_pda_seed(
+                self.state.namespace,
+                self.state.token_definition_id,
+                self.state.collateral_definition_id,
+                self.state.factory_owner,
+            );
+            for (definition, to, amount) in
+                [(token_out, output, amount_out), (token_in, change, refund)]
+            {
+                if amount != 0 {
+                    response = response.send(
+                        transfer_to_holding(receiver.account_id, definition, to, amount)
+                            .with_pda_seeds([seed]),
+                    );
+                }
+            }
+            SaleEventKindV1::PrivateTrade {
+                form,
+                token_in: *token_in.value(),
+                token_out: *token_out.value(),
+                amount_in,
+                pricing_input,
+                gross_output,
+                amount_out,
+                fee_definition: *self.state.collateral_definition_id.value(),
+                fee_amount: quote.protocol_fee,
+                fee_bps: config.protocol_fee_bps,
+                creator_fee: quote.creator_fee,
+                creator_fee_bps: quote.creator_fee_bps,
+                pricing_time: self.pricing_time,
+                payment,
+                change: refund,
+            }
+        } else {
+            let token_owner = ata_actor(self.buyer);
+            if token_grant != Some(token_owner) {
+                return Err(Error::Unauthorized);
+            }
+            response = response.send(
+                transfer(self.buyer, token_in, receiver.account_id, amount_in)
+                    .with_grants(token_grant),
+            );
+            response = payout(
+                response,
+                &self.state,
+                receiver,
+                token_out,
+                self.buyer,
+                amount_out,
+            );
+            SaleEventKindV1::Trade {
+                trader: *self.buyer.value(),
+                form,
+                token_in: *token_in.value(),
+                token_out: *token_out.value(),
+                amount_in,
+                pricing_input,
+                gross_output,
+                amount_out,
+                fee_definition: *self.state.collateral_definition_id.value(),
+                fee_amount: quote.protocol_fee,
+                fee_bps: config.protocol_fee_bps,
+                creator_fee: quote.creator_fee,
+                creator_fee_bps: quote.creator_fee_bps,
+                pricing_time: self.pricing_time,
+            }
+        };
+        response = response.event(self.state.event(receiver, event));
+        if let Some(event) = closure_event {
+            response = response.event(event);
+        }
+        Ok(response)
     }
 }
 
-fn is_sell(message: &Message) -> bool {
+fn is_sell(state: &PoolAccount, message: &Message) -> bool {
+    if let Message::PrivateTrade { token_in, .. } = message {
+        return *token_in == state.token_definition_id;
+    }
     matches!(
         message,
         Message::SellExactInput { .. }
@@ -407,8 +451,31 @@ fn is_sell(message: &Message) -> bool {
     )
 }
 
-fn quote_request(message: &Message) -> Result<QuoteRequest, Error> {
+fn quote_request(message: &Message, sell: bool) -> Result<QuoteRequest, Error> {
     match *message {
+        Message::PrivateTrade {
+            payment,
+            min_output,
+            exact_output,
+            ..
+        } => Ok(match (sell, exact_output) {
+            (false, None) => QuoteRequest::BuyExactInput {
+                collateral_in: payment,
+                min_tokens_out: min_output,
+            },
+            (false, Some(tokens_out)) => QuoteRequest::BuyExactOutput {
+                tokens_out,
+                max_collateral_in: payment,
+            },
+            (true, None) => QuoteRequest::SellExactInput {
+                tokens_in: payment,
+                min_collateral_out: min_output,
+            },
+            (true, Some(collateral_out)) => QuoteRequest::SellExactOutput {
+                collateral_out,
+                max_tokens_in: payment,
+            },
+        }),
         Message::BuyExactInput {
             amount_in,
             min_amount_out,
@@ -552,6 +619,36 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
                 .map_err(|_| Error::InvalidTerms);
         }
         creator
+    } else if let Message::PrivateTrade {
+        token_in,
+        payment,
+        min_output,
+        exact_output,
+        output,
+        change,
+        ..
+    } = message
+    {
+        let sender = input.from.ok_or(Error::Unauthorized)?;
+        if PRIVATE_PAYMENT_PROGRAM_ACCOUNT_ID == AccountId::default()
+            || sender.program_account_id != PRIVATE_PAYMENT_PROGRAM_ACCOUNT_ID
+            || (token_in == state.collateral_definition_id
+                && state.buy_policy != crate::BuyPolicy::Open)
+        {
+            return Err(Error::Unauthorized);
+        }
+        if token_in != state.collateral_definition_id && token_in != state.token_definition_id {
+            return Err(Error::InvalidDefinition);
+        }
+        if payment == 0
+            || exact_output.is_some_and(|amount| amount < min_output)
+            || output == AccountId::default()
+            || change == AccountId::default()
+            || output == change
+        {
+            return Err(Error::InvalidMessage);
+        }
+        AccountId::default()
     } else if matches!(message, Message::CollectFees) {
         AccountId::default()
     } else {
@@ -573,6 +670,7 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
         }
         sender.account_id
     };
+    let private = matches!(message, Message::PrivateTrade { .. });
     let mut response = Pending {
         tag: *b"LZLBPEND",
         state,
@@ -586,12 +684,12 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
     }
     .advance(input.receiver)?;
     if trade {
-        let token_owner = ata_actor(buyer);
-        // The read subtree finishes before this grant-bearing self-call.
-        response = response.send(
-            SyncMessage::new(input.receiver, &TRADE_COMMIT)
-                .with_grants(input.grants.get(&token_owner).copied()),
-        );
+        // The read subtree finishes before this self-call.
+        let mut commit = SyncMessage::new(input.receiver, &TRADE_COMMIT);
+        if !private {
+            commit = commit.with_grants(input.grants.get(&ata_actor(buyer)).copied());
+        }
+        response = response.send(commit);
     }
     Ok(response)
 }
@@ -731,7 +829,7 @@ fn payout(
 
 /// Validate admission bounds. Weighted pricing time arrives later in a clock reply.
 fn validate_trade_window(state: &PoolAccount, message: &Message) -> Result<(), Error> {
-    if is_sell(message) && state.trade_mode != crate::TradeMode::BuyAndSell {
+    if is_sell(state, message) && state.trade_mode != crate::TradeMode::BuyAndSell {
         return Err(Error::TradeDirectionUnsupported);
     }
     match (state.mode, message) {
@@ -740,7 +838,8 @@ fn validate_trade_window(state: &PoolAccount, message: &Message) -> Result<(), E
             Message::BuyExactInput { now, .. }
             | Message::BuyExactOutput { now, .. }
             | Message::SellExactInput { now, .. }
-            | Message::SellExactOutput { now, .. },
+            | Message::SellExactOutput { now, .. }
+            | Message::PrivateTrade { now, .. },
         ) => {
             if *now < state.start_timestamp || state.end_timestamp.is_some_and(|end| *now >= end) {
                 return Err(Error::Closed);
@@ -758,7 +857,8 @@ fn validate_trade_window(state: &PoolAccount, message: &Message) -> Result<(), E
             Message::BuyWeightedExactInput { .. }
             | Message::BuyWeightedExactOutput { .. }
             | Message::SellWeightedExactInput { .. }
-            | Message::SellWeightedExactOutput { .. },
+            | Message::SellWeightedExactOutput { .. }
+            | Message::PrivateTrade { .. },
         ) => {
             let _ = curve_core::with_time_bounds(
                 Response::keep_state(),
@@ -844,5 +944,7 @@ pub(super) fn custody_effects(
     crate::events::custody_events(response, state, receiver, creator, plan)
 }
 
+#[cfg(test)]
+mod private_tests;
 #[cfg(test)]
 mod tests;

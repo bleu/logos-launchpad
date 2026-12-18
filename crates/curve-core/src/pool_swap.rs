@@ -21,12 +21,11 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
         return Err(Error::Paused);
     }
     let sender = input.from.ok_or(Error::Unauthorized)?;
-    let private = matches!(message, Message::PrivateBuy { .. });
+    let private = matches!(message, Message::PrivateTrade { .. });
     if private {
         // Only the pinned guest pays the vault before this call. A surplus is not proof of payment.
         if crate::PRIVATE_PAYMENT_PROGRAM_ACCOUNT_ID == AccountId::default()
             || sender.program_account_id != crate::PRIVATE_PAYMENT_PROGRAM_ACCOUNT_ID
-            || state.buy_policy != crate::BuyPolicy::Open
         {
             return Err(Error::Unauthorized);
         }
@@ -47,26 +46,31 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
             membership,
             ..
         } => (*token_in, membership.as_ref()),
-        Message::PrivateBuy {
-            collateral,
+        Message::PrivateTrade {
+            token_in,
             payment,
-            min_tokens,
-            exact_tokens,
+            min_output,
+            exact_output,
             output,
             change,
+            ..
         } => {
-            if *collateral != state.token1_definition_id {
+            if *token_in != state.token1_definition_id && *token_in != state.token0_definition_id {
                 return Err(Error::InvalidToken);
             }
             if *payment == 0
-                || exact_tokens.is_some_and(|amount| amount < *min_tokens)
+                || exact_output.is_some_and(|amount| amount < *min_output)
                 || *output == AccountId::default()
                 || *change == AccountId::default()
                 || output == change
             {
                 return Err(Error::InvalidMessage);
             }
-            (*collateral, None)
+            if *token_in == state.token1_definition_id && state.buy_policy != crate::BuyPolicy::Open
+            {
+                return Err(Error::Unauthorized);
+            }
+            (*token_in, None)
         }
         Message::SellExactOutput { .. } => (state.token0_definition_id, None),
         _ => return Err(Error::InvalidMessage),
@@ -155,40 +159,33 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
         return Err(Error::PendingFunding);
     }
     let (token_in, now, form) = match pending.message {
-        Message::PrivateBuy {
-            collateral,
-            payment,
-            exact_tokens,
+        Message::PrivateTrade {
+            token_in,
+            exact_output: None,
+            now,
             ..
-        } => {
-            pending.balances[1] = pending.balances[1]
-                .checked_sub(payment)
-                .ok_or(Error::Underfunded)?;
-            let form = if exact_tokens.is_some() {
-                TradeFormV1::ExactOutput
-            } else {
-                TradeFormV1::ExactInput
-            };
-            // Curve pricing has no time input. The response enforces the inclusion window.
-            (collateral, None, form)
         }
-        Message::SwapExactInput { token_in, now, .. } => {
-            (token_in, Some(now), TradeFormV1::ExactInput)
+        | Message::SwapExactInput { token_in, now, .. } => (token_in, now, TradeFormV1::ExactInput),
+        Message::PrivateTrade {
+            token_in,
+            exact_output: Some(_),
+            now,
+            ..
         }
-        Message::SwapExactOutput { token_in, now, .. } => {
-            (token_in, Some(now), TradeFormV1::ExactOutput)
+        | Message::SwapExactOutput { token_in, now, .. } => {
+            (token_in, now, TradeFormV1::ExactOutput)
         }
         Message::SellExactOutput { now, .. } => (
             pending.state.token0_definition_id,
-            Some(now),
+            now,
             TradeFormV1::ExactOutput,
         ),
         _ => return Err(Error::InvalidMessage),
     };
-    let (side, token_out) = if token_in == pending.state.token0_definition_id {
-        (TokenSide::Token0, pending.state.token1_definition_id)
+    let (side, token_out, input_index) = if token_in == pending.state.token0_definition_id {
+        (TokenSide::Token0, pending.state.token1_definition_id, 0)
     } else if token_in == pending.state.token1_definition_id {
-        (TokenSide::Token1, pending.state.token0_definition_id)
+        (TokenSide::Token1, pending.state.token0_definition_id, 1)
     } else {
         return Err(Error::InvalidToken);
     };
@@ -199,18 +196,21 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
     {
         return Err(Error::Restricted);
     }
+    if let Message::PrivateTrade { payment, .. } = pending.message {
+        let vault = &mut pending.balances[input_index];
+        *vault = vault.checked_sub(payment).ok_or(Error::Underfunded)?;
+    }
     backed(&pending)?;
     let bounds = pending
         .state
         .pool
         .trade_bounds()
         .map_err(|_| Error::InvalidPool)?;
-    let now = now.or(bounds.at_least).unwrap_or_default();
     let outcome = match pending.message {
-        Message::PrivateBuy {
+        Message::PrivateTrade {
             payment: amount_in,
-            min_tokens: min_amount_out,
-            exact_tokens: None,
+            min_output: min_amount_out,
+            exact_output: None,
             ..
         }
         | Message::SwapExactInput {
@@ -225,9 +225,24 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
             protocol_fee_bps: config.protocol_fee_bps,
             now,
         }),
-        Message::PrivateBuy {
+        Message::PrivateTrade {
             payment: max_amount_in,
-            exact_tokens: Some(amount_out),
+            exact_output: Some(amount_out),
+            ..
+        }
+        | Message::SellExactOutput {
+            amount_out,
+            max_amount_in,
+            ..
+        } if side == TokenSide::Token0 => pending.state.pool.sell_exact_output(ExactOutputSell {
+            amount_out,
+            max_amount_in,
+            protocol_fee_bps: config.protocol_fee_bps,
+            now,
+        }),
+        Message::PrivateTrade {
+            payment: max_amount_in,
+            exact_output: Some(amount_out),
             ..
         }
         | Message::SwapExactOutput {
@@ -239,16 +254,6 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
             amount_out,
             max_amount_in,
             pool_fee_bps: 0,
-            protocol_fee_bps: config.protocol_fee_bps,
-            now,
-        }),
-        Message::SellExactOutput {
-            amount_out,
-            max_amount_in,
-            ..
-        } => pending.state.pool.sell_exact_output(ExactOutputSell {
-            amount_out,
-            max_amount_in,
             protocol_fee_bps: config.protocol_fee_bps,
             now,
         }),
@@ -292,7 +297,7 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
     let creator_fee_bps = crate::CreatorFeeRate::new(pending.state.pool.creator_fee_bps)
         .map_err(|_| Error::InvalidPool)?
         .effective_bps(config.protocol_fee_bps);
-    let event = if let Message::PrivateBuy {
+    let event = if let Message::PrivateTrade {
         payment,
         output,
         change,
@@ -304,8 +309,8 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
             .ok_or(Error::Arithmetic)?;
         let seed = crate::compute_pool_pda_seed(
             pending.state.namespace,
-            token_out,
-            token_in,
+            pending.state.token0_definition_id,
+            pending.state.token1_definition_id,
             pending.state.owner,
         );
         for (definition, to, amount) in [
@@ -358,7 +363,7 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
     if let Some(event) = closure {
         response = response.event(event);
     }
-    if matches!(pending.message, Message::PrivateBuy { .. }) {
+    if matches!(pending.message, Message::PrivateTrade { .. }) {
         return Ok(response);
     }
     let token_owner = ata_actor(pending.authority);

@@ -293,7 +293,7 @@ impl<'a, C: WalletSequencerClient> TradeClient<'a, C> {
     }
 }
 
-fn current_time() -> Result<u64> {
+pub(super) fn current_time() -> Result<u64> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())

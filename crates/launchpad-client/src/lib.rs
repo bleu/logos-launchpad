@@ -4,6 +4,8 @@
 
 mod curve;
 mod curve_trade;
+#[cfg(feature = "standalone-test")]
+mod direct_trade;
 mod error;
 mod fee_collection;
 mod invocation;
@@ -46,6 +48,8 @@ pub use lbp_core::{
     TradeQuote as LbpTradeQuote,
 };
 
+#[cfg(feature = "standalone-test")]
+pub use direct_trade::{DirectTrade, prepare_direct_trade};
 pub use invocation::{
     PublicInvocation, build_accept_role_invocation, build_nominate_role_invocation,
 };
@@ -72,8 +76,6 @@ pub use namespace_builders::{
     build_nominate_admin_invocation, build_renounce_admin_invocation, build_update_fee_invocation,
     build_update_treasury_invocation,
 };
-#[cfg(feature = "standalone-test")]
-pub use private_holding::{DirectCurveBuy, prepare_direct_curve_buy};
 pub use private_holding::{PrivateHoldingSetup, prepare_private_holding, prepare_private_return};
 pub use quotes::{quote_buy, quote_buy_with_collateral, quote_lbp_trade, quote_sell};
 pub use sale_info::{

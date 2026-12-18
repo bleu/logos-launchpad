@@ -50,7 +50,7 @@ pub fn transfer(
     )
 }
 
-pub(crate) fn transfer_to_holding(
+pub fn transfer_to_holding(
     owner: AccountId,
     definition: AccountId,
     to: AccountId,
@@ -90,4 +90,17 @@ pub fn holding_balance(bytes: &[u8], definition: AccountId) -> Option<u128> {
         }
         _ => None,
     }
+}
+
+#[derive(borsh::BorshSerialize, borsh::BorshDeserialize)]
+pub struct DirectPayment {
+    pub pool: Actor,
+    pub lbp: bool,
+    pub token_in: AccountId,
+    pub payment: u128,
+    pub min_output: u128,
+    pub exact_output: Option<u128>,
+    pub output: AccountId,
+    pub change: AccountId,
+    pub now: u64,
 }
