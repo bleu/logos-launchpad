@@ -14,7 +14,7 @@ The prize requires explicit approval before signing or submission, and before an
 
 ## Consequences
 
-The integration choice is settled; the final API and compatible release remain pending. Verify support for direct private payment and separate collection under [ADR 0018](0018-private-participation.md). The wallet must handle fees for each transaction. Automatic collection requires approval in the same session. LP-0021 alone does not establish support for the full private route.
+The integration choice is settled; the final API and compatible release remain pending. Verify support for direct private payment and separate collection under [ADR 0018](0018-private-participation.md). The LEZ wallet must handle each network fee and support private history, manual collection and recovery after a lost reply or restart. LP-0021 alone does not establish support for the full private route.
 
 ## Sources
 
