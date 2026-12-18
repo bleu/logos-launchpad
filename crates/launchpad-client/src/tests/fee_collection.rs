@@ -32,7 +32,9 @@ fn batch_fixture() -> (FixtureTransport, ProgramHandle, [(Actor, Actor); 3]) {
     let (_, config) = pool_snapshot();
     node.save(config_actor(), borsh::to_vec(&config).unwrap());
 
-    let curve = valid_factory_state(sale);
+    let mut curve = valid_factory_state(sale);
+    curve.creator_fee_bps = 500;
+    curve.creator_fee_recipient = AccountId::new([17; 32]);
     let curve_pool = matching_factory_pool(&curve);
     let curve_launch = launch_actor(sale.namespace, program.account_id, curve.launch_salt);
     let curve_pool_actor = Actor::new(curve.pool_id, sale.curve_program_id);
@@ -42,6 +44,8 @@ fn batch_fixture() -> (FixtureTransport, ProgramHandle, [(Actor, Actor); 3]) {
     let mut lbp = |weighted, salt| {
         let mut launch = valid_lbp_factory_state(weighted);
         launch.launch_salt = salt;
+        launch.creator_fee_bps = 500;
+        launch.creator_fee_recipient = AccountId::new(if weighted { [18; 32] } else { [19; 32] });
         let actor = launch_actor(sale.namespace, program.account_id, salt);
         launch.creator_role_id =
             factory_core::compute_creator_role_pda(sale.namespace, program.account_id, salt);
@@ -57,6 +61,7 @@ fn batch_fixture() -> (FixtureTransport, ProgramHandle, [(Actor, Actor); 3]) {
         let pool_actor = Actor::new(launch.pool_id, launch.lbp_program_id);
         let mut pool = funded_pool(actor, &launch);
         pool.accrued_fees = 7;
+        pool.accrued_creator_fees = 3;
         node.save(actor, borsh::to_vec(&launch).unwrap());
         node.save(pool_actor, borsh::to_vec(&pool).unwrap());
         (actor, pool_actor)
@@ -142,6 +147,17 @@ async fn one_public_transaction_collects_a_mixed_list_including_a_zero_fee_sale(
         ] {
             assert!(declared_actors.contains_key(&actor));
         }
+    }
+    for recipient in [17, 18, 19].map(|id| AccountId::new([id; 32])) {
+        assert!(declared_actors.contains_key(&holding(recipient)));
+        assert!(
+            message
+                .admission_evidence
+                .contains(&PublicAccountEvidence::Pda {
+                    program: ATA_PROGRAM_ACCOUNT_ID,
+                    seed: holding_seed(recipient, sale.collateral_definition),
+                })
+        );
     }
     let treasury = pool_snapshot().1.treasury;
     assert!(declared_actors.contains_key(&holding(treasury)));
@@ -410,4 +426,36 @@ async fn a_sale_in_another_namespace_rejects_the_whole_list() {
                 && matches!(*source, ClientError::FeeCollectionNamespaceMismatch)
     ));
     assert_eq!(node.sent_count(), 0);
+}
+
+#[tokio::test]
+async fn manual_lbp_withdrawal_admits_the_saved_fee_recipient_without_its_signature() {
+    for (salt, recipient) in [(2, 19), (3, 18)] {
+        let (mut node, program, _) = batch_fixture();
+        let hash = HashType([41; 32]);
+        node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+        let home = tempfile::tempdir().unwrap();
+        let (wallet, creator) = write_wallet(home.path(), node.clone(), WriteTransport::new);
+        crate::withdraw_factory_proceeds(
+            &wallet,
+            &program,
+            sale().namespace,
+            [salt; 32],
+            creator,
+            0,
+        )
+        .await
+        .unwrap();
+        let Some((LeeTransaction::Public(tx), _)) = node.get_transaction(hash).await.unwrap()
+        else {
+            panic!("missing public transaction");
+        };
+        assert_eq!(tx.check_stateless().unwrap(), [creator]);
+        assert!(
+            tx.message
+                .public_context
+                .actors
+                .contains_key(&holding(AccountId::new([recipient; 32])))
+        );
+    }
 }

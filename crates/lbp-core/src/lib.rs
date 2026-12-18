@@ -73,7 +73,8 @@ pub struct FixedPricePoolInputs {
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub namespace: AccountId,
     pub namespace_program_id: AccountId,
     pub factory_program_id: AccountId,
@@ -103,7 +104,8 @@ pub struct WeightedPoolInputs {
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub namespace: AccountId,
     pub namespace_program_id: AccountId,
     pub factory_program_id: AccountId,
@@ -226,7 +228,7 @@ pub enum PoolMode {
         token_weight_end: u128,
         /// Immutable creator seed. Surplus does not change this value.
         collateral_seed: u128,
-        /// Seed plus net buys minus gross sells plus retained fees. Custody is separate.
+        /// Seed plus net buys minus gross sells. Custody is separate.
         pricing_collateral: u128,
         /// Last observed pricing second. Zero means no checkpoint recorded.
         checkpoint_time: u64,
@@ -243,7 +245,8 @@ pub struct PoolAccount {
     pub early_close: EarlyCloseControl,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub mode: PoolMode,
     pub funded: bool,
     pub closure_observed: bool,
@@ -263,6 +266,7 @@ pub struct PoolAccount {
     pub creator_allocation_release: CreatorAllocationRelease,
     pub recorded_collateral: u128,
     pub accrued_fees: u128,
+    pub accrued_creator_fees: u128,
     pub settlement_progress: SettlementProgress,
     pending: Option<Pending>,
 }
@@ -340,7 +344,12 @@ impl PoolAccount {
             return Err(Error::InvalidState);
         }
         self.block_allocation.validate()?;
-        sale_policy::SellFeeRate::new(self.sell_fee_bps).map_err(|_| Error::InvalidState)?;
+        sale_policy::CreatorFeeRate::new(self.creator_fee_bps).map_err(|_| Error::InvalidState)?;
+        if self.creator_fee_recipient == AccountId::default()
+            && (self.creator_fee_bps != 0 || self.accrued_creator_fees != 0)
+        {
+            return Err(Error::InvalidState);
+        }
         if !supported_ending(
             matches!(self.mode, PoolMode::Weighted { .. }),
             self.ending_policy,
@@ -355,6 +364,9 @@ impl PoolAccount {
         )
     }
     pub fn validate_address(&self, receiver: Actor) -> Result<(), Error> {
+        if self.creator_fee_recipient == receiver.account_id {
+            return Err(Error::InvalidState);
+        }
         self.buy_policy
             .validate_binding(self.namespace.value(), receiver.account_id.value())
             .map_err(|_| Error::InvalidTerms)?;
@@ -633,7 +645,10 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             if !input.pre_state.is_empty() {
                 return Err(Error::AlreadyInitialized);
             }
-            if inputs.namespace == AccountId::default()
+            if inputs.creator_fee_recipient == input.receiver.account_id
+                || (inputs.creator_fee_bps != 0
+                    && inputs.creator_fee_recipient == AccountId::default())
+                || inputs.namespace == AccountId::default()
                 || inputs.sale_inventory == 0
                 || inputs.price.collateral_units == 0
                 || inputs.price.token_units == 0
@@ -644,7 +659,8 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             {
                 return Err(Error::InvalidTerms);
             }
-            sale_policy::SellFeeRate::new(inputs.sell_fee_bps).map_err(|_| Error::InvalidTerms)?;
+            sale_policy::CreatorFeeRate::new(inputs.creator_fee_bps)
+                .map_err(|_| Error::InvalidTerms)?;
             validate_policy_terms(
                 false,
                 inputs.ending_policy,
@@ -683,7 +699,8 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                 early_close: EarlyCloseControl::new(inputs.early_close_policy),
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
-                sell_fee_bps: inputs.sell_fee_bps,
+                creator_fee_bps: inputs.creator_fee_bps,
+                creator_fee_recipient: inputs.creator_fee_recipient,
                 mode: PoolMode::FixedPrice,
                 funded: false,
                 closure_observed: false,
@@ -703,6 +720,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                 creator_allocation_release: inputs.creator_allocation_release,
                 recorded_collateral: 0,
                 accrued_fees: 0,
+                accrued_creator_fees: 0,
                 settlement_progress: crate::SettlementProgress::Unselected,
                 pending: Some(Pending {
                     activate: false,
@@ -727,7 +745,10 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             if state.funded {
                 return Err(Error::AlreadyFunded);
             }
-            if state.recorded_collateral != 0 || state.accrued_fees != 0 {
+            if state.recorded_collateral != 0
+                || state.accrued_fees != 0
+                || state.accrued_creator_fees != 0
+            {
                 return Err(Error::RecordedCollateral);
             }
             if input.receiver.account_id
@@ -762,7 +783,10 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             if !input.pre_state.is_empty() {
                 return Err(Error::AlreadyInitialized);
             }
-            if inputs.namespace == AccountId::default()
+            if inputs.creator_fee_recipient == input.receiver.account_id
+                || (inputs.creator_fee_bps != 0
+                    && inputs.creator_fee_recipient == AccountId::default())
+                || inputs.namespace == AccountId::default()
                 || inputs.sale_inventory == 0
                 || inputs.collateral_seed == 0
                 || inputs.token_definition_id == inputs.collateral_definition_id
@@ -771,7 +795,8 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             {
                 return Err(Error::InvalidTerms);
             }
-            sale_policy::SellFeeRate::new(inputs.sell_fee_bps).map_err(|_| Error::InvalidTerms)?;
+            sale_policy::CreatorFeeRate::new(inputs.creator_fee_bps)
+                .map_err(|_| Error::InvalidTerms)?;
             validate_policy_terms(
                 true,
                 inputs.ending_policy,
@@ -810,7 +835,8 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                 early_close: EarlyCloseControl::new(inputs.early_close_policy),
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
-                sell_fee_bps: inputs.sell_fee_bps,
+                creator_fee_bps: inputs.creator_fee_bps,
+                creator_fee_recipient: inputs.creator_fee_recipient,
                 mode: PoolMode::Weighted {
                     token_weight_start: inputs.token_weight_start,
                     token_weight_end: inputs.token_weight_end,
@@ -841,6 +867,7 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
                 creator_allocation_release: inputs.creator_allocation_release,
                 recorded_collateral: 0,
                 accrued_fees: 0,
+                accrued_creator_fees: 0,
                 settlement_progress: crate::SettlementProgress::Unselected,
                 pending: Some(Pending {
                     activate: false,
@@ -864,6 +891,12 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             }
             if state.funded {
                 return Err(Error::AlreadyFunded);
+            }
+            if state.recorded_collateral != 0
+                || state.accrued_fees != 0
+                || state.accrued_creator_fees != 0
+            {
+                return Err(Error::RecordedCollateral);
             }
             if input.receiver.account_id
                 != compute_pool_pda(

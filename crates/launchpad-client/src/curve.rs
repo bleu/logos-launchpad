@@ -24,7 +24,8 @@ pub struct CreateSaleRequest {
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub per_block_token_limit: Option<u128>,
     pub uri: String,
     pub sale_reserve: u128,
@@ -167,9 +168,12 @@ pub fn build_create_sale_invocation(
     )?;
     factory_core::validate_curve_policies(request.ending_policy, request.end_timestamp)?;
     factory_core::validate_curve_expiry(request.end_timestamp, request.now)?;
-    curve_core::SellFeeRate::new(request.sell_fee_bps)
-        .map_err(|_| ClientError::FactoryPolicy(factory_core::Error::InvalidTerms))?;
     let a = factory_pool_addresses(sale);
+    factory_core::validate_creator_fee(
+        request.creator_fee_bps,
+        request.creator_fee_recipient,
+        a.pool,
+    )?;
     request
         .buy_policy
         .validate_binding(sale.namespace.value(), a.pool.value())
@@ -183,7 +187,8 @@ pub fn build_create_sale_invocation(
             early_close_policy: request.early_close_policy,
             ending_policy: request.ending_policy,
             trade_mode: request.trade_mode as u8,
-            sell_fee_bps: request.sell_fee_bps,
+            creator_fee_bps: request.creator_fee_bps,
+            creator_fee_recipient: request.creator_fee_recipient,
             per_block_token_limit: request.per_block_token_limit,
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
@@ -244,6 +249,7 @@ pub fn build_withdraw_factory_proceeds_invocation(
     sale: FactorySale,
     creator: AccountId,
     treasury: AccountId,
+    creator_fee_recipient: AccountId,
     now: u64,
 ) -> PublicInvocation<FactoryInstruction> {
     curve_factory_invocation(
@@ -252,7 +258,7 @@ pub fn build_withdraw_factory_proceeds_invocation(
         vec![authority_actor(creator)],
         FactoryInstruction::WithdrawFactoryProceeds { creator, now },
     )
-    .with_ata_holding(treasury, sale.collateral_definition)
+    .with_fee_holdings(treasury, creator_fee_recipient, sale.collateral_definition)
 }
 
 pub fn build_claim_creator_allocation_invocation(
@@ -466,7 +472,8 @@ pub(crate) fn validate_factory_pool(
         || state.buy_policy != factory.buy_policy
         || state.early_close.policy() != factory.early_close_policy
         || state.pool.ending_policy != factory.ending_policy
-        || state.pool.sell_fee_bps != factory.sell_fee_bps
+        || state.pool.creator_fee_bps != factory.creator_fee_bps
+        || state.creator_fee_recipient != factory.creator_fee_recipient
         || state.block_allocation.limit != factory.per_block_token_limit
         || state.pool.validate_policy().is_err()
         || Some(state.pool.initial_k)
@@ -490,8 +497,12 @@ pub(crate) fn validate_factory_pool(
     Ok(())
 }
 pub(crate) fn validate_factory_state(sale: FactorySale, state: &FactoryState) -> Result<()> {
-    curve_core::SellFeeRate::new(state.sell_fee_bps)
-        .map_err(|_| ClientError::FactorySaleMismatch)?;
+    factory_core::validate_creator_fee(
+        state.creator_fee_bps,
+        state.creator_fee_recipient,
+        state.pool_id,
+    )
+    .map_err(|_| ClientError::FactorySaleMismatch)?;
     factory_core::validate_curve_policies(state.ending_policy, state.end_timestamp)
         .map_err(|_| ClientError::FactorySaleMismatch)?;
     let a = factory_pool_addresses(sale);
@@ -520,6 +531,7 @@ pub fn build_collect_fees_invocation(
     pool: AccountId,
     collateral: AccountId,
     treasury: AccountId,
+    creator_fee_recipient: AccountId,
 ) -> PublicInvocation<CurveInstruction> {
     invocation(
         Actor::new(pool, curve),
@@ -533,5 +545,5 @@ pub fn build_collect_fees_invocation(
         CurveInstruction::CollectFees,
     )
     .with_ata_holding(pool, collateral)
-    .with_ata_holding(treasury, collateral)
+    .with_fee_holdings(treasury, creator_fee_recipient, collateral)
 }

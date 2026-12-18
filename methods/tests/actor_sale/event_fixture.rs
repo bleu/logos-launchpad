@@ -106,6 +106,13 @@ fn expected_lbp_settlement_events(
             },
         });
     }
+    if initial.accrued_creator_fees != 0 {
+        events.push(SaleEventKindV1::CreatorFeesCollected {
+            definition: COLLATERAL.to_bytes(),
+            recipient: initial.creator_fee_recipient.to_bytes(),
+            amount: initial.accrued_creator_fees,
+        });
+    }
     for (definition, amount, purpose) in [
         (
             initial.token_definition_id,
@@ -175,7 +182,7 @@ pub(super) fn curve_event_env(end: Option<u64>) -> FixedFactoryEnv {
 pub(super) fn curve_event_env_with_terms(
     ending_policy: curve_core::EndingPolicy,
     end_timestamp: Option<u64>,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
 ) -> FixedFactoryEnv {
     let mut env = curve_factory_fixture([24; 32], 4_000);
     let creator = env.creator();
@@ -184,7 +191,8 @@ pub(super) fn curve_event_env_with_terms(
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy,
         trade_mode: 1,
-        sell_fee_bps,
+        creator_fee_bps,
+        creator_fee_recipient: CREATOR_FEE_RECIPIENT,
         per_block_token_limit: None,
         namespace: NAMESPACE,
         launch_salt: env.salt,
@@ -201,6 +209,9 @@ pub(super) fn curve_event_env_with_terms(
         now: 0,
     };
     env.execute(create, 0).unwrap();
+    if creator_fee_bps != 0 {
+        env.actors.push(holding(CREATOR_FEE_RECIPIENT, COLLATERAL));
+    }
     env.state = fixed_config(env.state, 1_000, TREASURY, false)
         .with_public_accounts([token_holding(creator, COLLATERAL, 2_000)]);
     env
@@ -232,6 +243,9 @@ pub(super) fn curve_execute_events_at(
             holding(account, launch),
             holding(account, COLLATERAL),
         ]);
+    }
+    if collect && saved.pool.creator_fees_accrued != 0 {
+        actors.push(holding(saved.creator_fee_recipient, COLLATERAL));
     }
     let nonces = if collect {
         BTreeMap::new()
@@ -265,6 +279,11 @@ pub(super) fn curve_execute_events_at(
                 .push(holding_evidence(account, definition));
         }
     }
+    if collect && saved.pool.creator_fees_accrued != 0 {
+        message
+            .admission_evidence
+            .push(holding_evidence(saved.creator_fee_recipient, COLLATERAL));
+    }
     let keys = [key];
     let witnesses = test_witnesses(&message, if collect { &[] } else { &keys });
     state.transition_from_public_transaction(
@@ -272,4 +291,47 @@ pub(super) fn curve_execute_events_at(
         1,
         timestamp,
     )
+}
+
+pub(super) fn assert_capped_buy(events: &[TransactionEvent], program: AccountId, pool: AccountId) {
+    assert!(matches!(
+        sale_event_kinds(events, program, pool_subject(pool)).as_slice(),
+        [SaleEventKindV1::Trade {
+            amount_in: 20_000,
+            pricing_input: 2,
+            fee_bps: 9_223,
+            fee_amount: 18_446,
+            creator_fee_bps: 776,
+            creator_fee: 1_552,
+            ..
+        }]
+    ));
+}
+
+pub(super) fn assert_fee_collection(
+    state: &V03State,
+    events: &[TransactionEvent],
+    program: AccountId,
+    pool: AccountId,
+    protocol: u128,
+    creator: u128,
+) {
+    assert_eq!(balance(state, TREASURY, COLLATERAL), protocol);
+    assert_eq!(balance(state, CREATOR_FEE_RECIPIENT, COLLATERAL), creator);
+    assert_eq!(
+        sale_event_kinds(events, program, pool_subject(pool)),
+        vec![
+            SaleEventKindV1::FeesCollected {
+                definition: COLLATERAL.to_bytes(),
+                treasury: TREASURY.to_bytes(),
+                liability_discharged: protocol,
+                tokens_transferred: protocol,
+            },
+            SaleEventKindV1::CreatorFeesCollected {
+                definition: COLLATERAL.to_bytes(),
+                recipient: CREATOR_FEE_RECIPIENT.to_bytes(),
+                amount: creator,
+            }
+        ]
+    );
 }

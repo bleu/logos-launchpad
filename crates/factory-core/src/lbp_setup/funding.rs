@@ -115,7 +115,8 @@ pub(super) fn prepare(
                 early_close_policy: state.early_close_policy,
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
-                sell_fee_bps: state.sell_fee_bps,
+                creator_fee_bps: state.creator_fee_bps,
+                creator_fee_recipient: state.creator_fee_recipient,
                 namespace: state.namespace,
                 namespace_program_id: state.namespace_program_id,
                 factory_program_id: factory.program_account_id,
@@ -141,7 +142,8 @@ pub(super) fn prepare(
                 early_close_policy: state.early_close_policy,
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
-                sell_fee_bps: state.sell_fee_bps,
+                creator_fee_bps: state.creator_fee_bps,
+                creator_fee_recipient: state.creator_fee_recipient,
                 namespace: state.namespace,
                 namespace_program_id: state.namespace_program_id,
                 factory_program_id: factory.program_account_id,
@@ -177,7 +179,8 @@ pub(super) fn validate_completion(
     if pool.ending_policy != state.ending_policy
         || pool.trade_mode != state.trade_mode
         || pool.block_allocation.limit != state.per_block_token_limit
-        || pool.sell_fee_bps != state.sell_fee_bps
+        || pool.creator_fee_recipient != state.creator_fee_recipient
+        || pool.creator_fee_bps != state.creator_fee_bps
     {
         return Err(Error::InvalidCustody);
     }
@@ -187,6 +190,7 @@ pub(super) fn validate_completion(
         || pool.settlement_progress != SettlementProgress::Unselected
         || pool.mode != state.mode.pool_mode()
         || pool.remaining_inventory != state.sale_inventory
+        || pool.accrued_creator_fees != 0
         || pool.accrued_fees != 0
         || pool.recorded_collateral != 0
         || pool.namespace != state.namespace

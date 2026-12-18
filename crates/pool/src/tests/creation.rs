@@ -8,7 +8,7 @@ fn create_pool_records_both_real_reserves_and_optional_close_time() {
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Scheduled,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: Some(42),
         close_on_depletion: None,
     })
@@ -31,7 +31,7 @@ fn configured_zero_depletion_reserve_is_rejected() {
             virtual_reserve0: 100,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Depletion,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: Some(TokenSide::Token0)
         }),
@@ -48,7 +48,7 @@ fn create_bounds_both_virtual_reserves_below_two_to_the_64() {
             virtual_reserve0: 1 << 64,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None
         }),
@@ -61,7 +61,7 @@ fn create_bounds_both_virtual_reserves_below_two_to_the_64() {
             virtual_reserve0: 1000,
             virtual_reserve1: 1 << 64,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None
         }),
@@ -74,7 +74,7 @@ fn create_bounds_both_virtual_reserves_below_two_to_the_64() {
             virtual_reserve0: (1 << 64) - 1,
             virtual_reserve1: (1 << 64) - 1,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None
         })
@@ -91,7 +91,7 @@ fn create_requires_both_virtual_reserves_to_price_the_pool() {
             virtual_reserve0: 1000,
             virtual_reserve1: 0,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None
         }),
@@ -104,7 +104,7 @@ fn create_requires_both_virtual_reserves_to_price_the_pool() {
             virtual_reserve0: 0,
             virtual_reserve1: 100,
             ending_policy: EndingPolicy::Manual,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: None
         }),

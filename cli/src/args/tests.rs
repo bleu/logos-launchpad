@@ -347,8 +347,9 @@ fn create_sale_accepts_the_factory_binary_and_creator_account() {
 }
 
 #[test]
-fn create_sale_validates_sell_fees_and_creator_controls() {
+fn create_sale_validates_creator_fees_and_controls() {
     let salt = "11".repeat(32);
+    let recipient = lee::AccountId::new([1; 32]).to_string();
     let arguments = vec![
         "launchpad",
         "create-sale",
@@ -385,21 +386,43 @@ fn create_sale_validates_sell_fees_and_creator_controls() {
     let Command::CreateSale(args) = cli.command else {
         panic!("create sale")
     };
-    assert_eq!(args.sale_request().sell_fee_bps, 0);
+    assert_eq!(args.sale_request().creator_fee_bps, 0);
+    let mut missing = arguments.clone();
+    missing.extend(["--creator-fee-bps", "125"]);
+    assert!(
+        Cli::try_parse_from(missing)
+            .unwrap()
+            .validate_route()
+            .is_err()
+    );
     for rate in ["0", "125", "9999"] {
         let mut selected = arguments.clone();
-        selected.extend(["--sell-fee-bps", rate]);
+        selected.extend([
+            "--creator-fee-bps",
+            rate,
+            "--creator-fee-recipient",
+            &recipient,
+        ]);
         let Command::CreateSale(args) = Cli::try_parse_from(selected).unwrap().command else {
             panic!("create sale")
         };
         assert_eq!(
-            args.sale_request().sell_fee_bps,
+            args.sale_request().creator_fee_recipient.to_string(),
+            recipient
+        );
+        assert_eq!(
+            args.sale_request().creator_fee_bps,
             rate.parse::<u16>().unwrap()
         );
     }
     for rate in ["10000", "65535", "65536", "-1"] {
         let mut selected = arguments.clone();
-        selected.extend(["--sell-fee-bps", rate]);
+        selected.extend([
+            "--creator-fee-bps",
+            rate,
+            "--creator-fee-recipient",
+            &recipient,
+        ]);
         assert!(Cli::try_parse_from(selected).is_err());
     }
 

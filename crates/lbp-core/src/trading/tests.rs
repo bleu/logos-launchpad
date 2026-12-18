@@ -42,7 +42,8 @@ fn fixture() -> (PoolAccount, Config) {
         early_close: crate::EarlyCloseControl::Disabled,
         ending_policy: crate::EndingPolicy::Either,
         trade_mode: crate::TradeMode::BuyOnly,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: id(61),
         mode: PoolMode::FixedPrice,
         funded: true,
         closure_observed: false,
@@ -65,6 +66,7 @@ fn fixture() -> (PoolAccount, Config) {
         creator_allocation_release: CreatorAllocationRelease::AfterSetup,
         recorded_collateral: 0,
         accrued_fees: 0,
+        accrued_creator_fees: 0,
         settlement_progress: crate::SettlementProgress::Unselected,
         pending: None,
     };

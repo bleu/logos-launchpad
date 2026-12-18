@@ -40,6 +40,78 @@ fn save_holding(
     );
 }
 
+#[tokio::test]
+async fn fixed_price_quotes_require_backing_for_both_fee_balances() {
+    let sale = lbp_sale();
+    let mut launch = valid_lbp_factory_state(false);
+    launch.creator_fee_bps = 500;
+    launch.creator_fee_recipient = AccountId::new([17; 32]);
+    let factory = Actor::new(
+        crate::lbp::lbp_addresses(sale).factory,
+        sale.factory_program_id,
+    );
+    let mut pool = funded_pool(factory, &launch);
+    pool.accrued_fees = 2;
+    pool.accrued_creator_fees = 5;
+    let mut node = FixtureTransport::default();
+    node.save(factory, borsh::to_vec(&launch).unwrap());
+    node.save(
+        Actor::new(launch.pool_id, sale.lbp_program_id),
+        borsh::to_vec(&pool).unwrap(),
+    );
+    node.save(
+        Actor::new(
+            curve_core::compute_config_pda(sale.namespace, sale.namespace_program_id),
+            sale.namespace_program_id,
+        ),
+        borsh::to_vec(&pool_snapshot().1).unwrap(),
+    );
+    save_holding(
+        &mut node,
+        launch.pool_id,
+        launch.token_definition_id,
+        pool.remaining_inventory,
+    );
+    let deployments = [TrustedDeployment {
+        factory: sale.factory_program_id,
+        engine: PoolProgram::Lbp {
+            program: sale.lbp_program_id,
+            namespace_program: sale.namespace_program_id,
+        },
+        image_id: None,
+    }];
+    let trade = Trade::BuyExactInput { collateral: 100 };
+    save_holding(
+        &mut node,
+        launch.pool_id,
+        launch.collateral_definition_id,
+        6,
+    );
+    let client = TradeClient::new(&node, &deployments).with_time(|| Ok(20));
+    assert!(matches!(
+        client.quote(launch.pool_id, trade).await,
+        Err(crate::ClientError::QuoteLbpTrade(
+            lbp_core::Error::Underfunded
+        ))
+    ));
+    save_holding(
+        &mut node,
+        launch.pool_id,
+        launch.collateral_definition_id,
+        7,
+    );
+    let client = TradeClient::new(&node, &deployments).with_time(|| Ok(20));
+    let quote = client.quote(launch.pool_id, trade).await.unwrap();
+    assert_eq!(
+        (
+            quote.amounts.creator_fee_bps,
+            quote.amounts.creator_fee,
+            quote.amounts.amount_out
+        ),
+        (500, 5, 38)
+    );
+}
+
 async fn submit_lbp_buy(weighted: bool, trade: Trade, limit: u128) -> (Message, MembershipPath) {
     let sale = lbp_sale();
     let selection = if weighted {

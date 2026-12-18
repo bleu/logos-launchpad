@@ -41,7 +41,14 @@ fn collect_from(
     collateral: lee::AccountId,
 ) -> Result<(), lee::error::LeeError> {
     let treasury = namespace_config(state, namespace).treasury;
-    let call = build_collect_fees_invocation(namespace, CURVE, pool, collateral, treasury);
+    let call = build_collect_fees_invocation(
+        namespace,
+        CURVE,
+        pool,
+        collateral,
+        treasury,
+        lee::AccountId::default(),
+    );
     assert_eq!(call.required_signers().count(), 0);
     execute_invocation(state, &call, &[], 1_000)
 }

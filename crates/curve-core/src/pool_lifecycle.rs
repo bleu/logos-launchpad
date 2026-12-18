@@ -1,4 +1,4 @@
-//! Owner lifecycle and permissionless protocol-fee collection.
+//! Owner lifecycle and permissionless fee collection.
 use crate::{
     EndingDecision, Error, Message, PoolAccount,
     dispatch::{Pending, Query},
@@ -110,16 +110,6 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
         });
     }
     let config = pending.config.as_ref().ok_or(Error::InvalidState)?;
-    if pending.balances[1]
-        < pending
-            .state
-            .pool
-            .real_reserve1
-            .checked_add(pending.state.pool.fees_accrued)
-            .ok_or(Error::Arithmetic)?
-    {
-        return Err(Error::Underfunded);
-    }
     if let Message::WithdrawReserves { now } = pending.message {
         crate::pool_swap::backed(&pending)?;
         let decision = pending
@@ -160,9 +150,7 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
         if let Some(event) = closure {
             response = response.event(event);
         }
-        if let Some(event) = pending.state.fees_event(receiver, config.treasury, fees) {
-            response = response.event(event);
-        }
+        response = pay_fees(response, &pending.state, receiver, config.treasury, fees);
         let mut effects = Vec::new();
         for (definition, amount) in [
             (pending.state.token0_definition_id, reserve0),
@@ -190,14 +178,6 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
             response,
             &pending.state,
             receiver,
-            pending.state.token1_definition_id,
-            config.treasury,
-            fees,
-        );
-        let response = payout(
-            response,
-            &pending.state,
-            receiver,
             pending.state.token0_definition_id,
             pending.authority,
             reserve0,
@@ -211,21 +191,45 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
             reserve1,
         ));
     }
+    crate::pool_swap::collateral_backed(&pending)?;
     let fees = pending
         .state
         .pool
         .collect_fees()
         .map_err(|_| Error::Arithmetic)?;
-    let mut response = Response::set_state(borsh::to_vec(&pending.state).unwrap());
-    if let Some(event) = pending.state.fees_event(receiver, config.treasury, fees) {
-        response = response.event(event);
-    }
-    Ok(payout(
+    let response = Response::set_state(borsh::to_vec(&pending.state).unwrap());
+    Ok(pay_fees(
         response,
         &pending.state,
         receiver,
-        pending.state.token1_definition_id,
         config.treasury,
         fees,
     ))
+}
+
+fn pay_fees(
+    mut response: Response,
+    state: &PoolAccount,
+    receiver: Actor,
+    treasury: AccountId,
+    (protocol, creator): (u128, u128),
+) -> Response {
+    let definition = state.token1_definition_id;
+    if let Some(event) = state.fees_event(receiver, treasury, protocol) {
+        response = response.event(event);
+    }
+    response = payout(response, state, receiver, definition, treasury, protocol);
+    if creator != 0 {
+        let recipient = state.creator_fee_recipient;
+        response = response.event(state.event(
+            receiver,
+            SaleEventKindV1::CreatorFeesCollected {
+                definition: *definition.value(),
+                recipient: *recipient.value(),
+                amount: creator,
+            },
+        ));
+        response = payout(response, state, receiver, definition, recipient, creator);
+    }
+    response
 }

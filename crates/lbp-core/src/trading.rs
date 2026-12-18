@@ -127,11 +127,7 @@ impl Pending {
     fn finish(mut self, receiver: Actor, token_grant: Option<Actor>) -> Result<Response, Error> {
         self.state.validate_policies()?;
         let config = self.config.as_ref().ok_or(Error::InvalidState)?;
-        let liabilities = self
-            .state
-            .recorded_collateral
-            .checked_add(self.state.accrued_fees)
-            .ok_or(Error::Arithmetic)?;
+        let liabilities = self.state.collateral_liability()?;
         if self.balances[0] < liabilities {
             return Err(Error::Underfunded);
         }
@@ -147,21 +143,15 @@ impl Pending {
             return Err(Error::InvalidState);
         }
         if matches!(self.message, Message::CollectFees) {
-            let amount = self.state.accrued_fees;
-            self.state.accrued_fees = 0;
-            let response =
-                if let Some(event) = self.state.fee_event(receiver, config.treasury, amount) {
-                    self.state.response().event(event)
-                } else {
-                    self.state.response()
-                };
-            return Ok(payout(
-                response,
+            let fees = std::mem::take(&mut self.state.accrued_fees);
+            let creator_fees = std::mem::take(&mut self.state.accrued_creator_fees);
+            return Ok(fee_payouts(
+                self.state.response(),
                 &self.state,
                 receiver,
-                self.state.collateral_definition_id,
                 config.treasury,
-                amount,
+                fees,
+                creator_fees,
             ));
         }
         if let Message::SettleFixedPrice { creator, .. } = self.message {
@@ -234,11 +224,7 @@ impl Pending {
         if !sell && self.balances[1] < amount_out {
             return Err(Error::Underfunded);
         }
-        let (next_recorded, next_fees, next_inventory) =
-            crate::quote::accounting(&self.state, &quote, sell)?;
-        let next_liabilities = next_recorded
-            .checked_add(next_fees)
-            .ok_or(Error::Arithmetic)?;
+        let next = crate::quote::accounting(&self.state, &quote, sell)?;
         let vault = if sell {
             self.balances[1]
                 .checked_add(amount_in)
@@ -251,7 +237,7 @@ impl Pending {
                 .checked_add(amount_in)
                 .ok_or(Error::Arithmetic)?
         };
-        if vault < next_liabilities {
+        if vault < next.liability {
             return Err(Error::Underfunded);
         }
         let weights = if matches!(self.state.mode, PoolMode::Weighted { .. }) {
@@ -270,14 +256,15 @@ impl Pending {
             )?;
         }
         // Save trade records only after all math, coverage and fit checks pass.
-        self.state.recorded_collateral = next_recorded;
-        self.state.accrued_fees = next_fees;
-        self.state.remaining_inventory = next_inventory;
+        self.state.recorded_collateral = next.recorded;
+        self.state.accrued_fees = next.fees;
+        self.state.accrued_creator_fees = next.creator_fees;
+        self.state.remaining_inventory = next.inventory;
         if let PoolMode::Weighted {
             pricing_collateral, ..
         } = &mut self.state.mode
         {
-            *pricing_collateral = next_recorded;
+            *pricing_collateral = next.recorded;
         }
         // Record an observer checkpoint when the trusted timestamp changes.
         let checkpoint_event = if let (
@@ -367,8 +354,8 @@ impl Pending {
                     fee_definition: *self.state.collateral_definition_id.value(),
                     fee_amount: quote.protocol_fee,
                     fee_bps: config.protocol_fee_bps,
-                    retained_fee: quote.retained_fee,
-                    sell_fee_bps: self.state.sell_fee_bps,
+                    creator_fee: quote.creator_fee,
+                    creator_fee_bps: quote.creator_fee_bps,
                     pricing_time: self.pricing_time,
                 },
             ),
@@ -675,6 +662,47 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
 // Helpers
 // ---------------------------------------------------------------------------
 
+fn fee_payouts(
+    mut response: Response,
+    state: &PoolAccount,
+    receiver: Actor,
+    treasury: AccountId,
+    fees: u128,
+    creator_fees: u128,
+) -> Response {
+    let definition = state.collateral_definition_id;
+    if let Some(event) = state.fee_event(receiver, treasury, fees) {
+        response = payout(
+            response.event(event),
+            state,
+            receiver,
+            definition,
+            treasury,
+            fees,
+        );
+    }
+    if creator_fees != 0 {
+        let recipient = state.creator_fee_recipient;
+        let event = state.event(
+            receiver,
+            SaleEventKindV1::CreatorFeesCollected {
+                definition: *definition.value(),
+                recipient: *recipient.value(),
+                amount: creator_fees,
+            },
+        );
+        response = payout(
+            response.event(event),
+            state,
+            receiver,
+            definition,
+            recipient,
+            creator_fees,
+        );
+    }
+    response
+}
+
 fn payout(
     response: Response,
     state: &PoolAccount,
@@ -760,6 +788,7 @@ fn settlement_payout(
     let closure_event = state.observe_closure(receiver)?;
     state.settlement_progress = plan.progress;
     state.accrued_fees = 0;
+    state.accrued_creator_fees = 0;
     state.recorded_collateral = 0;
     let response = curve_core::with_time_bounds(state.response(), expiry, None)
         .map_err(|_| Error::InvalidTerms)?;
@@ -788,13 +817,13 @@ pub(super) fn custody_effects(
     treasury: AccountId,
     plan: &crate::lbp_settlement::CustodyPlan,
 ) -> Response {
-    let response = payout(
+    let response = fee_payouts(
         response,
         state,
         receiver,
-        state.collateral_definition_id,
         treasury,
         plan.fees,
+        plan.creator_fees,
     );
     let response = payout(
         response,
@@ -812,7 +841,7 @@ pub(super) fn custody_effects(
         creator,
         plan.eligible.collateral,
     );
-    crate::events::custody_events(response, state, receiver, creator, treasury, plan)
+    crate::events::custody_events(response, state, receiver, creator, plan)
 }
 
 #[cfg(test)]

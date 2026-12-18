@@ -123,22 +123,22 @@ pub(super) fn fixed_factory_env_with_trade_mode(
     ending_policy: lbp_core::EndingPolicy,
     trade_mode: lbp_core::TradeMode,
 ) -> FixedFactoryEnv {
-    fixed_factory_env_with_sell_fee(end, release, ending_policy, trade_mode, 0)
+    fixed_factory_env_with_creator_fee(end, release, ending_policy, trade_mode, 0)
 }
 
-pub(super) fn fixed_factory_env_with_sell_fee(
+pub(super) fn fixed_factory_env_with_creator_fee(
     end: Option<u64>,
     release: factory_core::CreatorAllocationRelease,
     ending_policy: lbp_core::EndingPolicy,
     trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
 ) -> FixedFactoryEnv {
     fixed_factory_env_with_early_close(
         end,
         release,
         ending_policy,
         trade_mode,
-        sell_fee_bps,
+        creator_fee_bps,
         curve_core::EarlyClosePolicy::Disabled,
     )
 }
@@ -148,7 +148,7 @@ pub(super) fn fixed_factory_env_with_early_close(
     release: factory_core::CreatorAllocationRelease,
     ending_policy: lbp_core::EndingPolicy,
     trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
     early_close_policy: curve_core::EarlyClosePolicy,
 ) -> FixedFactoryEnv {
     let key = PublicAccountSecret::new([23; 32]);
@@ -235,7 +235,8 @@ pub(super) fn fixed_factory_env_with_early_close(
                 early_close_policy,
                 ending_policy,
                 trade_mode,
-                sell_fee_bps,
+                creator_fee_bps,
+                creator_fee_recipient: CREATOR_FEE_RECIPIENT,
                 namespace: NAMESPACE,
                 launch_salt: salt,
                 token_definition_id: launch,
@@ -281,9 +282,11 @@ pub(super) fn fixed_factory_env_with_early_close(
     assert_eq!(stored.total_supply, LAUNCH_SUPPLY);
     assert_eq!(stored.ending_policy, ending_policy);
     assert_eq!(stored.early_close_policy, early_close_policy);
-    assert_eq!(stored.sell_fee_bps, sell_fee_bps);
+    assert_eq!(stored.creator_fee_bps, creator_fee_bps);
+    assert_eq!(stored.creator_fee_recipient, CREATOR_FEE_RECIPIENT);
     let sale = fixed_pool(&state, pool);
     assert!(sale.funded);
+    assert_eq!(sale.creator_fee_recipient, CREATOR_FEE_RECIPIENT);
     assert_eq!(
         sale.early_close,
         lbp_core::EarlyCloseControl::new(early_close_policy)
@@ -317,6 +320,9 @@ pub(super) fn fixed_factory_env_with_early_close(
         charge.cycles,
         borsh::object_length(&transaction).unwrap()
     );
+    if creator_fee_bps != 0 {
+        actors.push(holding(CREATOR_FEE_RECIPIENT, COLLATERAL));
+    }
     for treasury in [TREASURY, NEXT_TREASURY] {
         actors.push(holding(treasury, COLLATERAL));
         state = state.with_public_accounts([token_holding(treasury, COLLATERAL, 0)]);

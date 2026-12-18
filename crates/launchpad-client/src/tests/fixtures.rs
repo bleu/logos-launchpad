@@ -25,7 +25,8 @@ pub(super) fn creation() -> CreateSaleRequest {
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Depletion,
         trade_mode: factory_core::TradeMode::BuyAndSell,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: AccountId::default(),
         per_block_token_limit: None,
         uri: "https://example.invalid/e2e-token.json".into(),
         sale_reserve: 800,
@@ -41,6 +42,7 @@ pub(super) fn pool_snapshot() -> (curve_core::PoolAccount, curve_core::Config) {
     let sale = sale();
     let addresses = factory_pool_addresses(sale);
     let pool = curve_core::PoolAccount {
+        creator_fee_recipient: AccountId::default(),
         buy_policy: curve_core::BuyPolicy::Open,
         trade_control: curve_core::TradeControl::Running,
         early_close: curve_core::EarlyCloseControl::Disabled,
@@ -62,7 +64,7 @@ pub(super) fn pool_snapshot() -> (curve_core::PoolAccount, curve_core::Config) {
             virtual_reserve0: 1_000,
             virtual_reserve1: 100,
             ending_policy: curve_core::EndingPolicy::Depletion,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: None,
             close_on_depletion: Some(pool::TokenSide::Token0),
         })
@@ -97,6 +99,7 @@ pub(super) fn valid_factory_state(sale: FactorySale) -> FactoryState {
     field!(curve_core::EndingPolicy::Depletion);
     field!(factory_core::TradeMode::BuyAndSell);
     field!(0u16);
+    field!(AccountId::default());
     field!(None::<u128>);
     field!(CreationStage::Active);
     field!(SettlementStage::Ready);
@@ -141,7 +144,8 @@ pub(super) fn matching_factory_pool(state: &FactoryState) -> curve_core::PoolAcc
     pool.pool.virtual_reserve1 = state.virtual_collateral_reserve;
     pool.pool.initial_k = state.virtual_token_reserve * state.virtual_collateral_reserve;
     pool.pool.k = pool.pool.initial_k;
-    pool.pool.sell_fee_bps = state.sell_fee_bps;
+    pool.pool.creator_fee_bps = state.creator_fee_bps;
+    pool.creator_fee_recipient = state.creator_fee_recipient;
     pool.pool.ending_policy = state.ending_policy;
     pool.pool.close_timestamp = state.end_timestamp;
     pool.early_close = curve_core::EarlyCloseControl::new(state.early_close_policy);
@@ -190,7 +194,8 @@ pub(super) fn fixed_creation() -> factory_core::FixedPriceInputs {
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Either,
         trade_mode: TradeMode::BuyOnly,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: AccountId::default(),
         namespace: sale.namespace,
         launch_salt: sale.launch_salt,
         token_definition_id: sale.token_definition,
@@ -220,7 +225,8 @@ pub(super) fn weighted_creation() -> factory_core::WeightedInputs {
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: TradeMode::BuyOnly,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: AccountId::default(),
         namespace: fixed.namespace,
         launch_salt: fixed.launch_salt,
         token_definition_id: fixed.token_definition_id,
@@ -259,8 +265,9 @@ pub(super) fn valid_lbp_factory_state(weighted: bool) -> factory_core::LbpLaunch
     });
     field!(TradeMode::BuyOnly);
     field!(0u16);
+    field!(AccountId::default());
     field!(if weighted { *b"LZWGLAUN" } else { *b"LZFXLAUN" });
-    field!(10u16);
+    field!(11u16);
     field!(factory_core::compute_creator_role_pda(
         sale.namespace,
         sale.factory_program_id,

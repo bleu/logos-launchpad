@@ -31,6 +31,9 @@ impl Cli {
     pub(super) fn validate_route(&self) -> Result<()> {
         if let Command::CreateSale(args) = &self.command {
             args.validate_engine_flags()?;
+            if args.creator_fee_bps > 0 && args.creator_fee_recipient.is_none() {
+                eyre::bail!("a nonzero creator fee requires --creator-fee-recipient");
+            }
             let start = match args.identity.engine {
                 Engine::BondingCurve => None,
                 Engine::Weighted => args.start_at,
@@ -314,9 +317,12 @@ pub(super) struct CreateSaleArgs {
     /// Private allowlist bundle built for this sale.
     #[arg(long, conflicts_with = "allowlist_root")]
     pub(super) allowlist_bundle: Option<PathBuf>,
-    /// Collateral retained by the sale on sells, in basis points.
+    /// Creator fee on buys and sells, in basis points.
     #[arg(long, default_value_t = 0, value_parser = clap::value_parser!(u16).range(0..10_000))]
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
+    /// Public account that receives creator fees. Required for a nonzero fee.
+    #[arg(long, value_parser = parse_public_account_id)]
+    creator_fee_recipient: Option<lee::AccountId>,
     /// Maximum launch tokens all buys can receive per block, in smallest units.
     #[arg(long)]
     per_block_token_limit: Option<u128>,
@@ -463,7 +469,8 @@ impl CreateSaleArgs {
             early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
-            sell_fee_bps: self.sell_fee_bps,
+            creator_fee_bps: self.creator_fee_bps,
+            creator_fee_recipient: self.creator_fee_recipient.unwrap_or_default(),
             per_block_token_limit: self.per_block_token_limit,
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
@@ -499,7 +506,8 @@ impl CreateSaleArgs {
             early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
-            sell_fee_bps: self.sell_fee_bps,
+            creator_fee_bps: self.creator_fee_bps,
+            creator_fee_recipient: self.creator_fee_recipient.unwrap_or_default(),
             per_block_token_limit: self.per_block_token_limit,
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
@@ -550,7 +558,8 @@ impl CreateSaleArgs {
             early_close_policy: self.early_close_policy(),
             ending_policy: self.ending_policy(),
             trade_mode: self.trade_mode.into(),
-            sell_fee_bps: self.sell_fee_bps,
+            creator_fee_bps: self.creator_fee_bps,
+            creator_fee_recipient: self.creator_fee_recipient.unwrap_or_default(),
             per_block_token_limit: self.per_block_token_limit,
             uri: self.uri.clone(),
             sale_reserve: self.sale_reserve,
@@ -607,10 +616,10 @@ pub(super) struct BuyArgs {
     /// Exact number of launch tokens to receive, in smallest units.
     #[arg(long)]
     pub(super) tokens: Option<u128>,
-    /// Exact collateral to spend, including the namespace fee, in smallest units.
+    /// Exact collateral to spend, including both fees, in smallest units.
     #[arg(long)]
     pub(super) collateral: Option<u128>,
-    /// Maximum collateral debit, including the namespace fee. Use with --tokens.
+    /// Maximum collateral debit, including both fees. Use with --tokens.
     #[arg(long, requires = "tokens", conflicts_with_all = ["collateral", "slippage_bps"])]
     pub(super) max_collateral: Option<u128>,
     /// Minimum launch tokens to receive. Use with --collateral.

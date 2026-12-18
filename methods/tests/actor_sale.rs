@@ -27,6 +27,7 @@ const COLLATERAL: AccountId = AccountId::new([11; 32]);
 const LBP: AccountId = AccountId::new([14; 32]);
 const TREASURY: AccountId = AccountId::new([15; 32]);
 const NEXT_TREASURY: AccountId = AccountId::new([16; 32]);
+const CREATOR_FEE_RECIPIENT: AccountId = AccountId::new([18; 32]);
 const FACTORY: AccountId = AccountId::new([17; 32]);
 
 #[path = "actor_sale/allowlist.rs"]

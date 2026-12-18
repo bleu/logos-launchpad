@@ -129,9 +129,13 @@ fn settlement_progress_has_explicit_wire_tags_and_a_shared_schema() {
         .unwrap();
     assert_eq!(
         fields[index + 1],
+        json!({"name":"accrued_creator_fees","type":"u128"})
+    );
+    assert_eq!(
+        fields[index + 2],
         json!({"name":"settlement_progress","type":"SettlementProgress"})
     );
-    assert_eq!(fields[index + 2]["name"], "pending");
+    assert_eq!(fields[index + 3]["name"], "pending");
 }
 
 #[test]

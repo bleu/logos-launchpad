@@ -1,5 +1,5 @@
 use crate::{Error, PoolAccount, PoolMode, TradeMode};
-use sale_policy::{FeeError, FeeRate, SellFeeRate};
+use sale_policy::{CreatorFeeRate, FeeError};
 use weighted_math_core::{QuoteError, try_calc_in_given_out, try_calc_out_given_in};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,7 +29,8 @@ pub struct TradeQuote {
     pub gross_collateral: u128,
     pub net_collateral: u128,
     pub protocol_fee: u128,
-    pub retained_fee: u128,
+    pub creator_fee: u128,
+    pub creator_fee_bps: u16,
 }
 
 impl QuoteRequest {
@@ -74,7 +75,8 @@ pub fn quote_trade(
     if namespace_bps >= 10_000 {
         return Err(Error::InvalidFee);
     }
-    let rate = FeeRate::new(namespace_bps).map_err(fee_error)?;
+    let rate = CreatorFeeRate::new(state.creator_fee_bps).map_err(fee_error)?;
+    let creator_fee_bps = rate.effective_bps(namespace_bps);
     let weights = if let PoolMode::Weighted {
         collateral_seed,
         pricing_collateral,
@@ -96,7 +98,9 @@ pub fn quote_trade(
             collateral_in,
             min_tokens_out,
         } => {
-            let collateral = rate.split(collateral_in).map_err(fee_error)?;
+            let collateral = rate
+                .split(collateral_in, namespace_bps)
+                .map_err(fee_error)?;
             let out = if let Some((coll_w, token_w)) = weights {
                 try_calc_out_given_in(
                     state.recorded_collateral,
@@ -117,8 +121,9 @@ pub fn quote_trade(
                 amount_out: out,
                 gross_collateral: collateral.gross,
                 net_collateral: collateral.net,
-                protocol_fee: collateral.fee,
-                retained_fee: 0,
+                protocol_fee: collateral.protocol_fee,
+                creator_fee: collateral.creator_fee,
+                creator_fee_bps,
             }
         }
         QuoteRequest::BuyExactOutput {
@@ -137,7 +142,7 @@ pub fn quote_trade(
             } else {
                 state.price.amount_in(tokens_out)?
             };
-            let collateral = rate.gross_up(net).map_err(fee_error)?;
+            let collateral = rate.gross_up(net, namespace_bps).map_err(fee_error)?;
             if collateral.gross > max_collateral_in {
                 return Err(Error::Slippage);
             }
@@ -146,8 +151,9 @@ pub fn quote_trade(
                 amount_out: tokens_out,
                 gross_collateral: collateral.gross,
                 net_collateral: collateral.net,
-                protocol_fee: collateral.fee,
-                retained_fee: 0,
+                protocol_fee: collateral.protocol_fee,
+                creator_fee: collateral.creator_fee,
+                creator_fee_bps,
             }
         }
         QuoteRequest::SellExactInput {
@@ -166,10 +172,7 @@ pub fn quote_trade(
             } else {
                 state.price.sell_amount_out(tokens_in)?
             };
-            let collateral = SellFeeRate::new(state.sell_fee_bps)
-                .map_err(fee_error)?
-                .split(gross, namespace_bps)
-                .map_err(fee_error)?;
+            let collateral = rate.split(gross, namespace_bps).map_err(fee_error)?;
             if collateral.net < min_collateral_out {
                 return Err(Error::Slippage);
             }
@@ -179,15 +182,16 @@ pub fn quote_trade(
                 gross_collateral: collateral.gross,
                 net_collateral: collateral.net,
                 protocol_fee: collateral.protocol_fee,
-                retained_fee: collateral.retained_fee,
+                creator_fee: collateral.creator_fee,
+                creator_fee_bps,
             }
         }
         QuoteRequest::SellExactOutput {
             collateral_out,
             max_tokens_in,
         } => {
-            let collateral = SellFeeRate::new(state.sell_fee_bps)
-                .and_then(|rate| rate.gross_up(collateral_out, namespace_bps))
+            let collateral = rate
+                .gross_up(collateral_out, namespace_bps)
                 .map_err(fee_error)?;
             let tokens_in = if let Some((coll_w, token_w)) = weights {
                 try_calc_in_given_out(
@@ -210,7 +214,8 @@ pub fn quote_trade(
                 gross_collateral: collateral.gross,
                 net_collateral: collateral.net,
                 protocol_fee: collateral.protocol_fee,
-                retained_fee: collateral.retained_fee,
+                creator_fee: collateral.creator_fee,
+                creator_fee_bps,
             }
         }
     };
@@ -224,15 +229,29 @@ pub fn quote_trade(
     Ok(quote)
 }
 
+impl PoolAccount {
+    pub(super) fn collateral_liability(&self) -> Result<u128, Error> {
+        self.recorded_collateral
+            .checked_add(self.accrued_fees)
+            .and_then(|total| total.checked_add(self.accrued_creator_fees))
+            .ok_or(Error::Arithmetic)
+    }
+}
+
+pub(super) struct Accounting {
+    pub recorded: u128,
+    pub fees: u128,
+    pub creator_fees: u128,
+    pub inventory: u128,
+    pub liability: u128,
+}
+
 pub(super) fn accounting(
     state: &PoolAccount,
     quote: &TradeQuote,
     sell: bool,
-) -> Result<(u128, u128, u128), Error> {
-    state
-        .recorded_collateral
-        .checked_add(state.accrued_fees)
-        .ok_or(Error::Arithmetic)?;
+) -> Result<Accounting, Error> {
+    state.collateral_liability()?;
     let (recorded, inventory) = if sell {
         let seed = match state.mode {
             PoolMode::FixedPrice => 0,
@@ -240,20 +259,9 @@ pub(super) fn accounting(
                 collateral_seed, ..
             } => collateral_seed,
         };
-        let budget = state
-            .recorded_collateral
-            .checked_sub(seed)
-            .ok_or(Error::Underfunded)?;
-        if quote.gross_collateral > budget {
-            return Err(Error::Underfunded);
-        }
-        let debit = quote
-            .gross_collateral
-            .checked_sub(quote.retained_fee)
-            .ok_or(Error::Arithmetic)?;
         let recorded = state
             .recorded_collateral
-            .checked_sub(debit)
+            .checked_sub(quote.gross_collateral)
             .ok_or(Error::Underfunded)?;
         if recorded < seed {
             return Err(Error::Underfunded);
@@ -281,8 +289,21 @@ pub(super) fn accounting(
         .accrued_fees
         .checked_add(quote.protocol_fee)
         .ok_or(Error::Arithmetic)?;
-    recorded.checked_add(fees).ok_or(Error::Arithmetic)?;
-    Ok((recorded, fees, inventory))
+    let creator_fees = state
+        .accrued_creator_fees
+        .checked_add(quote.creator_fee)
+        .ok_or(Error::Arithmetic)?;
+    let liability = recorded
+        .checked_add(fees)
+        .and_then(|total| total.checked_add(creator_fees))
+        .ok_or(Error::Arithmetic)?;
+    Ok(Accounting {
+        recorded,
+        fees,
+        creator_fees,
+        inventory,
+        liability,
+    })
 }
 
 fn fee_error(error: FeeError) -> Error {

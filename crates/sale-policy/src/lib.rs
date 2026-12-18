@@ -35,17 +35,17 @@ pub struct CollateralSplit {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SellFeeRate(u16);
+pub struct CreatorFeeRate(u16);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SellCollateralSplit {
+pub struct TradeCollateralSplit {
     pub gross: u128,
     pub net: u128,
     pub protocol_fee: u128,
-    pub retained_fee: u128,
+    pub creator_fee: u128,
 }
 
-impl SellFeeRate {
+impl CreatorFeeRate {
     pub fn new(bps: u16) -> Result<Self, FeeError> {
         if u128::from(bps) >= BASIS_POINTS {
             return Err(FeeError::RateAboveDenominator);
@@ -53,32 +53,35 @@ impl SellFeeRate {
         Ok(Self(bps))
     }
 
-    /// Both fees round up independently from gross sell collateral.
-    pub fn split(self, gross: u128, namespace_bps: u16) -> Result<SellCollateralSplit, FeeError> {
-        let combined = u128::from(self.0)
-            .checked_add(u128::from(namespace_bps))
-            .ok_or(FeeError::Arithmetic)?;
-        if combined >= BASIS_POINTS {
+    pub fn effective_bps(self, namespace_bps: u16) -> u16 {
+        self.0.min(9_999u16.saturating_sub(namespace_bps))
+    }
+
+    /// Both fees round up independently from gross collateral.
+    pub fn split(self, gross: u128, namespace_bps: u16) -> Result<TradeCollateralSplit, FeeError> {
+        if u128::from(namespace_bps) >= BASIS_POINTS {
             return Err(FeeError::RateAboveDenominator);
         }
         let protocol_fee = FeeRate::new(namespace_bps)?.split(gross)?.fee;
-        let retained_fee = FeeRate::new(self.0)?.split(gross)?.fee;
+        let creator_fee = FeeRate::new(self.effective_bps(namespace_bps))?
+            .split(gross)?
+            .fee;
         let net = gross
             .checked_sub(protocol_fee)
-            .and_then(|net| net.checked_sub(retained_fee))
+            .and_then(|net| net.checked_sub(creator_fee))
             .filter(|net| *net > 0)
             .ok_or(FeeError::InputConsumedByFees)?;
-        Ok(SellCollateralSplit {
+        Ok(TradeCollateralSplit {
             gross,
             net,
             protocol_fee,
-            retained_fee,
+            creator_fee,
         })
     }
 
-    /// Finds the smallest gross collateral that pays exactly `net` after both sell fees.
-    pub fn gross_up(self, net: u128, namespace_bps: u16) -> Result<SellCollateralSplit, FeeError> {
-        let combined = u128::from(self.0)
+    /// Finds the smallest gross collateral that pays exactly `net` after both fees.
+    pub fn gross_up(self, net: u128, namespace_bps: u16) -> Result<TradeCollateralSplit, FeeError> {
+        let combined = u128::from(self.effective_bps(namespace_bps))
             .checked_add(u128::from(namespace_bps))
             .ok_or(FeeError::Arithmetic)?;
         let divisor = BASIS_POINTS

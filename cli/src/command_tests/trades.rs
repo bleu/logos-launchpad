@@ -40,7 +40,8 @@ fn trade_fixture_with_policy(
     state.trade_mode = mode;
     state.buy_policy = policy;
     state.virtual_collateral_reserve = 1_000;
-    state.sell_fee_bps = 500;
+    state.creator_fee_bps = 500;
+    state.creator_fee_recipient = id(87);
     let factory = Actor::new(
         factory_core::compute_factory_pda(
             sale.namespace,
@@ -178,7 +179,9 @@ async fn price_previews_the_default_buy_limit_without_opening_a_wallet() {
     assert_eq!(quote["operation"], "buy_exact_output");
     assert_eq!(quote["early_close_policy"], "Disabled");
     assert_eq!(quote["slippage_bps"], 100);
-    assert_eq!(quote["max_amount_in"], 258);
+    assert_eq!(quote["creator_fee"], 14);
+    assert_eq!(quote["creator_fee_bps"], 500);
+    assert_eq!(quote["max_amount_in"], 272);
     assert_eq!(quote["namespace_fee"], 6);
     assert_eq!(transport.sent_count(), 0);
 }
@@ -209,7 +212,7 @@ async fn price_quotes_a_sell_with_the_requested_slippage() {
     assert_eq!(quote["operation"], "sell_exact_input");
     assert_eq!(quote["slippage_bps"], 1000);
     assert_eq!(quote["min_amount_out"], 39);
-    assert_eq!(quote["retained_sell_fee"], 3);
+    assert_eq!(quote["creator_fee"], 3);
     assert_eq!(transport.sent_count(), 0);
 }
 
@@ -298,7 +301,7 @@ async fn buy_uses_the_profile_participant_and_sends_the_reviewed_cap() {
             "--tokens",
             "400",
             "--max-collateral",
-            "260",
+            "275",
             "--profile",
             path.to_str().unwrap(),
         ]
@@ -341,16 +344,16 @@ async fn buy_uses_the_profile_participant_and_sends_the_reviewed_cap() {
         "bonding-curve buy_exact_output quote for namespace {}",
         curve_sale().namespace
     )));
-    assert!(preview.contains("Spend 256 collateral; receive 400 launch tokens"));
+    assert!(preview.contains("Spend 270 collateral; receive 400 launch tokens"));
     assert!(preview.contains("Namespace fee: 6 collateral"));
-    assert!(preview.contains("Maximum spend: 260 collateral (explicit limit)"));
+    assert!(preview.contains("Maximum spend: 275 collateral (explicit limit)"));
     assert_eq!(transport.sent_count(), 1);
     let instruction = sent_instruction(&transport, hash).await;
     assert!(matches!(
         instruction,
         curve_core::Message::SwapExactOutput {
             amount_out: 400,
-            max_amount_in: 260,
+            max_amount_in: 275,
             ..
         }
     ));
@@ -398,12 +401,12 @@ async fn a_fee_change_during_approval_does_not_widen_the_cap_or_retry() {
     assert!(
         String::from_utf8(review)
             .unwrap()
-            .contains("Maximum spend: 258 collateral (100 bps slippage)")
+            .contains("Maximum spend: 272 collateral (100 bps slippage)")
     );
     assert!(matches!(
         sent_instruction(&transport, hash).await,
         curve_core::Message::SwapExactOutput {
-            max_amount_in: 258,
+            max_amount_in: 272,
             ..
         }
     ));
@@ -413,7 +416,7 @@ async fn a_fee_change_during_approval_does_not_widen_the_cap_or_retry() {
                 curve_pool(),
                 TradeRequest {
                     trade: Trade::BuyExactOutput { tokens: 400 },
-                    limit: Some(TradeLimit::Absolute(258)),
+                    limit: Some(TradeLimit::Absolute(272)),
                 },
             )
             .await,
@@ -436,7 +439,7 @@ async fn buy_with_collateral_uses_the_override_and_sends_the_selected_floor_with
         args.extend(
             [
                 "--collateral",
-                "256",
+                "270",
                 "--yes",
                 "--participant",
                 &participant.to_string(),
@@ -470,7 +473,7 @@ async fn buy_with_collateral_uses_the_override_and_sends_the_selected_floor_with
         assert_eq!(transport.sent_count(), 1);
         let instruction = sent_instruction(&transport, hash).await;
         assert!(
-            matches!(instruction, curve_core::Message::SwapExactInput { amount_in: 256, min_amount_out, token_in, .. } if min_amount_out == floor && token_in == curve_sale().collateral_definition)
+            matches!(instruction, curve_core::Message::SwapExactInput { amount_in: 270, min_amount_out, token_in, .. } if min_amount_out == floor && token_in == curve_sale().collateral_definition)
         );
     }
 }
@@ -506,7 +509,7 @@ async fn sell_shows_both_fees_and_sends_the_explicit_net_floor() {
     assert_eq!(result["status"], "executed");
     let preview = String::from_utf8(review).unwrap();
     assert!(preview.contains("Spend 100 launch tokens; receive 43 collateral"));
-    assert!(preview.contains("Namespace fee: 1 collateral; retained sell fee: 3 collateral"));
+    assert!(preview.contains("Namespace fee: 1 collateral; creator fee: 3 collateral"));
     assert!(preview.contains("Minimum receipt: 40 collateral (explicit limit)"));
     assert_eq!(transport.sent_count(), 1);
     let instruction = sent_instruction(&transport, hash).await;
@@ -590,7 +593,7 @@ async fn pending_trade_reports_the_original_submission_without_repeating_it() {
         let (wallet, participant) =
             write_wallet(home.path(), transport.clone(), WriteTransport::new);
         let mut args = trade_args("buy");
-        args.extend(["--tokens", "400", "--max-collateral", "260", "--yes"].map(str::to_owned));
+        args.extend(["--tokens", "400", "--max-collateral", "275", "--yes"].map(str::to_owned));
         let mut output = Vec::new();
         let code = run_command::<FixtureTransport, _>(
             Cli::try_parse_from(args).unwrap(),

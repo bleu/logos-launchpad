@@ -42,13 +42,13 @@ pub(super) fn weighted_factory_env_with_trade_mode(
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
-    weighted_factory_env_with_sell_fee(execute_buy, trade_mode, 0)
+    weighted_factory_env_with_creator_fee(execute_buy, trade_mode, 0)
 }
 
-pub(super) fn weighted_factory_env_with_sell_fee(
+pub(super) fn weighted_factory_env_with_creator_fee(
     execute_buy: bool,
     trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
 ) -> (
     V03State,
     AccountId, // factory
@@ -62,7 +62,7 @@ pub(super) fn weighted_factory_env_with_sell_fee(
     weighted_factory_env_with_salt(
         execute_buy,
         trade_mode,
-        sell_fee_bps,
+        creator_fee_bps,
         [24; 32],
         curve_core::EarlyClosePolicy::Disabled,
     )
@@ -71,7 +71,7 @@ pub(super) fn weighted_factory_env_with_sell_fee(
 pub(super) fn weighted_factory_env_with_salt(
     execute_buy: bool,
     trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
     salt: [u8; 32],
     early_close_policy: curve_core::EarlyClosePolicy,
 ) -> (
@@ -148,6 +148,9 @@ pub(super) fn weighted_factory_env_with_salt(
         actors.push(holding(owner, launch));
         actors.push(holding(owner, COLLATERAL));
     }
+    if creator_fee_bps != 0 {
+        actors.push(holding(CREATOR_FEE_RECIPIENT, COLLATERAL));
+    }
     factory_execute_at(
         &mut state,
         factory,
@@ -163,7 +166,8 @@ pub(super) fn weighted_factory_env_with_salt(
                 early_close_policy,
                 ending_policy: lbp_core::EndingPolicy::Scheduled,
                 trade_mode,
-                sell_fee_bps,
+                creator_fee_bps,
+                creator_fee_recipient: CREATOR_FEE_RECIPIENT,
                 namespace: NAMESPACE,
                 launch_salt: salt,
                 token_definition_id: launch,
@@ -190,14 +194,18 @@ pub(super) fn weighted_factory_env_with_salt(
         fixed_pool(&state, pool).early_close,
         lbp_core::EarlyCloseControl::new(early_close_policy)
     );
-    assert_eq!(fixed_pool(&state, pool).sell_fee_bps, sell_fee_bps);
+    assert_eq!(fixed_pool(&state, pool).creator_fee_bps, creator_fee_bps);
+    assert_eq!(
+        fixed_pool(&state, pool).creator_fee_recipient,
+        CREATOR_FEE_RECIPIENT
+    );
     assert_eq!(
         factory_core::LbpLaunchState::decode(
             state.get_account_by_id(factory).data.actor_state(FACTORY)
         )
         .unwrap()
-        .sell_fee_bps,
-        sell_fee_bps
+        .creator_fee_bps,
+        creator_fee_bps
     );
     assert_eq!(
         fixed_pool(&state, pool).settlement_progress,

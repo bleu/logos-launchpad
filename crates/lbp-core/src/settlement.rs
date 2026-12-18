@@ -46,6 +46,7 @@ struct AwaitFactoryFinalize {
 
 pub(super) struct CustodyPlan {
     pub fees: u128,
+    pub creator_fees: u128,
     pub eligible: SettlementAmounts,
     pub progress: SettlementProgress,
 }
@@ -59,6 +60,7 @@ pub(super) fn plan(state: &PoolAccount) -> Result<CustodyPlan, Error> {
     progress.finish_manual().map_err(|_| Error::InvalidState)?;
     Ok(CustodyPlan {
         fees: state.accrued_fees,
+        creator_fees: state.accrued_creator_fees,
         eligible,
         progress,
     })
@@ -81,10 +83,7 @@ pub(super) fn apply(
 ) -> Result<Response, Error> {
     validate_creator(creator)?;
     let plan = plan(&state)?;
-    let liability = state
-        .recorded_collateral
-        .checked_add(plan.fees)
-        .ok_or(Error::Arithmetic)?;
+    let liability = state.collateral_liability()?;
     if balances[0] < liability || balances[1] < plan.eligible.launch_tokens {
         return Err(Error::Underfunded);
     }
@@ -168,6 +167,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
         let expected_progress = expected.progress;
         state.recorded_collateral = 0;
         state.accrued_fees = 0;
+        state.accrued_creator_fees = 0;
         state.settlement_progress = expected_progress;
         curve_core::with_time_bounds(state.response(), pending.expiry, None)
             .map_err(|_| Error::InvalidTerms)
@@ -214,7 +214,8 @@ mod tests {
                 EndingPolicy::Either
             },
             trade_mode: crate::TradeMode::BuyOnly,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
+            creator_fee_recipient: id(61),
             mode: if weighted {
                 PoolMode::Weighted {
                     token_weight_start: crate::WEIGHT_TOTAL / 2,
@@ -248,6 +249,7 @@ mod tests {
             creator_allocation_release: CreatorAllocationRelease::AfterSetup,
             recorded_collateral: if weighted { 149 } else { 49 },
             accrued_fees: 2,
+            accrued_creator_fees: 0,
             settlement_progress: SettlementProgress::Unselected,
             pending: None,
         };
@@ -297,6 +299,8 @@ mod tests {
         for weighted in [false, true] {
             let (mut state, receiver) = fixture(weighted);
             state.trade_control = TradeControl::Paused;
+            state.creator_fee_bps = 500;
+            state.accrued_creator_fees = 5;
             let factory = Actor::new(state.factory_owner, state.factory_program_id);
             let call = |state: &PoolAccount, from, message| ReceiveInput {
                 receiver,
@@ -440,6 +444,15 @@ mod tests {
                 .unwrap();
             }
             let receipt = applied(&response);
+            assert_eq!(
+                borsh::from_slice::<ata::Message>(&custody_calls(&response)[3].message).unwrap(),
+                ata::Message::Transfer {
+                    token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                    definition: id(42),
+                    to: holding_address(id(61), id(42)),
+                    amount: 5,
+                }
+            );
             assert_eq!(receipt.eligible.launch_tokens, closed.remaining_inventory);
             assert_eq!(receipt.eligible.collateral, closed.recorded_collateral);
             assert_eq!(response.validity.timestamps.start(), None);
@@ -454,6 +467,7 @@ mod tests {
             .unwrap();
             assert_eq!(done.validity.timestamps.start(), None);
             let final_state = PoolAccount::decode(&done.post_state.unwrap()).unwrap();
+            assert_eq!(final_state.accrued_creator_fees, 0);
             assert_eq!(final_state.close_time_bound(), Ok(None));
             assert_eq!(
                 invoke(&final_state, Some(factory), message).err(),

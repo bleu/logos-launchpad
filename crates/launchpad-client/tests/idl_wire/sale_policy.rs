@@ -242,9 +242,25 @@ fn ending_policy_follows_early_close_except_inside_the_curve_pool() {
         if module == "pool" {
             assert_eq!(
                 fields[index + 2],
-                json!({"name":"sell_fee_bps","type":"u16"})
+                json!({"name":"creator_fee_bps","type":"u16"})
             );
             assert_eq!(fields[index + 3]["name"], "close_timestamp");
+        } else {
+            assert_eq!(
+                fields[index + 2],
+                json!({"name":"trade_mode","type":"TradeMode"}),
+                "{module}::{name}"
+            );
+            assert_eq!(
+                fields[index + 3],
+                json!({"name":"creator_fee_bps","type":"u16"}),
+                "{module}::{name}"
+            );
+            assert_eq!(
+                fields[index + 4],
+                json!({"name":"creator_fee_recipient","type":"AccountId"}),
+                "{module}::{name}"
+            );
         }
     }
     let outer = schema["modules"]["curve"]["PoolAccount"]["fields"]
@@ -272,19 +288,8 @@ fn shared_trade_modes_have_independent_wire_tags() {
 }
 
 #[test]
-fn retained_sell_fee_and_initial_invariant_have_explicit_schema_slots() {
+fn creator_fee_and_initial_invariant_have_explicit_schema_slots() {
     let schema = schema();
-    let fields = schema["modules"]["factory"]["FactoryState"]["fields"]
-        .as_array()
-        .unwrap();
-    let index = fields
-        .iter()
-        .position(|field| field["name"] == "trade_mode")
-        .unwrap();
-    assert_eq!(
-        fields[index + 1],
-        json!({"name":"sell_fee_bps","type":"u16"})
-    );
     let fields = schema["modules"]["pool"]["Pool"]["fields"]
         .as_array()
         .unwrap();
@@ -301,11 +306,11 @@ fn retained_sell_fee_and_initial_invariant_have_explicit_schema_slots() {
         .unwrap();
     assert_eq!(
         fields[index + 1],
-        json!({"name":"retained_fee","type":"u128"})
+        json!({"name":"creator_fee","type":"u128"})
     );
     assert_eq!(
         fields[index + 2],
-        json!({"name":"sell_fee_bps","type":"u16"})
+        json!({"name":"creator_fee_bps","type":"u16"})
     );
     assert_eq!(fields[index + 3]["name"], "pricing_time");
 }

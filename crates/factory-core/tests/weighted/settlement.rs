@@ -166,13 +166,15 @@ fn weighted_payouts_reject_a_substituted_trade_mode() {
 }
 
 #[test]
-fn weighted_payouts_reject_a_substituted_sell_fee() {
-    let (input, prepared, bytes, _) = prepared_with_terms(inputs());
+fn weighted_payouts_reject_a_substituted_creator_fee() {
+    let mut terms = inputs();
+    terms.creator_fee_recipient = id(73);
+    let (input, prepared, bytes, _) = prepared_with_terms(terms);
     let mut state = LbpLaunchState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
     state.creation_stage = LbpCreationStage::Complete;
     let mut pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
     pool.funded = true;
-    pool.sell_fee_bps = 1;
+    pool.creator_fee_bps = 1;
     for command in [
         Message::ClaimWeightedAllocation { creator: id(42) },
         Message::WithdrawWeightedProceeds { creator: id(42) },

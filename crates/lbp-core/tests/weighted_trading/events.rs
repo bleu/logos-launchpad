@@ -59,9 +59,9 @@ fn weighted_trade_events_use_net_pricing_input_and_trusted_time_for_both_forms()
 
                 fee_bps: 100,
 
-                retained_fee: 0,
+                creator_fee: 0,
 
-                sell_fee_bps: 0,
+                creator_fee_bps: 0,
                 pricing_time: Some(1500)
             }
         );
@@ -276,7 +276,8 @@ fn weighted_setup_events_preserve_configured_seed_and_activated_accounting() {
             reserve1: 100,
             policies: EventPoliciesV1 {
                 ending: lbp_core::EndingPolicy::Scheduled,
-                sell_fee_bps: 0,
+                creator_fee_bps: 0,
+                creator_fee_recipient: *id(61).value(),
             }
         }
     );

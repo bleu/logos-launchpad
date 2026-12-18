@@ -343,7 +343,8 @@ fn fixed_created_event_names_the_launch_and_saved_terms_once() {
                 end_timestamp: Some(200),
                 policies: EventPoliciesV1 {
                     ending: state.ending_policy,
-                    sell_fee_bps: state.sell_fee_bps
+                    creator_fee_bps: state.creator_fee_bps,
+                    creator_fee_recipient: *state.creator_fee_recipient.value()
                 }
             }
         )]

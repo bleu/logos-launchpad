@@ -13,7 +13,7 @@ fn weighted_setup_rejects_another_accounts_spending_grant() {
 
 #[test]
 fn weighted_creation_validates_terms_and_keeps_a_separate_mode() {
-    for case in 0..9 {
+    for case in 0..10 {
         let mut value = inputs();
         match case {
             0 => value.collateral_seed = 0,
@@ -24,6 +24,7 @@ fn weighted_creation_validates_terms_and_keeps_a_separate_mode() {
             5 => value.token_definition_id = AccountId::default(),
             6 => value.uri.clear(),
             7 => value.creator_allocation = u128::MAX,
+            8 => value.creator_fee_bps = 1,
             _ => value.collateral_definition_id = value.token_definition_id,
         }
         assert_eq!(
@@ -170,6 +171,14 @@ fn weighted_final_setup_requires_creator_seed_and_keeps_surplus_separate() {
         );
         assert!(escrow.iter().all(|call| call.grants.is_empty()));
         let mut changed = lbp_core::PoolAccount::decode(&pool).unwrap();
+        changed.accrued_creator_fees = 1;
+        let mut unpaid = extra(100, 41);
+        unpaid[0] = borsh::to_vec(&changed).unwrap();
+        assert_eq!(
+            advance(&setup, &previous, unpaid).err(),
+            Some(Error::InvalidState)
+        );
+        changed.accrued_creator_fees = 0;
         if let lbp_core::PoolMode::Weighted {
             collateral_seed, ..
         } = &mut changed.mode
@@ -396,7 +405,8 @@ fn weighted_created_event_names_the_launch_and_original_seed_once() {
                 end_timestamp: Some(300),
                 policies: EventPoliciesV1 {
                     ending: state.ending_policy,
-                    sell_fee_bps: state.sell_fee_bps
+                    creator_fee_bps: state.creator_fee_bps,
+                    creator_fee_recipient: *state.creator_fee_recipient.value()
                 }
             }
         )]
@@ -450,18 +460,21 @@ fn weighted_trade_mode_survives_setup_and_rejects_substitution() {
 }
 
 #[test]
-fn weighted_sell_fee_survives_setup_and_rejects_substitution() {
+fn weighted_creator_fee_survives_setup_and_rejects_substitution() {
     for rate in [0, 125, 9999] {
         let mut terms = inputs();
-        terms.sell_fee_bps = rate;
+        terms.creator_fee_bps = rate;
+        terms.creator_fee_recipient = id(73);
         let (_, prepared, bytes, setup) = prepared_with_terms(terms);
         let state = LbpLaunchState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
-        assert_eq!(state.sell_fee_bps, rate);
+        assert_eq!(state.creator_fee_bps, rate);
         let pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
-        assert_eq!(pool.sell_fee_bps, rate);
-        for pool_rate in [0, 125, 9999] {
+        assert_eq!(pool.creator_fee_bps, rate);
+        assert_eq!(pool.creator_fee_recipient, id(73));
+        for (pool_rate, recipient) in [(0, id(73)), (125, id(73)), (9999, id(73)), (rate, id(74))] {
             let mut pool = pool.clone();
-            pool.sell_fee_bps = pool_rate;
+            pool.creator_fee_bps = pool_rate;
+            pool.creator_fee_recipient = recipient;
             let result = advance(
                 &setup,
                 &prepared,
@@ -472,12 +485,12 @@ fn weighted_sell_fee_survives_setup_and_rejects_substitution() {
                     holding(state.collateral_definition_id, 100),
                 ],
             );
-            if pool_rate != rate {
+            if pool_rate != rate || recipient != id(73) {
                 assert_eq!(result.err(), Some(Error::InvalidCustody));
             } else {
                 let complete =
                     LbpLaunchState::decode(result.unwrap().post_state.as_ref().unwrap()).unwrap();
-                assert_eq!(complete.sell_fee_bps, rate);
+                assert_eq!(complete.creator_fee_bps, rate);
                 assert_eq!(complete.creation_stage, LbpCreationStage::Complete);
             }
         }

@@ -15,7 +15,8 @@ use lee_core::program::ReceiveInput;
 fn curve_exact_output_sell_uses_the_first_gross_that_pays_the_receipt() {
     let mut state = pool_state();
     state.allowed_input_token = Some(pool::TokenSide::Token0);
-    state.pool.sell_fee_bps = 250;
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 250;
     let mut config = Config::decode(&namespace()).unwrap();
     config.protocol_fee_bps = 250;
     let response = answer_reads(
@@ -42,16 +43,17 @@ fn curve_exact_output_sell_uses_the_first_gross_that_pays_the_receipt() {
             gross_output: 40,
             amount_out: 38,
             fee_amount: 1,
-            retained_fee: 1,
+            creator_fee: 1,
             ..
         }]
     ));
 }
 
 #[test]
-fn exact_output_sell_uses_k_after_a_retained_fee() {
+fn exact_output_sells_keep_the_initial_k() {
     let mut state = pool_state();
-    state.pool.sell_fee_bps = 250;
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 250;
     let mut config = Config::decode(&namespace()).unwrap();
     config.protocol_fee_bps = 250;
     let config: lee_core::account::ActorState = borsh::to_vec(&config).unwrap().into();
@@ -69,7 +71,7 @@ fn exact_output_sell_uses_k_after_a_retained_fee() {
     .unwrap();
     let state = PoolAccount::decode(&first.post_state.unwrap()).unwrap();
     let second = answer_reads(
-        start(&state, sell(3175)).unwrap(),
+        start(&state, sell(3333)).unwrap(),
         &state,
         config,
         [1467, 62],
@@ -79,7 +81,7 @@ fn exact_output_sell_uses_k_after_a_retained_fee() {
     assert!(matches!(
         event_kinds(&second).as_slice(),
         [sale_policy::events::SaleEventKindV1::Trade {
-            amount_in: 3175,
+            amount_in: 3333,
             amount_out: 38,
             ..
         }]
@@ -89,7 +91,8 @@ fn exact_output_sell_uses_k_after_a_retained_fee() {
 #[test]
 fn exact_output_sell_requires_real_reserve_for_the_gross_collateral() {
     let mut state = pool_state();
-    state.pool.sell_fee_bps = 250;
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 250;
     state.pool.fees_accrued = 10;
     let mut config = Config::decode(&namespace()).unwrap();
     config.protocol_fee_bps = 250;
@@ -117,7 +120,8 @@ fn exact_output_sell_requires_real_reserve_for_the_gross_collateral() {
 #[test]
 fn exact_output_sell_keeps_the_approved_cap_after_a_live_fee_change() {
     let mut state = pool_state();
-    state.pool.sell_fee_bps = 250;
+    state.creator_fee_recipient = HOLDER;
+    state.pool.creator_fee_bps = 250;
     let mut config = Config::decode(&namespace()).unwrap();
     for (fee_bps, cap, expected) in [
         (250, 667, None),
@@ -440,7 +444,7 @@ fn final_buys_keep_pretrade_expiry_bounds_and_match_pure_pool_quotes() {
             virtual_reserve0: 100,
             virtual_reserve1: 100,
             ending_policy: crate::EndingPolicy::Either,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: Some(42),
             close_on_depletion: Some(pool::TokenSide::Token0),
         })

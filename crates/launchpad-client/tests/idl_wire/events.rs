@@ -83,15 +83,17 @@ fn event_engines_subjects_and_policy_fields_have_fixed_wire_order() {
     assert_wire(
         EventPoliciesV1 {
             ending: curve_core::EndingPolicy::Scheduled,
-            sell_fee_bps: 0x0304,
+            creator_fee_bps: 0x0304,
+            creator_fee_recipient: [1; 32],
         },
-        "010403",
+        &format!("010403{}", "01".repeat(32)),
     );
     assert_eq!(
         schema()["modules"]["events"]["EventPoliciesV1"]["fields"],
         json!([
             {"name":"ending","type":"EndingPolicy"},
-            {"name":"sell_fee_bps","type":"u16"}
+            {"name":"creator_fee_bps","type":"u16"},
+            {"name":"creator_fee_recipient","type":"[u8;32]"}
         ])
     );
 }
@@ -101,7 +103,8 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
     use curve_core::events::*;
     let policies = EventPoliciesV1 {
         ending: curve_core::EndingPolicy::Scheduled,
-        sell_fee_bps: 0x0304,
+        creator_fee_bps: 0x0304,
+        creator_fee_recipient: [1; 32],
     };
     let a = "01".repeat(32);
     let b = "02".repeat(32);
@@ -125,7 +128,7 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
             0,
             "Created",
             format!(
-                "{a}{b}{c}{d}{}{}{}00010900000000000000010403",
+                "{a}{b}{c}{d}{}{}{}00010900000000000000010403{a}",
                 n(5),
                 n(6),
                 n(8)
@@ -142,7 +145,7 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
             },
             1,
             "Prepared",
-            format!("{a}{b}{c}{}{}010403", n(5), n(6)),
+            format!("{a}{b}{c}{}{}010403{a}", n(5), n(6)),
         ),
         (
             SaleEventKindV1::Activated {
@@ -167,8 +170,8 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
                 fee_definition: [4; 32],
                 fee_amount: 9,
                 fee_bps: 0x0102,
-                retained_fee: 11,
-                sell_fee_bps: 0x0304,
+                creator_fee: 11,
+                creator_fee_bps: 0x0304,
                 pricing_time: Some(10),
             },
             3,
@@ -232,6 +235,16 @@ fn event_kinds_keep_creation_trade_and_settlement_amounts_distinct_on_wire() {
             8,
             "Settlement",
             "03010000000000".into(),
+        ),
+        (
+            SaleEventKindV1::CreatorFeesCollected {
+                definition: [1; 32],
+                recipient: [2; 32],
+                amount: 11,
+            },
+            9,
+            "CreatorFeesCollected",
+            format!("{a}{b}{}", n(11)),
         ),
     ] {
         assert_wire(kind, &format!("{tag:02x}{payload}"));

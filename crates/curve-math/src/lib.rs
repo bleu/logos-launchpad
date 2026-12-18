@@ -5,9 +5,8 @@
 //! direction at every call site is visible at the call rather than inferred from
 //! context.
 //!
-//! Quotes use the current pricing invariant supplied by the caller. The pool
-//! increases it when sell fees retain collateral and rejects zero-cost
-//! exact-output transitions before settlement.
+//! Quotes use the constant set at pool creation. The pool rejects zero-cost
+//! exact-output trades before settlement.
 //!
 //! Creation validates virtual reserves below `2^64`, so the creation-time product
 //! fits `u128`. Each operation remains checked because trade amounts are untrusted.

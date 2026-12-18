@@ -11,6 +11,7 @@ pub(super) fn seeded_state(
     let pool = curve_core::compute_pool_pda(NAMESPACE, CURVE, LAUNCH, COLLATERAL, factory);
     let curve = Program::new(Cow::Borrowed(launchpad_methods::CURVE_ELF)).unwrap();
     let pool_state = PoolAccount {
+        creator_fee_recipient: AccountId::default(),
         buy_policy: curve_core::BuyPolicy::Open,
         trade_control: curve_core::TradeControl::Running,
         early_close: curve_core::EarlyCloseControl::Disabled,
@@ -33,7 +34,7 @@ pub(super) fn seeded_state(
             } else {
                 curve_core::EndingPolicy::Depletion
             },
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp,
             close_on_depletion: Some(pool::TokenSide::Token0),
         })
@@ -162,7 +163,8 @@ pub(super) fn curve_factory_env_with_fee(
         early_close_policy,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: 0,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: AccountId::default(),
         per_block_token_limit: None,
         namespace: NAMESPACE,
         launch_salt: salt,
@@ -184,7 +186,7 @@ pub(super) fn curve_factory_env_with_fee(
     assert_eq!(stored.buy_policy, policy);
     assert_eq!(stored.early_close_policy, early_close_policy);
     assert_eq!(stored.ending_policy, curve_core::EndingPolicy::Scheduled);
-    assert_eq!(stored.sell_fee_bps, 0u16);
+    assert_eq!(stored.creator_fee_bps, 0u16);
     env.state = clock_state(env.state, 100_000);
     if protocol_fee_bps != 0 {
         env.state = fixed_config(env.state, protocol_fee_bps, TREASURY, false);
@@ -310,7 +312,7 @@ pub(super) fn saved_curve_factory(env: &FixedFactoryEnv) -> factory_core::Factor
 
 pub(super) fn curve_factory_setup_case(
     ending_policy: curve_core::EndingPolicy,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
     buy_after_setup: bool,
 ) {
     let key = PublicAccountSecret::new([21; 32]);
@@ -389,8 +391,9 @@ pub(super) fn curve_factory_setup_case(
         buy_policy: policy.clone(),
         early_close_policy: curve_core::EarlyClosePolicy::Disabled,
         ending_policy,
-        trade_mode: u8::from(sell_fee_bps > 0),
-        sell_fee_bps,
+        trade_mode: u8::from(creator_fee_bps > 0),
+        creator_fee_bps,
+        creator_fee_recipient: CREATOR_FEE_RECIPIENT,
         per_block_token_limit: None,
         namespace: NAMESPACE,
         launch_salt: salt,
@@ -471,7 +474,9 @@ pub(super) fn curve_factory_setup_case(
         borsh::object_length(&transaction).unwrap()
     );
     assert_eq!(stored.pool.ending_policy, ending_policy);
-    assert_eq!(stored.pool.sell_fee_bps, sell_fee_bps);
+    assert_eq!(stored.pool.creator_fee_bps, creator_fee_bps);
+    assert_eq!(stored.creator_fee_recipient, CREATOR_FEE_RECIPIENT);
+    assert_eq!(factory_state.creator_fee_recipient, CREATOR_FEE_RECIPIENT);
     if !buy_after_setup {
         return;
     }

@@ -84,7 +84,8 @@ fn create_controls_sale(
                     curve_core::EndingPolicy::Depletion
                 },
                 trade_mode,
-                sell_fee_bps: 0,
+                creator_fee_bps: 0,
+                creator_fee_recipient: Default::default(),
                 per_block_token_limit: None,
                 namespace: fixture.namespace,
                 launch_salt: SALT,

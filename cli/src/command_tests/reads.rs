@@ -149,8 +149,9 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
             ending,
             TradeMode::BuyOnly,
             0_u16,
+            lee::AccountId::default(),
             format,
-            10_u16,
+            11_u16,
         ),
         (
             factory_core::compute_creator_role_pda(namespace, factory_program, SALT),
@@ -228,6 +229,8 @@ async fn sale_info_shows_funded_pool_observations_without_a_trading_estimate() {
     let (actor, mut state) = lbp_state(false);
     state.creation_stage = factory_core::LbpCreationStage::Complete;
     state.early_close_policy = launchpad_client::EarlyClosePolicy::CreatorControlled;
+    state.creator_fee_bps = 125;
+    state.creator_fee_recipient = id(87);
     let mut pool = lbp_sale::funded_pool(actor, &state);
     pool.trade_control = launchpad_client::TradeControl::Paused;
     pool.early_close.exercise().unwrap();
@@ -298,6 +301,8 @@ async fn sale_info_shows_funded_pool_observations_without_a_trading_estimate() {
         assert_eq!(view["engine"], "fixed-price");
         assert_eq!(view["terms"]["namespace"], state.namespace.to_string());
         assert_eq!(view["terms"]["pool"], state.pool_id.to_string());
+        assert_eq!(view["terms"]["creator_fee_recipient"], id(87).to_string());
+        assert_eq!(view["terms"]["creator_fee_bps"], 125);
         assert_eq!(view["setup_stage"], "complete");
         assert_eq!(view["terms"]["early_close_policy"], "CreatorControlled");
         assert_eq!(view["settlement_progress"], "unselected");
@@ -305,6 +310,8 @@ async fn sale_info_shows_funded_pool_observations_without_a_trading_estimate() {
             view["pool_observation"],
             serde_json::json!({
                 "funded": true,
+                "fees_accrued": 0,
+                "creator_fees_accrued": 0,
                 "paused": true,
                 "early_close_exercised": true,
                 "closure_observed": true,

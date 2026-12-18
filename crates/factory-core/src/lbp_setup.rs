@@ -11,7 +11,7 @@ pub(super) use post_close::begin_payout;
 
 const DEPOSIT_COMMIT: [u8; 8] = *b"LZLBDEPO";
 const FUNDING_COMMIT: [u8; 8] = *b"LZLBFUND";
-const LAUNCH_STATE_VERSION: u16 = 10;
+const LAUNCH_STATE_VERSION: u16 = 11;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize,
@@ -27,7 +27,8 @@ pub struct FixedPriceInputs {
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub namespace: AccountId,
     pub launch_salt: [u8; 32],
     pub token_definition_id: AccountId,
@@ -51,7 +52,8 @@ pub struct WeightedInputs {
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub namespace: AccountId,
     pub launch_salt: [u8; 32],
     pub token_definition_id: AccountId,
@@ -115,7 +117,8 @@ pub struct LbpLaunchState {
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     format: [u8; 8],
     version: u16,
     pub creator_role_id: AccountId,
@@ -162,7 +165,8 @@ struct SetupInputs {
     early_close_policy: EarlyClosePolicy,
     ending_policy: EndingPolicy,
     trade_mode: TradeMode,
-    sell_fee_bps: u16,
+    creator_fee_bps: u16,
+    creator_fee_recipient: AccountId,
     namespace: AccountId,
     launch_salt: [u8; 32],
     token_definition_id: AccountId,
@@ -195,7 +199,8 @@ pub(super) fn create_fixed(
             early_close_policy: inputs.early_close_policy,
             ending_policy: inputs.ending_policy,
             trade_mode: inputs.trade_mode,
-            sell_fee_bps: inputs.sell_fee_bps,
+            creator_fee_bps: inputs.creator_fee_bps,
+            creator_fee_recipient: inputs.creator_fee_recipient,
             namespace: inputs.namespace,
             launch_salt: inputs.launch_salt,
             token_definition_id: inputs.token_definition_id,
@@ -259,7 +264,8 @@ pub(super) fn create_weighted(
             early_close_policy: inputs.early_close_policy,
             ending_policy: inputs.ending_policy,
             trade_mode: inputs.trade_mode,
-            sell_fee_bps: inputs.sell_fee_bps,
+            creator_fee_bps: inputs.creator_fee_bps,
+            creator_fee_recipient: inputs.creator_fee_recipient,
             namespace: inputs.namespace,
             launch_salt: inputs.launch_salt,
             token_definition_id: inputs.token_definition_id,
@@ -362,7 +368,6 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
     if inputs.per_block_token_limit == Some(0) {
         return Err(Error::InvalidTerms);
     }
-    SellFeeRate::new(inputs.sell_fee_bps).map_err(|_| Error::InvalidTerms)?;
     validate_lbp_policies(
         inputs.mode,
         inputs.ending_policy,
@@ -376,6 +381,11 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
         inputs.collateral_definition_id,
         input.receiver.account_id,
     );
+    validate_creator_fee(
+        inputs.creator_fee_bps,
+        inputs.creator_fee_recipient,
+        pool_id,
+    )?;
     inputs
         .buy_policy
         .validate_binding(inputs.namespace.value(), pool_id.value())
@@ -386,7 +396,8 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
         early_close_policy: inputs.early_close_policy,
         ending_policy: inputs.ending_policy,
         trade_mode: inputs.trade_mode,
-        sell_fee_bps: inputs.sell_fee_bps,
+        creator_fee_bps: inputs.creator_fee_bps,
+        creator_fee_recipient: inputs.creator_fee_recipient,
         format: match inputs.mode {
             LbpSetupMode::FixedPrice => *b"LZFXLAUN",
             LbpSetupMode::Weighted { .. } => *b"LZWGLAUN",
@@ -460,7 +471,8 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
                 end_timestamp: state.end_timestamp,
                 policies: EventPoliciesV1 {
                     ending: state.ending_policy,
-                    sell_fee_bps: state.sell_fee_bps,
+                    creator_fee_bps: state.creator_fee_bps,
+                    creator_fee_recipient: *state.creator_fee_recipient.value(),
                 },
             },
         ))
@@ -811,7 +823,12 @@ impl LbpLaunchState {
         if self.per_block_token_limit == Some(0) {
             return Err(Error::InvalidState);
         }
-        SellFeeRate::new(self.sell_fee_bps).map_err(|_| Error::InvalidState)?;
+        validate_creator_fee(
+            self.creator_fee_bps,
+            self.creator_fee_recipient,
+            self.pool_id,
+        )
+        .map_err(|_| Error::InvalidState)?;
         validate_lbp_policies(
             self.mode,
             self.ending_policy,

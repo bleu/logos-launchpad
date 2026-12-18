@@ -75,6 +75,20 @@ impl<I> PublicInvocation<I> {
         }
         self
     }
+    pub(super) fn with_fee_holdings(
+        self,
+        treasury: AccountId,
+        recipient: AccountId,
+        collateral: AccountId,
+    ) -> Self {
+        let call = self.with_ata_holding(treasury, collateral);
+        if recipient == AccountId::default() {
+            call
+        } else {
+            call.with_ata_holding(recipient, collateral)
+        }
+    }
+
     pub(super) fn with_ata_holding(self, owner: AccountId, definition: AccountId) -> Self {
         self.with_actor(token_custody::token_actor(token_custody::holding_address(
             owner, definition,

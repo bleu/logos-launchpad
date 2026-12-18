@@ -27,7 +27,8 @@ impl PoolAccount {
     pub(super) fn event_policies(&self) -> EventPoliciesV1 {
         EventPoliciesV1 {
             ending: self.ending_policy,
-            sell_fee_bps: self.sell_fee_bps,
+            creator_fee_bps: self.creator_fee_bps,
+            creator_fee_recipient: *self.creator_fee_recipient.value(),
         }
     }
 
@@ -107,13 +108,9 @@ pub(super) fn custody_events(
     state: &PoolAccount,
     receiver: Actor,
     creator: AccountId,
-    treasury: AccountId,
     plan: &crate::lbp_settlement::CustodyPlan,
 ) -> lee_core::program::Response {
     use curve_core::events::{PayoutPurposeV1, SettlementEffectV1, SettlementStepV1};
-    if let Some(event) = state.fee_event(receiver, treasury, plan.fees) {
-        response = response.event(event);
-    }
     for (amount, definition, purpose) in [
         (
             plan.eligible.launch_tokens,

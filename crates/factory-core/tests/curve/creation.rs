@@ -507,7 +507,8 @@ fn curve_created_event_names_the_launch_and_immutable_terms_once() {
                 end_timestamp: Some(400),
                 policies: EventPoliciesV1 {
                     ending: EndingPolicy::Either,
-                    sell_fee_bps: 0
+                    creator_fee_bps: 0,
+                    creator_fee_recipient: [0; 32]
                 }
             }
         )]
@@ -520,17 +521,19 @@ fn curve_created_event_names_the_launch_and_immutable_terms_once() {
 }
 
 #[test]
-fn curve_forwards_the_retained_fee_and_purchase_limit() {
+fn curve_forwards_the_creator_fee_and_purchase_limit() {
     for rate in [0, 125, 9999] {
         let mut input = creation();
         let mut command: Message = borsh::from_slice(&input.message).unwrap();
         if let Message::CreateFactoryPool {
-            sell_fee_bps,
+            creator_fee_bps,
+            creator_fee_recipient,
             per_block_token_limit,
             ..
         } = &mut command
         {
-            *sell_fee_bps = rate;
+            *creator_fee_bps = rate;
+            *creator_fee_recipient = id(73);
             *per_block_token_limit = Some(500);
         }
         input.message = borsh::to_vec(&command).unwrap();
@@ -544,34 +547,46 @@ fn curve_forwards_the_retained_fee_and_purchase_limit() {
             assert_eq!(
                 FactoryState::decode(response.post_state.as_ref().unwrap())
                     .unwrap()
-                    .sell_fee_bps,
+                    .creator_fee_bps,
                 rate
             );
         }
         let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
         let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
         let state = FactoryState::decode(prepared.post_state.as_ref().unwrap()).unwrap();
-        assert_eq!(state.sell_fee_bps, rate);
+        assert_eq!(state.creator_fee_bps, rate);
         assert_eq!(state.per_block_token_limit, Some(500));
         let prepare = prepared
             .sync_messages
             .iter()
             .find(|call| call.to == Actor::new(input.receiver.account_id, state.curve_program_id))
             .unwrap();
-        assert!(
-            matches!(borsh::from_slice::<curve_core::Message>(&prepare.message).unwrap(), curve_core::Message::CreatePool { sell_fee_bps, per_block_token_limit: Some(500), .. } if sell_fee_bps == rate)
-        );
-        for case in 0..5 {
+        let curve_core::Message::CreatePool {
+            creator_fee_bps,
+            creator_fee_recipient,
+            per_block_token_limit,
+            ..
+        } = borsh::from_slice(&prepare.message).unwrap()
+        else {
+            panic!("expected pool creation");
+        };
+        assert_eq!(creator_fee_bps, rate);
+        assert_eq!(creator_fee_recipient, id(73));
+        assert_eq!(per_block_token_limit, Some(500));
+        for case in 0..8 {
             let (mut request, response) = continued(&setup, &prepared, 0, 800, 100);
             let mut saved = pool_state(&state, request.receiver, false);
             match case {
                 0 => {}
-                1 => saved.pool.sell_fee_bps = if rate == 0 { 1 } else { 0 },
+                1 => saved.pool.creator_fee_bps = if rate == 0 { 1 } else { 0 },
                 2 => {
                     saved.pool.k += 1;
                     saved.pool.virtual_reserve1 += 1;
                 }
                 3 => saved.pool.initial_k -= 1,
+                4 => saved.creator_fee_recipient = id(74),
+                5 => saved.pool.creator_fees_accrued = 1,
+                6 => saved.pool.fees_accrued = 1,
                 _ => saved.block_allocation.limit = Some(501),
             }
             request = reply(&request, &response, borsh::to_vec(&saved).unwrap());
@@ -713,17 +728,30 @@ fn curve_setup_keeps_an_exclusive_expiry_and_no_lower_bound() {
 }
 
 #[test]
-fn curve_creation_rejects_invalid_retained_sell_fees_before_side_effects() {
-    for rate in [10_000, u16::MAX] {
+fn curve_creation_rejects_invalid_or_unaddressed_creator_fees_before_side_effects() {
+    let mut state = FactoryState::decode(active().1.post_state.as_ref().unwrap()).unwrap();
+    for (rate, recipient) in [
+        (0, state.pool_id),
+        (1, state.pool_id),
+        (1, AccountId::default()),
+        (10_000, id(73)),
+        (u16::MAX, id(73)),
+    ] {
         let mut input = creation();
         let mut command: Message = borsh::from_slice(&input.message).unwrap();
-        if let Message::CreateFactoryPool { sell_fee_bps, .. } = &mut command {
-            *sell_fee_bps = rate;
+        if let Message::CreateFactoryPool {
+            creator_fee_bps,
+            creator_fee_recipient,
+            ..
+        } = &mut command
+        {
+            *creator_fee_recipient = recipient;
+            *creator_fee_bps = rate;
         }
         input.message = borsh::to_vec(&command).unwrap();
         assert_eq!(handle(&input).err(), Some(Error::InvalidTerms));
-        let mut state = FactoryState::decode(active().1.post_state.as_ref().unwrap()).unwrap();
-        state.sell_fee_bps = rate;
+        state.creator_fee_recipient = recipient;
+        state.creator_fee_bps = rate;
         assert!(state.validate(input.receiver).is_err());
     }
 }

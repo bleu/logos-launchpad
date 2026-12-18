@@ -272,7 +272,7 @@ fn fixed_settlement_rejects_stale_progress_and_immutable_pool_terms() {
         let mut pool = original.clone();
         match case {
             0 => pool.settlement_progress = factory_core::SettlementProgress::ManualComplete,
-            1 => pool.sell_fee_bps += 1,
+            1 => pool.creator_fee_bps += 1,
             2 => pool.factory_program_id = id(99),
             3 => pool.start_timestamp += 1,
             4 => pool.namespace_program_id = id(99),
@@ -299,4 +299,37 @@ fn fixed_settlement_rejects_stale_progress_and_immutable_pool_terms() {
             })
         );
     }
+}
+
+#[test]
+fn anyone_can_collect_fees_only_for_the_saved_creator_fee_recipient() {
+    let (mut input, mut state) = completed();
+    state.creator_fee_bps = 125;
+    state.creator_fee_recipient = id(73);
+    let mut pool = active_pool(&state, input.receiver);
+    pool.accrued_creator_fees = 2;
+    input.pre_state = borsh::to_vec(&state).unwrap().into();
+    input.from = None;
+    input.grants = Default::default();
+    input.message = borsh::to_vec(&Message::CollectFees {
+        namespace: state.namespace,
+        namespace_program: state.namespace_program_id,
+        sales: vec![input.receiver.account_id],
+    })
+    .unwrap();
+    let read = handle(&input).unwrap();
+    let collect = handle(&reply(&input, &read, borsh::to_vec(&pool).unwrap())).unwrap();
+    let [call] = collect.sync_messages.as_slice() else {
+        panic!("expected one pool collection")
+    };
+    assert_eq!(call.to, Actor::new(state.pool_id, state.lbp_program_id));
+    assert_eq!(
+        borsh::from_slice::<lbp_core::Message>(&call.message).unwrap(),
+        lbp_core::Message::CollectFees
+    );
+    pool.creator_fee_recipient = id(74);
+    assert_eq!(
+        handle(&reply(&input, &read, borsh::to_vec(&pool).unwrap())).err(),
+        Some(Error::InvalidCustody)
+    );
 }
