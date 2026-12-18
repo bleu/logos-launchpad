@@ -45,14 +45,16 @@ pub(crate) fn create(input: &ReceiveInput, command: Message) -> Result<Response,
     {
         return Err(Error::InvalidTerms);
     }
-    curve_core::BlockAllocation::new(per_block_token_limit).map_err(|_| Error::InvalidTerms)?;
     validate_curve_policies(ending_policy, end_timestamp)?;
     let deposit =
         required_deposit(sale_reserve, creator_allocation).map_err(|_| Error::InvalidTerms)?;
-    validate_curve_parameters(
+    validate_curve_creation(
         sale_reserve,
         virtual_token_reserve,
         virtual_collateral_reserve,
+        per_block_token_limit,
+        end_timestamp,
+        early_close_policy,
     )
     .map_err(|_| Error::InvalidTerms)?;
     if collateral_definition_id == token_definition_id {

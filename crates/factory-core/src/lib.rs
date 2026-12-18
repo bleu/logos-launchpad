@@ -288,13 +288,29 @@ pub enum CreateError {
     VirtualTokenReserveNotAboveSaleReserve,
     VirtualReserveZero,
     VirtualReserveAboveBound,
+    SaleCostsOneCollateralUnit { minimum: u128 },
+    BlockTokenLimitTooLow { minimum: u128 },
+    MissingEndOrEarlyClose,
     SupplyOverflow,
     EmptyName,
     EmptyUri,
 }
 impl std::fmt::Display for CreateError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{self:?}")
+        match self {
+            Self::SaleCostsOneCollateralUnit { minimum } => write!(
+                f,
+                "one collateral unit buys the entire sale before fees; increase the sale allocation to at least {minimum}"
+            ),
+            Self::BlockTokenLimitTooLow { minimum } => write!(
+                f,
+                "remove the per-block token limit or raise it to at least {minimum}"
+            ),
+            Self::MissingEndOrEarlyClose => {
+                f.write_str("set an end timestamp or allow the creator to close the sale early")
+            }
+            _ => write!(f, "{self:?}"),
+        }
     }
 }
 impl std::error::Error for CreateError {}
@@ -364,6 +380,29 @@ pub fn validate_curve_parameters(
     }
     if token >= pool::VIRTUAL_RESERVE_BOUND || collateral >= pool::VIRTUAL_RESERVE_BOUND {
         return Err(CreateError::VirtualReserveAboveBound);
+    }
+    // With the initial invariant, one net collateral unit buys floor(token / (collateral + 1)).
+    let minimum = token / (collateral + 1) + 1;
+    if sale < minimum {
+        return Err(CreateError::SaleCostsOneCollateralUnit { minimum });
+    }
+    Ok(())
+}
+pub fn validate_curve_creation(
+    sale: u128,
+    token: u128,
+    collateral: u128,
+    per_block_token_limit: Option<u128>,
+    end_timestamp: Option<u64>,
+    early_close_policy: EarlyClosePolicy,
+) -> Result<(), CreateError> {
+    validate_curve_parameters(sale, token, collateral)?;
+    let minimum = token.div_ceil(collateral);
+    if per_block_token_limit.is_some_and(|limit| limit < minimum) {
+        return Err(CreateError::BlockTokenLimitTooLow { minimum });
+    }
+    if end_timestamp.is_none() && early_close_policy == EarlyClosePolicy::Disabled {
+        return Err(CreateError::MissingEndOrEarlyClose);
     }
     Ok(())
 }

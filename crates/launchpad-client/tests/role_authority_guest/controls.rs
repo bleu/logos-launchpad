@@ -60,7 +60,11 @@ fn fresh_sale(trade_mode: u8, end_timestamp: Option<u64>) -> FactoryFixture {
         &mut fixture,
         trade_mode,
         end_timestamp,
-        curve_core::EarlyClosePolicy::Disabled,
+        if end_timestamp.is_some() {
+            curve_core::EarlyClosePolicy::Disabled
+        } else {
+            curve_core::EarlyClosePolicy::CreatorControlled
+        },
     );
     fixture
 }

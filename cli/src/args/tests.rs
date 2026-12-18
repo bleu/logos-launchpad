@@ -435,13 +435,16 @@ fn create_sale_validates_creator_fees_and_controls() {
         launchpad_client::EarlyClosePolicy::Disabled
     );
     for (options, expected) in [
-        (vec![], launchpad_client::EndingPolicy::Depletion),
+        (
+            vec!["--allow-early-close"],
+            launchpad_client::EndingPolicy::Depletion,
+        ),
         (
             vec!["--end-timestamp", "100"],
             launchpad_client::EndingPolicy::Either,
         ),
         (
-            vec!["--ending-policy", "depletion"],
+            vec!["--ending-policy", "depletion", "--allow-early-close"],
             launchpad_client::EndingPolicy::Depletion,
         ),
         (

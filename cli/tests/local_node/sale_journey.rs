@@ -360,7 +360,7 @@ impl Journey {
         if let Some(end) = end_arg.as_deref() {
             args.extend(["--ending-policy", "scheduled", "--end-timestamp", end]);
         } else {
-            args.extend(["--ending-policy", "depletion"]);
+            args.extend(["--ending-policy", "depletion", "--allow-early-close"]);
         }
         if let Some(allowlist) = &allowlist {
             args.extend([

@@ -55,7 +55,7 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
     let bytes = borsh::to_vec(&(
         (
             BuyPolicy::Open,
-            curve_core::EarlyClosePolicy::Disabled,
+            curve_core::EarlyClosePolicy::CreatorControlled,
             EndingPolicy::Depletion,
             TradeMode::BuyAndSell,
             0_u16,

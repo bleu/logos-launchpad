@@ -373,7 +373,12 @@ fn namespace_freeze_and_emergency_transfer_do_not_control_another_namespace_sale
         first.collateral,
         &[id(&key(48)), id(&participant)],
     );
-    create_controls_sale(&mut second, 1, None, curve_core::EarlyClosePolicy::Disabled);
+    create_controls_sale(
+        &mut second,
+        1,
+        None,
+        curve_core::EarlyClosePolicy::CreatorControlled,
+    );
     assert_ne!(first.pool, second.pool);
     let pause_second = build_set_factory_paused_invocation(second.sale(), id(&participant), true);
     let state = &mut second.state;

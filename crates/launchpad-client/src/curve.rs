@@ -39,6 +39,17 @@ pub struct CreateSaleRequest {
 }
 
 impl CreateSaleRequest {
+    pub fn validate_curve_terms(&self) -> std::result::Result<(), factory_core::CreateError> {
+        factory_core::validate_curve_creation(
+            self.sale_reserve,
+            self.virtual_token_reserve,
+            self.virtual_collateral_reserve,
+            self.per_block_token_limit,
+            self.end_timestamp,
+            self.early_close_policy,
+        )
+    }
+
     pub fn deposit(&self) -> Result<u128> {
         factory_core::required_deposit(self.sale_reserve, self.creator_allocation)
             .map_err(Into::into)
@@ -161,11 +172,7 @@ pub fn build_create_sale_invocation(
     {
         return Err(factory_core::Error::InvalidTerms.into());
     }
-    factory_core::validate_curve_parameters(
-        request.sale_reserve,
-        request.virtual_token_reserve,
-        request.virtual_collateral_reserve,
-    )?;
+    request.validate_curve_terms()?;
     factory_core::validate_curve_policies(request.ending_policy, request.end_timestamp)?;
     factory_core::validate_curve_expiry(request.end_timestamp, request.now)?;
     let a = factory_pool_addresses(sale);

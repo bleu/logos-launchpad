@@ -35,7 +35,10 @@ impl Cli {
                 eyre::bail!("a nonzero creator fee requires --creator-fee-recipient");
             }
             let start = match args.identity.engine {
-                Engine::BondingCurve => None,
+                Engine::BondingCurve => {
+                    args.sale_request().validate_curve_terms()?;
+                    None
+                }
                 Engine::Weighted => args.start_at,
                 Engine::FixedPrice => Some(args.start_now.or(args.start_at).ok_or_else(|| {
                     eyre::eyre!("fixed-price sales require --start-now or --start-at")
@@ -326,7 +329,7 @@ pub(super) struct CreateSaleArgs {
     /// Maximum launch tokens all buys can receive per block, in smallest units.
     #[arg(long)]
     per_block_token_limit: Option<u128>,
-    /// Let the current creator close the sale early. The sale cannot reopen.
+    /// Let the current creator close the sale permanently. Required for bonding-curve sales without an end.
     #[arg(long)]
     allow_early_close: bool,
 

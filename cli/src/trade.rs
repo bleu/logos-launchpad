@@ -27,6 +27,8 @@ struct TradePreview {
     amount_in: u128,
     raw_amount_out: u128,
     amount_out: u128,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    same_total_tokens: Option<u128>,
     namespace_fee: u128,
     creator_fee: u128,
     creator_fee_bps: u16,
@@ -64,6 +66,7 @@ fn write_preview(
         amount_in: quote.amounts.amount_in,
         raw_amount_out: quote.amounts.raw_amount_out,
         amount_out: quote.amounts.amount_out,
+        same_total_tokens: quote.same_total_tokens,
         namespace_fee: quote.amounts.protocol_fee,
         creator_fee: quote.amounts.creator_fee,
         creator_fee_bps: quote.amounts.creator_fee_bps,
@@ -103,6 +106,13 @@ fn write_preview(
             "  Spend {} {input}; receive {} {receipt}. This quote does not reserve a price.",
             preview.amount_in, preview.amount_out
         )?;
+        if let Some(tokens) = preview.same_total_tokens {
+            writeln!(
+                output,
+                "  You can buy all {tokens} remaining tokens for the same total. To choose that amount, run buy with --tokens {tokens} --max-collateral {}.",
+                preview.amount_in
+            )?;
+        }
         if let Some(second) = preview.pricing_time {
             writeln!(output, "  Saved chain second: {second}.")?;
         }

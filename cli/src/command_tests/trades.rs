@@ -24,6 +24,7 @@ fn trade_fixture() -> FixtureTransport {
 }
 
 mod membership;
+mod prices;
 mod profile;
 
 fn trade_fixture_with_mode(mode: factory_core::TradeMode) -> FixtureTransport {
@@ -34,12 +35,28 @@ fn trade_fixture_with_policy(
     mode: factory_core::TradeMode,
     policy: launchpad_client::BuyPolicy,
 ) -> FixtureTransport {
+    trade_fixture_with_reserve(mode, policy, 1_000)
+}
+
+fn same_total_fixture() -> FixtureTransport {
+    trade_fixture_with_reserve(
+        factory_core::TradeMode::BuyOnly,
+        launchpad_client::BuyPolicy::Open,
+        100,
+    )
+}
+
+fn trade_fixture_with_reserve(
+    mode: factory_core::TradeMode,
+    policy: launchpad_client::BuyPolicy,
+    virtual_collateral: u128,
+) -> FixtureTransport {
     let sale = curve_sale();
     let mut state = curve_state(sale);
     state.creation_stage = factory_core::CreationStage::Active;
     state.trade_mode = mode;
     state.buy_policy = policy;
-    state.virtual_collateral_reserve = 1_000;
+    state.virtual_collateral_reserve = virtual_collateral;
     state.creator_fee_bps = 500;
     state.creator_fee_recipient = id(87);
     let factory = Actor::new(
@@ -150,104 +167,6 @@ fn trade_args(command: &str) -> Vec<String> {
     pool_trade_args(command, curve_pool())
 }
 
-#[tokio::test]
-async fn price_previews_the_default_buy_limit_without_opening_a_wallet() {
-    let transport = trade_fixture();
-    let mut args = trade_args("price");
-    args.extend(["--tokens", "400"].map(str::to_owned));
-    let mut output = Vec::new();
-    let mut errors = Vec::new();
-    let code = run_command::<_, FixtureTransport>(
-        Cli::try_parse_from(args).unwrap(),
-        || Ok(transport.clone()),
-        || panic!("price must not open a wallet"),
-        |path| {
-            assert!(path.is_none());
-            Ok(curve_profile(None, None))
-        },
-        &mut output,
-        &mut errors,
-        |_| panic!("price must not ask for trade approval"),
-    )
-    .await
-    .unwrap();
-
-    let quote: Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(code, 0, "{quote}");
-    assert!(errors.is_empty());
-    assert_eq!(quote["pool"], curve_pool().to_string());
-    assert_eq!(quote["operation"], "buy_exact_output");
-    assert_eq!(quote["early_close_policy"], "Disabled");
-    assert_eq!(quote["slippage_bps"], 100);
-    assert_eq!(quote["creator_fee"], 14);
-    assert_eq!(quote["creator_fee_bps"], 500);
-    assert_eq!(quote["max_amount_in"], 272);
-    assert_eq!(quote["namespace_fee"], 6);
-    assert_eq!(transport.sent_count(), 0);
-}
-
-#[tokio::test]
-async fn price_quotes_a_sell_with_the_requested_slippage() {
-    let transport = trade_fixture();
-    let mut args = trade_args("price");
-    args.extend(["--sell", "--tokens", "100", "--slippage-bps", "1000"].map(str::to_owned));
-    let mut output = Vec::new();
-    let code = run_command::<_, FixtureTransport>(
-        Cli::try_parse_from(args).unwrap(),
-        || Ok(transport.clone()),
-        || panic!("price must not open a wallet"),
-        |path| {
-            assert!(path.is_none());
-            Ok(curve_profile(None, None))
-        },
-        &mut output,
-        &mut Vec::new(),
-        |_| panic!("price must not ask for trade approval"),
-    )
-    .await
-    .unwrap();
-
-    let quote: Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(code, 0, "{quote}");
-    assert_eq!(quote["operation"], "sell_exact_input");
-    assert_eq!(quote["slippage_bps"], 1000);
-    assert_eq!(quote["min_amount_out"], 39);
-    assert_eq!(quote["creator_fee"], 3);
-    assert_eq!(transport.sent_count(), 0);
-}
-
-#[tokio::test]
-async fn price_quotes_an_exact_collateral_receipt_without_opening_a_wallet() {
-    let transport = trade_fixture();
-    let mut args = trade_args("price");
-    args.extend(["--sell", "--collateral", "40", "--slippage-bps", "1000"].map(str::to_owned));
-    let mut output = Vec::new();
-    let code = run_command::<_, FixtureTransport>(
-        Cli::try_parse_from(args).unwrap(),
-        || Ok(transport.clone()),
-        || panic!("price must not open a wallet"),
-        |path| {
-            assert!(path.is_none());
-            Ok(curve_profile(None, None))
-        },
-        &mut output,
-        &mut Vec::new(),
-        |_| panic!("price must not ask for trade approval"),
-    )
-    .await
-    .unwrap();
-
-    let quote: Value = serde_json::from_slice(&output).unwrap();
-    assert_eq!(code, 0, "{quote}");
-    assert_eq!(quote["operation"], "sell_exact_output");
-    assert_eq!(quote["amount_in"], 93);
-    assert_eq!(quote["amount_out"], 40);
-    assert_eq!(quote["slippage_bps"], 1000);
-    assert_eq!(quote["max_amount_in"], 102);
-    assert!(quote.get("min_amount_out").is_none());
-    assert_eq!(transport.sent_count(), 0);
-}
-
 fn write_setup() -> (FixtureTransport, tempfile::TempDir) {
     write_setup_with(trade_fixture())
 }
@@ -284,6 +203,52 @@ impl Write for ReviewOutput<'_> {
     fn flush(&mut self) -> io::Result<()> {
         self.flushed.set(true);
         Ok(())
+    }
+}
+
+#[tokio::test]
+async fn buy_shows_the_same_total_offer_but_yes_submits_only_the_requested_tokens() {
+    for tokens in [799, 800] {
+        let (mut transport, home) = write_setup_with(same_total_fixture());
+        let hash = HashType([43; 32]);
+        transport.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
+        let (wallet, participant) =
+            write_wallet(home.path(), transport.clone(), WriteTransport::new);
+        let mut args = trade_args("buy");
+        args.extend(
+            [
+                "--tokens",
+                &tokens.to_string(),
+                "--max-collateral",
+                "73",
+                "--yes",
+            ]
+            .map(str::to_owned),
+        );
+        let mut review = Vec::new();
+        let code = run_command::<FixtureTransport, _>(
+            Cli::try_parse_from(args).unwrap(),
+            || panic!("buy must use the wallet client"),
+            || Ok(wallet),
+            |_| Ok(write_profile(participant)),
+            &mut Vec::new(),
+            &mut review,
+            |_| panic!("--yes must not prompt"),
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(code, 0);
+        let preview = String::from_utf8(review).unwrap();
+        assert_eq!(
+            preview.contains("--tokens 800 --max-collateral 73"),
+            tokens == 799
+        );
+        assert_eq!(transport.sent_count(), 1);
+        assert!(matches!(
+            sent_instruction(&transport, hash).await,
+            curve_core::Message::SwapExactOutput { amount_out, max_amount_in: 73, .. } if amount_out == tokens
+        ));
     }
 }
 

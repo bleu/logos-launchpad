@@ -22,7 +22,7 @@ pub(super) fn sale() -> FactorySale {
 pub(super) fn creation() -> CreateSaleRequest {
     CreateSaleRequest {
         buy_policy: curve_core::BuyPolicy::Open,
-        early_close_policy: curve_core::EarlyClosePolicy::Disabled,
+        early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
         ending_policy: curve_core::EndingPolicy::Depletion,
         trade_mode: factory_core::TradeMode::BuyAndSell,
         creator_fee_bps: 0,
@@ -95,7 +95,7 @@ pub(super) fn valid_factory_state(sale: FactorySale) -> FactoryState {
         };
     }
     field!(curve_core::BuyPolicy::Open);
-    field!(curve_core::EarlyClosePolicy::Disabled);
+    field!(curve_core::EarlyClosePolicy::CreatorControlled);
     field!(curve_core::EndingPolicy::Depletion);
     field!(factory_core::TradeMode::BuyAndSell);
     field!(0u16);

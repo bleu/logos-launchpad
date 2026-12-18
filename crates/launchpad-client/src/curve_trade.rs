@@ -16,6 +16,7 @@ use crate::{
 pub(super) struct CurveTradeQuote {
     pub trade: Trade,
     pub amounts: pool::SwapOutcome,
+    pub same_total_tokens: Option<u128>,
     pub creator_fee_bps: u16,
     pub limit: TradeLimit,
     pub bound: TradeBound,
@@ -47,6 +48,12 @@ pub(super) async fn observe_curve_trade(
         }
     };
     let bound = resolve_bound(trade, amounts.amount_in, amounts.amount_out, limit)?;
+    let remaining = pool.pool.real_reserve0;
+    let same_total_tokens =
+        (matches!(trade, Trade::BuyExactOutput { tokens } if tokens < remaining)
+            && quote_buy(pool, &config, remaining, now, observed_block)
+                .is_ok_and(|all| all.amount_in == amounts.amount_in))
+        .then_some(remaining);
     let creator_fee_bps = curve_core::CreatorFeeRate::new(pool.pool.creator_fee_bps)
         .map_err(|_| crate::ClientError::FactorySaleMismatch)?
         .effective_bps(config.protocol_fee_bps);
@@ -54,6 +61,7 @@ pub(super) async fn observe_curve_trade(
         creator_fee_bps,
         trade,
         amounts,
+        same_total_tokens,
         limit,
         bound,
     })
