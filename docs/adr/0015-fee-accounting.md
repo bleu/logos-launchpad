@@ -1,12 +1,12 @@
-# ADR 0015: Collateral fees and current-treasury collection
+# ADR 0015: Namespace and creator fees
 
-Status: Accepted internally; fixed-price and weighted-sale RFP departures: To be reviewed by Logos team
+Status: Accepted internally; creator fees and other RFP departures: To be reviewed by Logos team
 
 ## Decision
 
 ### Sale rates and collection
 
-All engines charge namespace fees in collateral: buy input or sell output. Curve factory collateral is token1. Every trade reads the current namespace rate. A namespace fee update applies to future trades on existing sales as well as new sales. SDK quotes use a current namespace snapshot and trades enforce the participant’s slippage limit. The namespace administrator sets a rate from 0 to 9,999 basis points. Treasury and freeze are also live namespace settings.
+All engines charge namespace fees in collateral: buy input or sell output. Curve factory collateral is token1. Every trade reads the current namespace rate. A namespace fee update applies to future trades on existing sales as well as new sales. SDK quotes use a current namespace snapshot and trades enforce the participant's slippage limit. The namespace administrator sets a rate from 0 to 9,999 basis points. Treasury and freeze are also live namespace settings.
 
 Track accrued namespace fees separately from reserves and creator proceeds. Anyone can collect the full amount at any time. Collection is idempotent and pays the current namespace treasury, including fees accrued before a treasury change. The caller cannot redirect payment. Terminal settlement collects the remainder atomically with the relevant payout.
 
@@ -14,19 +14,21 @@ Track accrued namespace fees separately from reserves and creator proceeds. Anyo
 
 If the curve pool is the treasury, record and clear the fee liability without self-transfer. Reserve withdrawal leaves those collected tokens in the vault. Do not treat them as liquidity. Fee-rate and treasury updates remain separate [administration operations](0006-namespaces-and-authority.md).
 
-### Buy fees and fixed-price formulas
+### Creator fees
 
-Price buys from net collateral after namespace fees. Exact-output buys gross up the required net collateral. For fixed-price exact input, use `fee = ceil(gross * bps / 10_000)` and `net = gross - fee`; round token output at the saved price down. Spend the full gross input without a rounding refund.
+At creation, the creator can set `creator_fee_bps` (0 to 9,999, default 0) and a recipient account outside the pool. A positive rate requires a nonzero recipient. Both terms stay fixed, even if the creator role changes. This applies to all sale types and both trade directions.
 
-For fixed-price exact output, round the saved-price collateral requirement up to obtain `net`, then use `gross = ceil(net * 10_000 / (10_000 - bps))` and `fee = gross - net`. The maximum-input limit caps gross payment. Use checked arithmetic; reject zero net input, zero output and inventory or slippage violations. Record net collateral as creator proceeds and fees separately. Unsolicited transfers remain surplus. At positive rates, a fixed gross input buys fewer tokens and exact output costs more gross collateral. Quotes must use those amounts.
+The namespace fee takes priority. On each trade, use `min(creator_fee_bps, 9_999 - namespace_bps)` for the creator. A namespace rate increase cannot push the combined rate to 100%. A later decrease restores the creator rate up to the new limit. The saved rate does not change.
+
+Record creator fees separately from namespace fees, reserves and sale proceeds. Anyone can collect both balances together. Pay creator fees to the saved recipient and namespace fees to the current treasury. Settlement pays any remainder before the graduation split. Collection cannot change prices or pay a balance twice.
+
+### Trade amounts
+
+Calculate each fee separately as `ceil(gross * rate / 10_000)`. Subtract both from gross collateral to get net collateral. Reject zero or negative net amounts. Rounding can still consume a small trade. For exact-output trades, find the smallest gross amount that gives the required net. Start at `ceil(net * 10_000 / (10_000 - combined_bps))` and check both rounded fees. Separate rounding can cost one extra unit, so the starting amount may be too low.
+
+Price buys with net collateral. For fixed-price buys, round token output down for exact input and required net collateral up for exact output. Spend the full gross input without a rounding refund. The maximum-input limit caps gross payment. On sells, check and debit the full gross output against available collateral. Pay the seller the net amount. Use checked arithmetic and reject zero output, inventory or slippage violations.
 
 Weighted seed-inclusive accounting follows [ADR 0030](0030-lbp-pricing-collateral.md). Fixed-price recorded proceeds follow [ADR 0033](0033-fixed-price-lbp-recorded-collateral.md).
-
-### Retained sell fees
-
-All three sale types accept an immutable creator-selected `sell_fee_bps` in `0..=9_999`, defaulting to zero. Calculate the namespace and retained sell fees separately as `ceil(gross_output * rate / 10_000)`. Pay gross output minus both fees. For an exact-output sell, use the smallest gross amount that pays the requested net amount. Check gross output against the collateral available for sells before deducting fees. See [curve pricing](0009-curve-arithmetic.md) for the effect on the curve constant.
-
-Before each sell, require the current namespace rate plus the saved retained sell rate to be below 10,000 basis points. Reject rounding that leaves no net output. Buys only use the namespace rate. Retained collateral stays in reserves or recorded proceeds and is excluded from the treasury claim.
 
 ## Reason and limits
 
@@ -36,7 +38,7 @@ The proposed buy-only model can support creator-borne fees. This choice retains 
 
 Separate fees from backing so collection cannot change pricing or spend remaining obligations. Vault coverage, rounding and production-input evidence remain required; see [execution limits](../architecture/workspace-guide.md#execution-and-evidence-limits).
 
-RFP-016 F.2 and F.10 specify a creation-time rate snapshot. A live rate gives all engines one rule and lets the administrator change fees for the whole namespace. Creators give up a guaranteed rate for the life of a sale. A sufficiently high namespace rate can block sells when combined with the saved retained sell fee. Anytime collection, trader-borne fees and payouts under the selected ending policy also differ from the RFP. See the [review register](../product/proposal-departures.md).
+RFP-016 F.2 and F.10 specify a creation-time rate snapshot. A live rate gives all engines one rule and lets the administrator change fees for the whole namespace. Creators give up a guaranteed rate for the life of a sale. Anytime collection, trader-borne fees and payouts under the selected ending policy also differ from the RFP. See the [review register](../product/proposal-departures.md).
 
 ## Sources
 

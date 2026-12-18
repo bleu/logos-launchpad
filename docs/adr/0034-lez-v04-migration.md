@@ -10,7 +10,7 @@ Keep platform adaptation separate from pricing and engine-specific lifecycle rul
 
 Use the vendored upstream fungible [Token and ATA programs](../../third-party/lez-programs/README.md). Pin their program accounts separately from their image IDs. To spend, authorize the owner's ATA actor. Read the balance at the canonical holding under Token. Require each public credit destination in the transaction so that settlement cannot defer a credit. Keep the launch token URI in the factory sale record.
 
-The factory creates all launch supply in the creator's transaction. The vendored Token has a narrow grant reply so the factory can authorize both the definition and the empty initial holding. Keep temporary Role Authority in `packages/lez-compat/`. Use direct actor interfaces and narrow helpers.
+The current factory creates the launch token during setup. [ADR 0031](0031-shared-launch-factory.md#launch-token-and-creator-deposit) replaces this step with a creator deposit. The vendored Token has a narrow grant reply so the factory can authorize both the definition and the empty initial holding. Keep temporary Role Authority in `packages/lez-compat/`. Use direct actor interfaces and narrow helpers.
 
 Follow [ADR 0006](0006-namespaces-and-authority.md) for role creation and two-step handover. Rebuild the application and Role Authority guests together and update clients when the message layouts change.
 
@@ -24,6 +24,6 @@ Use ordinary host tests by default and optional node-free guest execution withou
 
 ## Reason and limits
 
-The stable release gives the application one target. Remove the vendored copy when upstream provides Token and ATA for the Launchpad LEZ pin and the local checks pass, including factory minting. See the [workspace guide](../architecture/workspace-guide.md) for the tools and current execution evidence.
+The stable release gives the application one target. Remove the vendored copy when upstream provides Token and ATA for the Launchpad LEZ pin and the local checks pass, including token creation and sale funding. See the [workspace guide](../architecture/workspace-guide.md) for the tools and current execution evidence.
 
 Private purchase and authority helpers return explicit unsupported errors. Package loading, service integration, wallet workflows and real proofs remain unverified. Local execution does not prove deployment or production readiness.
