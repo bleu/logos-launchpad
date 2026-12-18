@@ -38,6 +38,22 @@ The lost-reply check drops the submission reply after the node accepts the buy. 
 
 The check uses `RISC0_DEV_MODE=1` and a public fee payer. It checks local execution, inclusion, and recovery. It does not check real proof verification, base-chain finality, private gas refunds, or Wallet Provider approval. The product route remains disabled.
 
+## Direct private payment check
+
+Run each standalone check separately. They share the CLI build directory.
+
+```sh
+LEZ_SRC=../logos-execution-zone bash verify/demo-standalone.sh --direct-curve-buy
+```
+
+The runner pins the payment guest in a standalone build of the bonding curve. The buyer pays the pool vault directly from a private Token holding. A public trade moves the price after preparation. The exact-input buyer collects fewer tokens within the approved limit. The exact-output buyer collects the requested tokens, then claims unused collateral separately.
+
+A third buy allows no price change. After another buyer moves the price, the node rejects the transaction. The check verifies that the buyer keeps the payment, the pool and both vaults stay unchanged, and neither destination receives a credit.
+
+The check uses a public fee payer and `RISC0_DEV_MODE=1`. It does not verify private fee refunds, real proofs or finality. Ordinary builds reject direct private buys.
+
+The test controls the price change and can calculate the expected credits. A wallet that restarts after a confirmed buy cannot use a new quote to recover those amounts. The pinned LEZ receipt reports success and fees. Pending Token messages do not identify the transaction that created them. Until the SDK can verify the pool event for that transaction, collection stays pending. See the [recovery test](../../crates/launchpad-client/tests/private_collection.rs).
+
 ## Start the node
 
 Set up the [pinned tools and emergency-authority fixture](workspace-guide.md#build-contexts). Set `LEZ_SRC` to a separate LEZ checkout at `ACTOR_LEZ_REV` in [`verify/actor-tools.env`](../../verify/actor-tools.env). If port 3040 is in use, choose a free port and use it in the commands and wallet config below.
