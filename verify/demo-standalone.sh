@@ -213,7 +213,6 @@ if $private_buy; then
     if [ -f "$scratch/private-stage" ]; then
       label="$(< "$scratch/private-stage")"
       if [[ "$label" == rollback-* ]]; then result='private bonding-curve buy rollback unverified'; fi
-      if [[ "$label" == lost-reply-* ]]; then result='private bonding-curve buy recovery unverified'; fi
       case "$label" in
         setup) stage='sale setup' ;;
         private-setup) stage='private Token holding setup and funding' ;;
@@ -229,13 +228,6 @@ if $private_buy; then
         rollback-receipt) stage='rollback receipt checks' ;;
         rollback-state) stage='rollback state checks' ;;
         rollback-token-call) stage='proof of the final Token call' ;;
-        lost-reply-setup) stage='lost-reply sale setup' ;;
-        lost-reply-send) stage='lost-reply submission' ;;
-        lost-reply-restart) stage='private wallet restart' ;;
-        lost-reply-receipt) stage='original receipt lookup' ;;
-        lost-reply-sync) stage='private wallet sync' ;;
-        lost-reply-returns) stage='recovered private returns' ;;
-        lost-reply-effects) stage='pool and public residue checks' ;;
       esac
     fi
     reason=''
@@ -251,7 +243,7 @@ if $private_buy; then
   fi
   [ -f "$scratch/private-stage" ] && [ "$(< "$scratch/private-stage")" = complete ] \
     || fail 'private bonding-curve buy did not complete'
-  printf 'Private bonding-curve buy, separate claims, rollback, and lost-reply recovery passed on the local node in RISC0 development mode\n'
+  printf 'Private bonding-curve buy, separate claims, and rollback passed on the local node in RISC0 development mode\n'
 else
   run_test demonstrate_sale_journeys_on_standalone_lez -- --ignored --nocapture --test-threads=1
 fi
