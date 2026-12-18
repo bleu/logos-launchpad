@@ -1,4 +1,4 @@
-use factory_core::{LbpLaunchState, LbpSetupMode, compute_factory_seed, compute_graduation_pda};
+use factory_core::{LbpLaunchState, LbpSetupMode, compute_factory_seed};
 use lbp_core::{BlockAllocation, EarlyCloseControl, PoolAccount, PoolMode, TradeControl};
 use lee_core::account::Actor;
 
@@ -18,22 +18,14 @@ pub fn funded_pool(factory: Actor, launch: &LbpLaunchState) -> PoolAccount {
             checkpoint_token_weight: 0,
         },
     };
-    let adapter = launch.graduation_hook.as_ref().map(|hook| {
-        Actor::new(
-            compute_graduation_pda(hook.program_id, factory.account_id),
-            hook.program_id,
-        )
-    });
     let mut bytes = borsh::to_vec(&(
         BlockAllocation::new(launch.per_block_token_limit).unwrap(),
         &launch.buy_policy,
-        TradeControl::new(launch.pause_policy),
+        TradeControl::Running,
         EarlyCloseControl::new(launch.early_close_policy),
         launch.ending_policy,
         launch.trade_mode,
         (launch.creator_fee_bps, launch.creator_fee_recipient),
-        adapter,
-        launch.graduation_policy,
         mode,
         (true, false),
         (

@@ -25,6 +25,19 @@ fn id(byte: u8) -> AccountId {
     AccountId::new([byte; 32])
 }
 
+fn save_definition(node: &mut FixtureTransport) {
+    use curve_core::token_custody::{
+        token::{TokenDefinition, TokenState},
+        token_actor,
+    };
+    let token = TokenState::Definition(TokenDefinition {
+        name: "Fixture".into(),
+        total_supply: 12_000,
+        authority: Some(id(52)),
+    });
+    node.save(token_actor(id(51)), borsh::to_vec(&token).unwrap());
+}
+
 fn sale_args(engine: &str) -> Vec<String> {
     [
         "launchpad".into(),
@@ -36,6 +49,8 @@ fn sale_args(engine: &str) -> Vec<String> {
         engine.into(),
         "--launch-salt".into(),
         hex::encode(SALT),
+        "--token-definition".into(),
+        id(51).to_string(),
         "--collateral-definition".into(),
         id(4).to_string(),
         "--factory-program-account".into(),

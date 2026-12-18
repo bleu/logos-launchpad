@@ -319,29 +319,29 @@ fn weighted_controls_settlement_and_poke_have_independent_wire_contracts() {
     for (message, name, tag, fields) in [
         (
             factory_core::Message::SetWeightedPaused {
-                creator,
+                emergency_authority: creator,
                 paused: false,
             },
             "SetWeightedPaused",
-            10,
-            json!([{"name":"creator","type":"AccountId"},{"name":"paused","type":"bool"}]),
+            9,
+            json!([{"name":"emergency_authority","type":"AccountId"},{"name":"paused","type":"bool"}]),
         ),
         (
             factory_core::Message::WithdrawWeightedProceeds { creator },
             "WithdrawWeightedProceeds",
-            11,
+            10,
             json!([{"name":"creator","type":"AccountId"}]),
         ),
         (
             factory_core::Message::ClaimWeightedAllocation { creator },
             "ClaimWeightedAllocation",
-            12,
+            11,
             json!([{"name":"creator","type":"AccountId"}]),
         ),
     ] {
         let mut expected = vec![tag];
         expected.extend([5; 32]);
-        if tag == 10 {
+        if tag == 9 {
             expected.push(0);
         }
         assert_eq!(borsh::to_vec(&message).unwrap(), expected);
@@ -399,35 +399,31 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
         expected_stage: factory_core::LbpCreationStage::PoolPrepared,
         creator,
     };
-    let mut expected = vec![9, 2];
+    let mut expected = vec![8, 2];
     expected.extend_from_slice(&[5; 32]);
     assert_eq!(borsh::to_vec(&message).unwrap(), expected);
     assert_eq!(
         borsh::from_slice::<factory_core::Message>(&expected).unwrap(),
         message
     );
-    assert_eq!(variant("factory", "Message", "ReadState")["tag"], 7);
-    assert_eq!(variant("factory", "Message", "CreateWeightedLbp")["tag"], 8);
+    assert_eq!(variant("factory", "Message", "ReadState")["tag"], 6);
+    assert_eq!(variant("factory", "Message", "CreateWeightedLbp")["tag"], 7);
     assert_eq!(
         variant("factory", "Message", "ContinueWeightedCreation")["tag"],
-        9
+        8
     );
     let inputs = factory_core::WeightedInputs {
         per_block_token_limit: None,
         buy_policy: curve_core::BuyPolicy::Open,
-        pause_policy: curve_core::PausePolicy::AuthorityControlled,
         early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
         ending_policy: curve_core::EndingPolicy::Scheduled,
         trade_mode: factory_core::TradeMode::BuyOnly,
         creator_fee_bps: 0x0102,
         creator_fee_recipient: AccountId::new([17; 32]),
-        graduation_hook: None,
-        graduation_policy: launchpad_client::GraduationPolicy::default(),
         namespace: creator,
         launch_salt: [6; 32],
-        name: "W".into(),
+        token_definition_id: AccountId::new([7; 32]),
         uri: "u".into(),
-        graduation_reserve: 0,
         sale_inventory: 800,
         creator_allocation: 200,
         collateral_seed: 100,
@@ -444,15 +440,14 @@ fn weighted_factory_messages_keep_distinct_tags_and_normalized_weights() {
     let message = factory_core::Message::CreateWeightedLbp {
         inputs: inputs.clone(),
     };
-    let mut expected = vec![8, 0, 0, 1, 1, 1, 0, 2, 1];
+    let mut expected = vec![7, 0, 0, 1, 1, 0, 2, 1];
     expected.extend_from_slice(&[17; 32]);
-    expected.extend_from_slice(&[0; 5]);
     expected.extend_from_slice(creator.value());
     expected.extend_from_slice(&[6; 32]);
-    expected.extend_from_slice(&[1, 0, 0, 0, b'W', 1, 0, 0, 0, b'u']);
+    expected.extend_from_slice(&[7; 32]);
+    expected.extend_from_slice(&[1, 0, 0, 0, b'u']);
     for value in [
         800u128,
-        0,
         200,
         100,
         inputs.token_weight_start,
@@ -479,13 +474,11 @@ fn fixed_pool_state_tuple_places_policies_after_trade_control() {
     let mut bytes = borsh::to_vec(&(
         (Some(17u128), Some(8u64), 5u128),
         curve_core::BuyPolicy::Open,
-        curve_core::TradeControl::Unrestricted,
+        curve_core::TradeControl::Running,
         curve_core::EarlyCloseControl::Disabled,
         lbp_core::EndingPolicy::Either,
         factory_core::TradeMode::BuyOnly,
         (0u16, AccountId::default()),
-        None::<lee_core::account::Actor>,
-        launchpad_client::GraduationPolicy::default(),
         lbp_core::PoolMode::FixedPrice,
         (true, false),
         (
@@ -517,7 +510,6 @@ fn fixed_pool_state_tuple_places_policies_after_trade_control() {
     assert_eq!(pool.block_allocation.tokens_sold, 5);
     assert_eq!(pool.ending_policy, lbp_core::EndingPolicy::Either);
     assert_eq!(pool.remaining_inventory, 800);
-    assert_eq!(pool.graduation_adapter, None);
     assert_eq!(
         pool.settlement_progress,
         lbp_core::SettlementProgress::Unselected
@@ -527,67 +519,55 @@ fn fixed_pool_state_tuple_places_policies_after_trade_control() {
 }
 
 #[test]
-fn fixed_pool_terminal_states_use_progress_tags_instead_of_boolean_completion() {
+fn fixed_pool_records_completed_settlement() {
     let account = AccountId::new([5; 32]);
-    for (progress, tag) in [
-        (lbp_core::SettlementProgress::ManualComplete, 2),
-        (lbp_core::SettlementProgress::Graduated, 3),
-    ] {
-        let mut bytes = borsh::to_vec(&(
-            (None::<u128>, None::<u64>, 0u128),
-            curve_core::BuyPolicy::Open,
-            curve_core::TradeControl::Unrestricted,
-            curve_core::EarlyCloseControl::Disabled,
-            lbp_core::EndingPolicy::Either,
-            factory_core::TradeMode::BuyOnly,
-            (0u16, AccountId::default()),
-            None::<lee_core::account::Actor>,
-            launchpad_client::GraduationPolicy::default(),
-            lbp_core::PoolMode::FixedPrice,
-            (true, true),
-            (
-                account, account, account, account, [6u8; 32], account, account,
-            ),
-            (800u128, 0u128, 200u128),
-            lbp_core::FixedPrice {
-                collateral_units: 25,
-                token_units: 10,
-            },
-            (
-                9u64,
-                Some(100u64),
-                lbp_core::CreatorAllocationRelease::AfterEnd,
-            ),
-            (0u128, 0u128, 0u128, progress),
-        ))
-        .unwrap();
-        bytes.push(0);
-        let pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
-        assert!(pool.closure_observed);
-        assert_eq!(pool.settlement_progress, progress);
-        assert_eq!(pool.remaining_inventory, 0);
-        assert_eq!(bytes[bytes.len() - 2], tag);
-        assert_eq!(borsh::to_vec(&pool).unwrap(), bytes);
-    }
-}
-
-#[test]
-fn weighted_pool_binds_the_split_and_keeps_seed_in_recorded_collateral() {
-    let account = AccountId::new([5; 32]);
-    let adapter = lee_core::account::Actor::new(AccountId::new([6; 32]), AccountId::new([7; 32]));
+    let progress = lbp_core::SettlementProgress::ManualComplete;
     let mut bytes = borsh::to_vec(&(
         (None::<u128>, None::<u64>, 0u128),
         curve_core::BuyPolicy::Open,
-        curve_core::TradeControl::Unrestricted,
+        curve_core::TradeControl::Running,
+        curve_core::EarlyCloseControl::Disabled,
+        lbp_core::EndingPolicy::Either,
+        factory_core::TradeMode::BuyOnly,
+        (0u16, AccountId::default()),
+        lbp_core::PoolMode::FixedPrice,
+        (true, true),
+        (
+            account, account, account, account, [6u8; 32], account, account,
+        ),
+        (800u128, 0u128, 200u128),
+        lbp_core::FixedPrice {
+            collateral_units: 25,
+            token_units: 10,
+        },
+        (
+            9u64,
+            Some(100u64),
+            lbp_core::CreatorAllocationRelease::AfterEnd,
+        ),
+        (0u128, 0u128, 0u128, progress),
+    ))
+    .unwrap();
+    bytes.push(0);
+    let pool = lbp_core::PoolAccount::decode(&bytes).unwrap();
+    assert!(pool.closure_observed);
+    assert_eq!(pool.settlement_progress, progress);
+    assert_eq!(pool.remaining_inventory, 0);
+    assert_eq!(bytes[bytes.len() - 2], 1);
+    assert_eq!(borsh::to_vec(&pool).unwrap(), bytes);
+}
+
+#[test]
+fn weighted_pool_keeps_seed_in_recorded_collateral() {
+    let account = AccountId::new([5; 32]);
+    let mut bytes = borsh::to_vec(&(
+        (None::<u128>, None::<u64>, 0u128),
+        curve_core::BuyPolicy::Open,
+        curve_core::TradeControl::Running,
         curve_core::EarlyCloseControl::Disabled,
         lbp_core::EndingPolicy::Scheduled,
         factory_core::TradeMode::BuyOnly,
         (0u16, AccountId::default()),
-        Some(adapter),
-        launchpad_client::GraduationPolicy {
-            launch_bps: 2500,
-            collateral_bps: 7500,
-        },
         lbp_core::PoolMode::Weighted {
             token_weight_start: lbp_core::WEIGHT_TOTAL / 2 + 1,
             token_weight_end: lbp_core::WEIGHT_TOTAL / 2 - 1,
@@ -623,9 +603,7 @@ fn weighted_pool_binds_the_split_and_keeps_seed_in_recorded_collateral() {
     assert!(!pool.closure_observed);
     assert_eq!(&bytes[18..25], &[0, 0, 0, 1, 0, 0, 0]);
     assert_eq!(bytes[57], 1);
-    assert_eq!(pool.graduation_adapter, Some(adapter));
     assert_eq!(pool.recorded_collateral, 140);
-    assert_eq!(pool.graduation_policy.collateral_bps, 7500);
     assert_eq!(borsh::to_vec(&pool).unwrap(), bytes);
 }
 

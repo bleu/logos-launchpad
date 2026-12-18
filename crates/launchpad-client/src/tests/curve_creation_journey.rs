@@ -39,7 +39,7 @@ fn role_actor(state: &FactoryState) -> Actor {
 async fn sends_one_creation_then_accepts_only_a_matching_repeat() {
     let sale = sale();
     let factory = factory_program(sale);
-    let mut transport = FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     transport.deploy(factory.account_id, factory.image_id());
     transport.acknowledge(HASH, Some(TransactionReceipt::EXEMPT));
     let home = tempfile::tempdir().unwrap();
@@ -176,7 +176,7 @@ async fn incomplete_or_noncanonical_setup_cannot_be_replayed() {
     let sale = sale();
     let factory = factory_program(sale);
     for (stage, canonical) in [
-        (CreationStage::Minted, true),
+        (CreationStage::Depositing, true),
         (CreationStage::Active, true),
         (CreationStage::Active, false),
     ] {
@@ -188,7 +188,7 @@ async fn incomplete_or_noncanonical_setup_cannot_be_replayed() {
         if !canonical {
             pool.owner = AccountId::new([46; 32]);
         }
-        let mut transport = FixtureTransport::default();
+        let mut transport = super::fixtures::token_transport();
         transport.save(factory_actor(sale), borsh::to_vec(&state).unwrap());
         transport.save(
             Actor::new(state.pool_id, sale.curve_program_id),

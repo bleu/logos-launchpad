@@ -48,6 +48,8 @@ impl LbpCreateRequest {
         let invalid = || ClientError::FactoryPolicy(factory_core::Error::InvalidTerms);
         let (ending, start, end, sale, buy_policy, rate, recipient) = match self {
             Self::FixedPrice(inputs) => {
+                factory_core::required_deposit(inputs.sale_inventory, inputs.creator_allocation)
+                    .map_err(|_| invalid())?;
                 if inputs.price.collateral_units == 0
                     || inputs.price.token_units == 0
                     || inputs.ending_policy == EndingPolicy::Manual
@@ -66,6 +68,8 @@ impl LbpCreateRequest {
                 )
             }
             Self::Weighted(inputs) => {
+                factory_core::required_deposit(inputs.sale_inventory, inputs.creator_allocation)
+                    .map_err(|_| invalid())?;
                 if inputs.collateral_seed == 0
                     || !lbp_core::valid_weight_endpoints(
                         inputs.token_weight_start,
@@ -148,21 +152,17 @@ fn verify_lbp_creation(info: SaleInfo, request: &LbpCreateRequest) -> Result<Acc
     macro_rules! common_terms_match {
         ($sale:expr, $inputs:expr) => {{
             let terms = &$sale.terms;
-            terms.name == $inputs.name
+            terms.launch_token == $inputs.token_definition_id
                 && terms.uri == $inputs.uri
                 && terms.sale_inventory == $inputs.sale_inventory
-                && terms.graduation_reserve == $inputs.graduation_reserve
                 && terms.creator_allocation == $inputs.creator_allocation
                 && terms.buy_policy == $inputs.buy_policy
-                && terms.pause_policy == $inputs.pause_policy
                 && terms.early_close_policy == $inputs.early_close_policy
                 && terms.ending_policy == $inputs.ending_policy
                 && terms.trade_mode == $inputs.trade_mode
                 && terms.creator_fee_bps == $inputs.creator_fee_bps
                 && terms.creator_fee_recipient == $inputs.creator_fee_recipient
                 && terms.per_block_token_limit == $inputs.per_block_token_limit
-                && terms.graduation_hook == $inputs.graduation_hook
-                && terms.graduation_policy == $inputs.graduation_policy
                 && $sale.allocation_release == $inputs.allocation_release
         }};
     }
@@ -269,23 +269,31 @@ pub async fn submit_creator_handover(
     .await
 }
 
-/// Set the creator pause state on a funded factory sale.
+/// Pause or resume a funded sale with the current namespace emergency authority.
 pub async fn set_sale_paused(
     wallet: &PublicWriteWallet<impl WalletSequencerClient>,
     factory: &ProgramHandle,
     namespace: AccountId,
     launch_salt: [u8; 32],
-    creator: AccountId,
     paused: bool,
 ) -> Result<HashType> {
     let sale =
         load_funded_sale(wallet.client(), namespace, factory.account_id, launch_salt).await?;
+    let namespace_program = match &sale {
+        SavedFactorySale::Curve(sale, _) => sale.curve_program_id,
+        SavedFactorySale::Lbp(sale, _) => sale.namespace_program_id,
+    };
+    let config = crate::load_curve_config(namespace, wallet.client(), namespace_program).await?;
+    let signer = config.emergency.authority();
+    wallet
+        .get_account_initial_key(signer)
+        .ok_or(ClientError::PublicSigningKeyUnavailable(signer))?;
     let call = match sale {
         SavedFactorySale::Curve(sale, _) => {
-            crate::build_set_factory_paused_invocation(sale, creator, paused)
+            crate::build_set_factory_paused_invocation(sale, signer, paused)
         }
         SavedFactorySale::Lbp(sale, _) => {
-            crate::build_set_lbp_paused_invocation(sale, creator, paused)
+            crate::build_set_lbp_paused_invocation(sale, signer, paused)
         }
     };
     submit_public_invocation(wallet, factory, call).await
@@ -361,11 +369,6 @@ pub async fn withdraw_factory_proceeds(
                 .await
         }
         SavedFactorySale::Lbp(sale, state) => {
-            if state.graduation_hook.is_some() {
-                return Err(ClientError::FactoryPolicy(
-                    factory_core::Error::InvalidTerms,
-                ));
-            }
             if state.settlement_progress == lbp_core::SettlementProgress::ManualComplete {
                 validate_creator(wallet, state.creator_role_id, creator).await?;
                 return Ok(LifecycleReceipt::default());
@@ -534,11 +537,6 @@ impl<'a, C: WalletSequencerClient> FactorySession<'a, C> {
                 .state(sale)
                 .await?
                 .ok_or(ClientError::FactoryLaunchMissing)?;
-            if state.graduation_hook.is_some() {
-                return Err(ClientError::FactoryPolicy(
-                    factory_core::Error::InvalidTerms,
-                ));
-            }
             if state.settlement_stage.is_manual_settlement_complete() {
                 if receipt.transaction_hashes.is_empty() {
                     validate_creator(self.wallet, state.creator_role_id, creator).await?;
@@ -605,22 +603,17 @@ fn validate_completed_creation(
         return Err(ClientError::CreationIncomplete);
     }
     if !(state.buy_policy == request.buy_policy
-        && state.pause_policy == request.pause_policy
         && state.early_close_policy == request.early_close_policy
         && state.ending_policy == request.ending_policy
         && state.trade_mode == request.trade_mode
         && state.creator_fee_bps == request.creator_fee_bps
         && state.creator_fee_recipient == request.creator_fee_recipient
         && state.per_block_token_limit == request.per_block_token_limit
-        && state.graduation_hook == request.graduation_hook
         && state.sale_reserve == request.sale_reserve
-        && state.graduation_reserve == request.graduation_reserve
-        && state.graduation_policy == request.graduation_policy
         && state.creator_allocation == request.creator_allocation
         && state.virtual_token_reserve == request.virtual_token_reserve
         && state.virtual_collateral_reserve == request.virtual_collateral_reserve
         && state.end_timestamp == request.end_timestamp
-        && state.name == request.name
         && state.uri == request.uri)
     {
         return Err(ClientError::LaunchParametersMismatch);

@@ -75,11 +75,7 @@ fn scheduled_weighted_allocation_keeps_deadline_and_settlement_delegates_to_pool
     assert_eq!(
         borsh::from_slice::<lbp_core::Message>(&response.sync_messages.last().unwrap().message)
             .unwrap(),
-        lbp_core::Message::Settle {
-            route: factory_core::SettlementRoute::Manual,
-            creator: id(42),
-            adapter: None
-        }
+        lbp_core::Message::Settle { creator: id(42) }
     );
 }
 

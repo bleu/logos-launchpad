@@ -320,9 +320,7 @@ async fn lbp_buy_only_sales_reject_both_sell_forms() {
 async fn fixed_price_paused_and_frozen_sales_do_not_quote() {
     let mut node = custom_trade_fixture(
         false,
-        |launch| {
-            launch.pause_policy = launchpad_client::PausePolicy::AuthorityControlled;
-        },
+        |_| {},
         |pool| pool.trade_control = launchpad_client::TradeControl::Paused,
     );
     let (code, result) = price(&node, &["--collateral", "271"]).await;
@@ -793,6 +791,7 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
             factory_program_id: factory.program_account_id,
             lbp_program_id: launch.lbp_program_id,
             namespace_program_id: id(5),
+            token_definition: launch.token_definition_id,
             collateral_definition: launch.collateral_definition_id,
             launch_salt: launch.launch_salt,
         };

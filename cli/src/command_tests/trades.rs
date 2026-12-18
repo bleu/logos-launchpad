@@ -513,13 +513,8 @@ async fn sell_shows_both_fees_and_sends_the_explicit_net_floor() {
     assert!(preview.contains("Minimum receipt: 40 collateral (explicit limit)"));
     assert_eq!(transport.sent_count(), 1);
     let instruction = sent_instruction(&transport, hash).await;
-    let definition = factory_core::compute_definition_pda(
-        sale.namespace,
-        sale.factory_program_id,
-        sale.launch_salt,
-    );
     assert!(
-        matches!(instruction, curve_core::Message::SwapExactInput { amount_in: 100, min_amount_out: 40, token_in, .. } if token_in == definition)
+        matches!(instruction, curve_core::Message::SwapExactInput { amount_in: 100, min_amount_out: 40, token_in, .. } if token_in == sale.token_definition)
     );
 }
 

@@ -1,7 +1,7 @@
 use clap::Parser;
-use factory_core::{GraduationPolicy, TradeMode};
+use factory_core::TradeMode;
 use launchpad_client::{
-    BuyPolicy, EndingPolicy, PausePolicy, PoolProgram, PublicWriteWallet, TrustedDeployment,
+    BuyPolicy, EndingPolicy, PoolProgram, PublicWriteWallet, TrustedDeployment,
 };
 use lee_core::account::Actor;
 use serde_json::Value;
@@ -91,8 +91,13 @@ async fn sale_info_shows_saved_curve_terms_without_wallet_storage() {
     assert!(errors.is_empty());
     let view: Value = serde_json::from_slice(&output).unwrap();
     assert_eq!(view["engine"], "bonding-curve");
-    assert_eq!(view["setup_stage"], "minted");
+    assert_eq!(view["setup_stage"], "depositing");
     assert_eq!(view["terms"]["sale_inventory"], 800);
+    assert_eq!(view["terms"]["deposit"], 850);
+    assert_eq!(view["terms"]["total_supply"], 10_000);
+    assert_eq!(view["terms"]["mint_authority"], id(53).to_string());
+    assert_eq!(view["terms"]["current_total_supply"], 12_000);
+    assert_eq!(view["terms"]["current_mint_authority"], id(52).to_string());
     assert_eq!(view["terms"]["name"], "Fixture");
     assert_eq!(view["terms"]["uri"], "ipfs://fixture");
     assert_eq!(view["initial_virtual_collateral_reserve"], 100);
@@ -110,7 +115,7 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
     use factory_core::{CreatorAllocationRelease, FixedPrice, LbpCreationStage, LbpSetupMode};
     let (namespace, factory_program, lbp_program, collateral) = (id(1), id(2), id(3), id(4));
     let factory = factory_core::compute_factory_pda(namespace, factory_program, SALT);
-    let definition = factory_core::compute_definition_pda(namespace, factory_program, SALT);
+    let definition = id(51);
     let (format, ending, mode, price) = if weighted {
         (
             *b"LZWGLAUN",
@@ -140,16 +145,13 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
         (
             None::<u128>,
             BuyPolicy::Open,
-            PausePolicy::Disabled,
             curve_core::EarlyClosePolicy::Disabled,
             ending,
             TradeMode::BuyOnly,
             0_u16,
             lee::AccountId::default(),
-            None::<factory_core::GraduationHook>,
-            GraduationPolicy::default(),
             format,
-            10_u16,
+            11_u16,
         ),
         (
             factory_core::compute_creator_role_pda(namespace, factory_program, SALT),
@@ -167,9 +169,12 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
             id(5),
             lbp_program,
             800_u128,
-            0_u128,
             200_u128,
             1_000_u128,
+            10_000_u128,
+            Some(id(53)),
+        ),
+        (
             price,
             9_u64,
             Some(100_u64),
@@ -191,6 +196,7 @@ pub(super) fn lbp_state(weighted: bool) -> (Actor, factory_core::LbpLaunchState)
 fn lbp_transport(weighted: bool) -> FixtureTransport {
     let (actor, state) = lbp_state(weighted);
     let mut transport = FixtureTransport::default();
+    super::save_definition(&mut transport);
     transport.save(actor, borsh::to_vec(&state).unwrap());
     transport
 }
@@ -222,16 +228,16 @@ async fn sale_info_shows_the_exact_saved_fixed_price() {
 async fn sale_info_shows_funded_pool_observations_without_a_trading_estimate() {
     let (actor, mut state) = lbp_state(false);
     state.creation_stage = factory_core::LbpCreationStage::Complete;
-    state.pause_policy = PausePolicy::AuthorityControlled;
     state.early_close_policy = launchpad_client::EarlyClosePolicy::CreatorControlled;
     state.creator_fee_bps = 125;
     state.creator_fee_recipient = id(87);
     let mut pool = lbp_sale::funded_pool(actor, &state);
-    pool.trade_control.set_paused(true).unwrap();
+    pool.trade_control = launchpad_client::TradeControl::Paused;
     pool.early_close.exercise().unwrap();
     pool.closure_observed = true;
     pool.settlement_progress = lbp_core::SettlementProgress::ManualComplete;
     let mut transport = FixtureTransport::default();
+    super::save_definition(&mut transport);
     transport.save(actor, borsh::to_vec(&state).unwrap());
     transport.save(
         Actor::new(state.pool_id, state.lbp_program_id),

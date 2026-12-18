@@ -22,7 +22,6 @@ fn creation_events_separate_preparation_from_activation() {
             reserve1: 25,
             policies: EventPoliciesV1 {
                 ending: crate::EndingPolicy::Scheduled,
-                pause: crate::PausePolicy::Disabled,
                 creator_fee_bps: 0,
                 creator_fee_recipient: [0; 32],
             },

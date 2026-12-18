@@ -2,7 +2,7 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use serde::{Deserialize, Serialize};
 
-use crate::{GraduationPolicy, controls::PausePolicy, terms::EndingPolicy};
+use crate::terms::EndingPolicy;
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize)]
 pub struct SaleEventV1 {
@@ -55,7 +55,6 @@ pub enum EventSubjectV1 {
 )]
 pub struct EventPoliciesV1 {
     pub ending: EndingPolicy,
-    pub pause: PausePolicy,
     pub creator_fee_bps: u16,
     pub creator_fee_recipient: [u8; 32],
 }
@@ -77,9 +76,7 @@ pub enum SaleEventKindV1 {
         token_definition: [u8; 32],
         collateral_definition: [u8; 32],
         sale_inventory: u128,
-        graduation_reserve: u128,
         creator_allocation: u128,
-        graduation_policy: GraduationPolicy,
         collateral_seed: u128,
         start_timestamp: Option<u64>,
         end_timestamp: Option<u64>,
@@ -139,13 +136,6 @@ pub enum SaleEventKindV1 {
         route: Option<SettlementRouteV1>,
         effects: Vec<SettlementEffectV1>,
     },
-    /// The factory has accepted the configured adapter's authenticated callback.
-    Graduated {
-        adapter_program: [u8; 32],
-        adapter_custody: [u8; 32],
-        launch_tokens: u128,
-        collateral: u128,
-    },
     CreatorFeesCollected {
         definition: [u8; 32],
         recipient: [u8; 32],
@@ -193,7 +183,6 @@ pub enum SettlementStepV1 {
 )]
 pub enum SettlementRouteV1 {
     Manual,
-    Graduation,
 }
 
 #[derive(
@@ -220,9 +209,6 @@ pub enum PayoutPurposeV1 {
     Reserve,
     CreatorProceeds,
     CreatorLaunch,
-    AdapterLaunch,
-    AdapterCollateral,
-    GraduationReserve,
 }
 
 #[derive(

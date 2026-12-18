@@ -2,9 +2,8 @@
 
 pub use curve_core::{AllowlistPolicy, BuyPolicy, MembershipPath};
 pub use sale_policy::{
-    EarlyCloseControl, EarlyClosePolicy, EndingPolicy, GraduationPolicy, PausePolicy,
-    SettlementAmounts, SettlementPayouts, SettlementProgress, SettlementRoute, TradeControl,
-    TradeMode,
+    EarlyCloseControl, EarlyClosePolicy, EndingPolicy, SettlementAmounts, SettlementProgress,
+    TradeControl, TradeMode,
 };
 use sale_policy::{EndingDecision, EndingError, TimeBounds};
 
@@ -71,14 +70,11 @@ pub enum CreatorAllocationRelease {
 pub struct FixedPricePoolInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub creator_fee_bps: u16,
     pub creator_fee_recipient: AccountId,
-    pub graduation_adapter: Option<Actor>,
-    pub graduation_policy: GraduationPolicy,
     pub namespace: AccountId,
     pub namespace_program_id: AccountId,
     pub factory_program_id: AccountId,
@@ -105,14 +101,11 @@ pub struct FixedPricePoolInputs {
 pub struct WeightedPoolInputs {
     pub per_block_token_limit: Option<u128>,
     pub buy_policy: BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub creator_fee_bps: u16,
     pub creator_fee_recipient: AccountId,
-    pub graduation_adapter: Option<Actor>,
-    pub graduation_policy: GraduationPolicy,
     pub namespace: AccountId,
     pub namespace_program_id: AccountId,
     pub factory_program_id: AccountId,
@@ -199,9 +192,7 @@ pub enum Message {
         paused: bool,
     },
     Settle {
-        route: SettlementRoute,
         creator: AccountId,
-        adapter: Option<Actor>,
     },
     FinalizeSettlement {
         receipt_hash: [u8; 32],
@@ -256,8 +247,6 @@ pub struct PoolAccount {
     pub trade_mode: TradeMode,
     pub creator_fee_bps: u16,
     pub creator_fee_recipient: AccountId,
-    pub graduation_adapter: Option<Actor>,
-    pub graduation_policy: GraduationPolicy,
     pub mode: PoolMode,
     pub funded: bool,
     pub closure_observed: bool,
@@ -310,7 +299,6 @@ pub enum Error {
     MathAccuracy,
     PowerUnderflow,
     Underfunded,
-    PauseDisabled,
     TradeDirectionUnsupported,
     BlockAllocationExceeded,
     EarlyCloseDisabled,
@@ -356,9 +344,6 @@ impl PoolAccount {
             return Err(Error::InvalidState);
         }
         self.block_allocation.validate()?;
-        self.graduation_policy
-            .validate(self.graduation_adapter.is_some())
-            .map_err(|_| Error::InvalidState)?;
         sale_policy::CreatorFeeRate::new(self.creator_fee_bps).map_err(|_| Error::InvalidState)?;
         if self.creator_fee_recipient == AccountId::default()
             && (self.creator_fee_bps != 0 || self.accrued_creator_fees != 0)
@@ -674,10 +659,6 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             {
                 return Err(Error::InvalidTerms);
             }
-            inputs
-                .graduation_policy
-                .validate(inputs.graduation_adapter.is_some())
-                .map_err(|_| Error::InvalidTerms)?;
             sale_policy::CreatorFeeRate::new(inputs.creator_fee_bps)
                 .map_err(|_| Error::InvalidTerms)?;
             validate_policy_terms(
@@ -714,14 +695,12 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             let state = PoolAccount {
                 block_allocation: BlockAllocation::new(inputs.per_block_token_limit)?,
                 buy_policy: inputs.buy_policy,
-                trade_control: TradeControl::new(inputs.pause_policy),
+                trade_control: TradeControl::Running,
                 early_close: EarlyCloseControl::new(inputs.early_close_policy),
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
                 creator_fee_bps: inputs.creator_fee_bps,
                 creator_fee_recipient: inputs.creator_fee_recipient,
-                graduation_adapter: inputs.graduation_adapter,
-                graduation_policy: inputs.graduation_policy,
                 mode: PoolMode::FixedPrice,
                 funded: false,
                 closure_observed: false,
@@ -816,10 +795,6 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             {
                 return Err(Error::InvalidTerms);
             }
-            inputs
-                .graduation_policy
-                .validate(inputs.graduation_adapter.is_some())
-                .map_err(|_| Error::InvalidTerms)?;
             sale_policy::CreatorFeeRate::new(inputs.creator_fee_bps)
                 .map_err(|_| Error::InvalidTerms)?;
             validate_policy_terms(
@@ -856,14 +831,12 @@ pub fn handle(input: &ReceiveInput, factory_program_account: AccountId) -> Resul
             let state = PoolAccount {
                 block_allocation: BlockAllocation::new(inputs.per_block_token_limit)?,
                 buy_policy: inputs.buy_policy,
-                trade_control: TradeControl::new(inputs.pause_policy),
+                trade_control: TradeControl::Running,
                 early_close: EarlyCloseControl::new(inputs.early_close_policy),
                 ending_policy: inputs.ending_policy,
                 trade_mode: inputs.trade_mode,
                 creator_fee_bps: inputs.creator_fee_bps,
                 creator_fee_recipient: inputs.creator_fee_recipient,
-                graduation_adapter: inputs.graduation_adapter,
-                graduation_policy: inputs.graduation_policy,
                 mode: PoolMode::Weighted {
                     token_weight_start: inputs.token_weight_start,
                     token_weight_end: inputs.token_weight_end,

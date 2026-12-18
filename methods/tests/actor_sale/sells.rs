@@ -5,9 +5,7 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
     let mut env = fixed_factory_env_with_trade_mode(
         Some(200),
         factory_core::CreatorAllocationRelease::AfterSetup,
-        curve_core::PausePolicy::AuthorityControlled,
         lbp_core::EndingPolicy::Scheduled,
-        None,
         lbp_core::TradeMode::BuyAndSell,
     );
     let creator = env.creator();
@@ -138,7 +136,7 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
 #[test]
 fn signed_common_sells_weighted_seed_fee_surplus_isolation() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) =
-        weighted_factory_env_with_trade_mode(true, None, lbp_core::TradeMode::BuyAndSell);
+        weighted_factory_env_with_trade_mode(true, lbp_core::TradeMode::BuyAndSell);
     let creator = public_account_id(&key);
     let before = fixed_pool(&state, pool);
     state = state.with_public_accounts([token_holding(
@@ -276,9 +274,7 @@ fn signed_common_sells_selected_depletion_and_scheduled_refill() {
                 Some(200)
             },
             factory_core::CreatorAllocationRelease::AfterEnd,
-            curve_core::PausePolicy::Disabled,
             ending,
-            None,
             lbp_core::TradeMode::BuyAndSell,
         );
         let creator = env.creator();
@@ -441,7 +437,6 @@ fn signed_fixed_and_weighted_trades_accrue_both_fees_at_live_rates() {
                 let (state, factory, pool, launch, _, key, actors, salt) =
                     weighted_factory_env_with_creator_fee(
                         true,
-                        None,
                         lbp_core::TradeMode::BuyAndSell,
                         creator_bps,
                     );
@@ -452,9 +447,7 @@ fn signed_fixed_and_weighted_trades_accrue_both_fees_at_live_rates() {
                 let mut env = fixed_factory_env_with_creator_fee(
                     Some(200),
                     factory_core::CreatorAllocationRelease::AfterEnd,
-                    curve_core::PausePolicy::AuthorityControlled,
                     lbp_core::EndingPolicy::Scheduled,
-                    None,
                     lbp_core::TradeMode::BuyAndSell,
                     creator_bps,
                 );
@@ -675,20 +668,25 @@ fn signed_fixed_and_weighted_trades_accrue_both_fees_at_live_rates() {
             balance(&state, creator, COLLATERAL),
             before_payment - 20_000
         );
+        let emergency = emergency_key();
+        let emergency_authority = public_account_id(&emergency);
         for paused in [true, false] {
             let control = if weighted {
-                factory_core::Message::SetWeightedPaused { creator, paused }
+                factory_core::Message::SetWeightedPaused {
+                    emergency_authority,
+                    paused,
+                }
             } else {
-                factory_core::Message::SetPaused { creator, paused }
+                factory_core::Message::SetPaused {
+                    emergency_authority,
+                    paused,
+                }
             };
-            factory_execute_at(
+            pause_at(
                 &mut state,
                 factory,
-                &actors,
-                &key,
-                salt,
-                launch,
-                pool,
+                Actor::new(pool, LBP),
+                &emergency,
                 control,
                 now * 1_000,
             )
@@ -718,7 +716,7 @@ fn signed_fixed_and_weighted_trades_accrue_both_fees_at_live_rates() {
             end * 1_000,
         )
         .unwrap();
-        assert_lbp_settlement_events(&events, pool, &sale, creator, TREASURY, None);
+        assert_lbp_settlement_events(&events, pool, &sale, creator, TREASURY);
         assert_eq!(
             balance(&state, CREATOR_FEE_RECIPIENT, COLLATERAL),
             collected_creator_fee + 1_552
@@ -923,14 +921,7 @@ fn signed_curve_trades_keep_creator_fees_out_of_reserves_and_k() {
     .unwrap();
     assert_capped_buy(&events, CURVE, pool);
     for paused in [true, false] {
-        env.execute(
-            factory_core::Message::SetPaused {
-                creator: trader,
-                paused,
-            },
-            1_000,
-        )
-        .unwrap();
+        env.set_paused(paused, 1_000).unwrap();
     }
     let final_state = read(&env.state);
     assert_eq!(final_state.pool.creator_fee_bps, 777);

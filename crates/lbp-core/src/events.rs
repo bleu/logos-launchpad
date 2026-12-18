@@ -1,4 +1,4 @@
-use crate::{Error, PoolAccount, PoolMode, SettlementProgress};
+use crate::{Error, PoolAccount, PoolMode};
 use curve_core::events::{
     ClosureReasonV1, EventPoliciesV1, EventSubjectV1, EventTimeBoundsV1, PricingEngineV1,
     SaleEventKindV1, SaleEventV1, SettlementRouteV1,
@@ -27,7 +27,6 @@ impl PoolAccount {
     pub(super) fn event_policies(&self) -> EventPoliciesV1 {
         EventPoliciesV1 {
             ending: self.ending_policy,
-            pause: self.trade_control.policy(),
             creator_fee_bps: self.creator_fee_bps,
             creator_fee_recipient: *self.creator_fee_recipient.value(),
         }
@@ -104,47 +103,24 @@ pub(super) fn transferred(receiver: Actor, recipient: AccountId, amount: u128) -
     }
 }
 
-pub(super) fn settlement_route(progress: SettlementProgress) -> SettlementRouteV1 {
-    match progress {
-        SettlementProgress::Graduated => SettlementRouteV1::Graduation,
-        _ => SettlementRouteV1::Manual,
-    }
-}
-
 pub(super) fn custody_events(
     mut response: lee_core::program::Response,
     state: &PoolAccount,
     receiver: Actor,
     creator: AccountId,
-    adapter: Option<Actor>,
     plan: &crate::lbp_settlement::CustodyPlan,
 ) -> lee_core::program::Response {
     use curve_core::events::{PayoutPurposeV1, SettlementEffectV1, SettlementStepV1};
-    let route = Some(settlement_route(plan.progress));
-    for (amount, definition, recipient, purpose) in [
+    for (amount, definition, purpose) in [
         (
-            plan.payouts.creator.launch_tokens,
+            plan.eligible.launch_tokens,
             state.token_definition_id,
-            creator,
             PayoutPurposeV1::CreatorLaunch,
         ),
         (
-            plan.payouts.creator.collateral,
+            plan.eligible.collateral,
             state.collateral_definition_id,
-            creator,
             PayoutPurposeV1::CreatorProceeds,
-        ),
-        (
-            plan.payouts.adapter.launch_tokens,
-            state.token_definition_id,
-            adapter.map_or(creator, |a| a.account_id),
-            PayoutPurposeV1::AdapterLaunch,
-        ),
-        (
-            plan.payouts.adapter.collateral,
-            state.collateral_definition_id,
-            adapter.map_or(creator, |a| a.account_id),
-            PayoutPurposeV1::AdapterCollateral,
         ),
     ] {
         if amount != 0 {
@@ -152,13 +128,13 @@ pub(super) fn custody_events(
                 receiver,
                 SaleEventKindV1::Settlement {
                     step: SettlementStepV1::Payout,
-                    route,
+                    route: Some(SettlementRouteV1::Manual),
                     effects: vec![SettlementEffectV1::Payout {
                         definition: *definition.value(),
-                        recipient: *recipient.value(),
+                        recipient: *creator.value(),
                         purpose,
                         liability_discharged: amount,
-                        tokens_transferred: transferred(receiver, recipient, amount),
+                        tokens_transferred: transferred(receiver, creator, amount),
                     }],
                 },
             ));

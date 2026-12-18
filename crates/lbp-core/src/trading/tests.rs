@@ -44,8 +44,6 @@ fn fixture() -> (PoolAccount, Config) {
         trade_mode: crate::TradeMode::BuyOnly,
         creator_fee_bps: 0,
         creator_fee_recipient: id(61),
-        graduation_adapter: None,
-        graduation_policy: sale_policy::GraduationPolicy::default(),
         mode: PoolMode::FixedPrice,
         funded: true,
         closure_observed: false,
@@ -152,7 +150,7 @@ fn saved_trade_and_settlement_replies_reject_malformed_policies_before_effects()
     let (base, _) = fixture();
     for weighted in [false, true] {
         let mut state = base.clone();
-        state.trade_control = crate::TradeControl::Unrestricted;
+        state.trade_control = crate::TradeControl::Running;
         if weighted {
             state.mode = PoolMode::Weighted {
                 token_weight_start: crate::WEIGHT_TOTAL / 2,
@@ -264,25 +262,19 @@ fn saved_trade_and_settlement_replies_reject_malformed_policies_before_effects()
 
 #[test]
 fn shared_manual_completion_errors_map_to_invalid_state() {
-    let (state, _) = fixture();
+    let (mut completed, _) = fixture();
     let receiver = Actor::new(AccountId::new([9; 32]), AccountId::new([8; 32]));
-    for progress in [
-        crate::SettlementProgress::ManualComplete,
-        crate::SettlementProgress::Graduated,
-    ] {
-        let mut completed = state.clone();
-        completed.settlement_progress = progress;
-        assert_eq!(
-            settlement_payout(
-                completed,
-                receiver,
-                AccountId::new([50; 32]),
-                AccountId::new([43; 32]),
-                [0, 800, 0],
-                Some(200)
-            )
-            .err(),
-            Some(Error::InvalidState)
-        );
-    }
+    completed.settlement_progress = crate::SettlementProgress::ManualComplete;
+    assert_eq!(
+        settlement_payout(
+            completed,
+            receiver,
+            AccountId::new([50; 32]),
+            AccountId::new([43; 32]),
+            [0, 800, 0],
+            Some(200)
+        )
+        .err(),
+        Some(Error::InvalidState)
+    );
 }

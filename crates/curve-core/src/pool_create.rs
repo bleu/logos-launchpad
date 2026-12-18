@@ -27,7 +27,6 @@ pub fn begin(
 ) -> Result<Response, Error> {
     let Message::CreatePool {
         ref buy_policy,
-        pause_policy,
         early_close_policy,
         ending_policy,
         creator_fee_bps,
@@ -92,7 +91,7 @@ pub fn begin(
     .map_err(|_| Error::InvalidPool)?;
     let state = PoolAccount {
         buy_policy: buy_policy.clone(),
-        trade_control: crate::TradeControl::new(pause_policy),
+        trade_control: crate::TradeControl::Running,
         early_close: crate::EarlyCloseControl::new(early_close_policy),
         allowed_input_token: side(allowed_input_token)?,
         funded: false,
@@ -176,7 +175,6 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
         return Ok(response);
     }
     let Message::CreatePool {
-        pause_policy,
         early_close_policy,
         ending_policy,
         creator_fee_bps,
@@ -189,7 +187,7 @@ pub(crate) fn finish(mut pending: Pending, receiver: Actor) -> Result<Response, 
     else {
         return Err(Error::InvalidMessage);
     };
-    if pending.state.trade_control.policy() != pause_policy
+    if pending.state.trade_control != crate::TradeControl::Running
         || pending.state.early_close != crate::EarlyCloseControl::new(early_close_policy)
         || pending.state.pool.ending_policy != ending_policy
         || pending.state.pool.creator_fee_bps != creator_fee_bps

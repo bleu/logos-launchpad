@@ -367,18 +367,19 @@ fn weighted_sells_keep_mode_pause_time_freeze_and_selected_depletion_checks() {
         amount_in: 1000,
         min_amount_out: 0,
     };
-    for message in [
+    let sells = [
         message.clone(),
         Message::SellWeightedExactOutput {
             amount_out: 1,
             max_amount_in: 1000,
         },
-    ] {
+    ];
+    for sell in &sells {
         assert_eq!(
             operation(
                 &input,
                 &state,
-                message,
+                sell.clone(),
                 config(0, id(43), false),
                 [100, 1_000_000, 1000],
             )
@@ -419,19 +420,21 @@ fn weighted_sells_keep_mode_pause_time_freeze_and_selected_depletion_checks() {
         .err(),
         Some(Error::Frozen)
     );
-    state.trade_control = lbp_core::TradeControl::Paused;
-    assert_eq!(
-        operation(
-            &input,
-            &state,
-            message.clone(),
-            config(0, id(43), false),
-            [1_000_000, 1_000_000, 1000]
-        )
-        .err(),
-        Some(Error::Paused)
-    );
-    state.trade_control = lbp_core::TradeControl::Unrestricted;
+    let mut paused = state.clone();
+    paused.trade_control = lbp_core::TradeControl::Paused;
+    for sell in sells {
+        assert_eq!(
+            operation(
+                &input,
+                &paused,
+                sell,
+                config(0, id(43), false),
+                [1_000_000, 1_000_000, 1000]
+            )
+            .err(),
+            Some(Error::Paused)
+        );
+    }
     state.ending_policy = lbp_core::EndingPolicy::Either;
     state.remaining_inventory = 0;
     assert_eq!(quote_trade(&state, request, 0, 1500), Err(Error::Closed));

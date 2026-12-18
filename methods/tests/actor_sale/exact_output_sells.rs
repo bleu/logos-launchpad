@@ -10,9 +10,7 @@ fn signed_exact_output_sell_fixed_price_pays_exact_collateral() {
     let mut env = fixed_factory_env_with_creator_fee(
         Some(200),
         factory_core::CreatorAllocationRelease::AfterEnd,
-        curve_core::PausePolicy::AuthorityControlled,
         lbp_core::EndingPolicy::Scheduled,
-        None,
         lbp_core::TradeMode::BuyAndSell,
         CREATOR_FEE_BPS,
     );
@@ -111,7 +109,6 @@ fn signed_exact_output_sell_curve_pays_exact_collateral() {
 fn signed_exact_output_sell_weighted_keeps_pricing_time_and_inclusion_window_separate() {
     let (before, _, pool, launch, _, key, _, _) = weighted_factory_env_with_creator_fee(
         true,
-        None,
         lbp_core::TradeMode::BuyAndSell,
         CREATOR_FEE_BPS,
     );

@@ -10,7 +10,7 @@ Require `vault >= recorded collateral + accrued fees`. Collection reduces vault 
 
 Under `BuyAndSell`, checked reverse quotes cap gross sell output at recorded buyer proceeds above the saved seed. This gross budget excludes seed, both fees and surplus. Debit pricing and recorded collateral by `gross_output`. Apply [trade limits](0017-quotes-and-slippage.md).
 
-Settlement pays recorded collateral, including seed, once under the selected [route](0020-settlement-and-graduation.md). Pricing collateral grants no separate payout right. [ADR 0033](0033-fixed-price-lbp-recorded-collateral.md) defines the distinct fixed-price accounting boundary.
+[Manual settlement](0020-settlement-and-graduation.md) pays recorded collateral, including the seed, once to the current creator. Pricing collateral grants no separate payout right. [ADR 0033](0033-fixed-price-lbp-recorded-collateral.md) defines the distinct fixed-price accounting boundary.
 
 ## Reason and limits
 

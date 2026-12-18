@@ -32,7 +32,6 @@ impl PoolAccount {
     pub(crate) fn event_policies(&self) -> EventPoliciesV1 {
         EventPoliciesV1 {
             ending: self.pool.ending_policy,
-            pause: self.trade_control.policy(),
             creator_fee_bps: self.pool.creator_fee_bps,
             creator_fee_recipient: *self.creator_fee_recipient.value(),
         }

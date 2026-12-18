@@ -1,13 +1,15 @@
 use super::{
-    admin_call, create_controls_sale, emergency_key, fresh_sale, namespace_config, sale_with_pause,
-    saved_pool,
+    admin_call, create_controls_sale, emergency_key, fresh_sale, namespace_config, saved_pool,
 };
 use crate::fixture::{
-    AUTHORITY, CURVE, FACTORY, FactoryFixture, TREASURY, balance, curve_call, curve_call_at,
-    declare, execute, execute_at, execute_invocation, factory_fixture, holding, holding_account,
-    id, key, rejected_without_changes, signed_role_call,
+    CURVE, FACTORY, FactoryFixture, TREASURY, balance, curve_call, curve_call_at, declare, execute,
+    execute_at, execute_invocation, factory_fixture, holding, holding_account, id, key,
+    rejected_without_changes, signed_role_call,
 };
-use launchpad_client::{build_close_factory_sale_invocation, build_collect_fees_invocation};
+use launchpad_client::{
+    build_close_factory_sale_invocation, build_collect_fees_invocation,
+    build_set_factory_paused_invocation,
+};
 use lee::{Actor, V03State, test_utils::TestSigner};
 
 fn trade(
@@ -600,26 +602,25 @@ fn set_sale_paused(
     signer: &TestSigner,
     paused: bool,
 ) -> Result<(), lee::error::LeeError> {
-    fixture.call(
-        signer,
-        factory_core::Message::SetPaused {
-            creator: id(signer),
-            paused,
-        },
+    let call = build_set_factory_paused_invocation(fixture.sale(), id(signer), paused);
+    execute_invocation(
+        &mut fixture.state,
+        &call,
+        &[signer],
+        fixture.inclusion_timestamp_ms,
     )
 }
 
 #[test]
 #[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
-fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settlement() {
-    let mut fixture = sale_with_pause(1, Some(301), curve_core::PausePolicy::AuthorityControlled);
+fn curve_pause_uses_current_emergency_authority_blocks_all_swaps_and_preserves_frozen_settlement() {
+    let mut fixture = fresh_sale(1, Some(301));
     let collateral = fixture.collateral;
     let creator = key(48);
     let successor = key(49);
-    fixture.actors.extend([
-        Actor::new(id(&emergency_key()), AUTHORITY),
-        Actor::new(id(&emergency_key()), FACTORY),
-    ]);
+    let emergency = emergency_key();
+    let next_emergency = key(53);
+    fixture.actors.push(Actor::new(id(&next_emergency), CURVE));
     admin_call(
         &mut fixture.state,
         &fixture.actors,
@@ -643,7 +644,7 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
     .unwrap();
     fixture.handoff_creator(&creator, &successor);
     for paused in [false, true, true] {
-        for signer in [&creator, &key(47), &emergency_key()] {
+        for signer in [&creator, &successor, &key(47)] {
             let before = fixture.state.clone();
             let result = set_sale_paused(&mut fixture, signer, paused);
             assert!(
@@ -658,14 +659,14 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
                 execute(
                     state,
                     Actor::new(fixture.pool, CURVE),
-                    declare(&fixture.actors, &[Actor::new(id(&successor), CURVE)]),
+                    declare(&fixture.actors, &[Actor::new(id(&emergency), CURVE)]),
                     curve_core::Message::SetPaused { paused },
-                    &[&successor],
+                    &[&emergency],
                 )
             },
             "Unauthorized",
         );
-        set_sale_paused(&mut fixture, &successor, paused).unwrap();
+        set_sale_paused(&mut fixture, &emergency, paused).unwrap();
     }
     assert_eq!(
         saved_pool(&fixture).trade_control,
@@ -701,14 +702,34 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
     admin_call(
         &mut fixture.state,
         &fixture.actors,
-        &emergency_key(),
+        &emergency,
         curve_core::Message::SetFrozen {
             namespace: fixture.namespace,
             frozen: true,
         },
     )
     .unwrap();
-    set_sale_paused(&mut fixture, &successor, false).unwrap();
+    admin_call(
+        &mut fixture.state,
+        &fixture.actors,
+        &emergency,
+        curve_core::Message::TransferEmergencyAuthority {
+            namespace: fixture.namespace,
+            new_authority: id(&next_emergency),
+        },
+    )
+    .unwrap();
+    for paused in [true, false] {
+        let stale = build_set_factory_paused_invocation(fixture.sale(), id(&emergency), paused);
+        let now = fixture.inclusion_timestamp_ms;
+        rejected_without_changes(
+            &mut fixture.state,
+            |state| execute_invocation(state, &stale, &[&emergency], now),
+            "Unauthorized",
+        );
+    }
+    set_sale_paused(&mut fixture, &next_emergency, false).unwrap();
+    assert!(!saved_pool(&fixture).trade_control.is_paused());
     assert!(
         namespace_config(&fixture.state, fixture.namespace)
             .emergency
@@ -732,10 +753,10 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
         },
         "Frozen",
     );
-    set_sale_paused(&mut fixture, &successor, true).unwrap();
+    set_sale_paused(&mut fixture, &next_emergency, true).unwrap();
     fixture.inclusion_timestamp_ms = 301_000;
     let before = fixture.state.clone();
-    let result = set_sale_paused(&mut fixture, &successor, false);
+    let result = set_sale_paused(&mut fixture, &next_emergency, false);
     assert!(
         matches!(result, Err(lee::error::LeeError::OutOfValidityWindow)),
         "{result:?}"
@@ -763,37 +784,18 @@ fn curve_pause_uses_current_creator_blocks_all_swaps_and_preserves_frozen_settle
     assert_eq!(balance(&fixture.state, fixture.pool, collateral), 0);
     assert_eq!(balance(&fixture.state, fixture.factory, collateral), 0);
     assert_eq!(balance(&fixture.state, id(&successor), collateral), 990);
+    let resume = build_set_factory_paused_invocation(fixture.sale(), id(&next_emergency), false);
     rejected_without_changes(
         &mut fixture.state,
-        |state| {
-            execute_at(
-                state,
-                Actor::new(fixture.factory, FACTORY),
-                declare(&fixture.actors, &[Actor::new(id(&successor), AUTHORITY)]),
-                factory_core::Message::SetPaused {
-                    creator: id(&successor),
-                    paused: false,
-                },
-                &[&successor],
-                301_000,
-            )
-        },
+        |state| execute_invocation(state, &resume, &[&next_emergency], 301_000),
         "Closed",
     );
 }
 
 #[test]
 #[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
-fn disabled_curve_pause_and_depleted_sale_controls_reject_without_changes() {
-    let mut disabled = fresh_sale(1, None);
-    let before = disabled.state.clone();
-    let result = set_sale_paused(&mut disabled, &key(48), true);
-    assert!(
-        matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("PauseDisabled")),
-        "{result:?}"
-    );
-    assert!(disabled.state == before);
-    let mut depleted = sale_with_pause(1, None, curve_core::PausePolicy::AuthorityControlled);
+fn depleted_curve_rejects_pause_and_resume_without_changes() {
+    let mut depleted = fresh_sale(1, None);
     let collateral = depleted.collateral;
     trade(
         &mut depleted,
@@ -808,7 +810,7 @@ fn disabled_curve_pause_and_depleted_sale_controls_reject_without_changes() {
     .unwrap();
     for paused in [false, true] {
         let before = depleted.state.clone();
-        let result = set_sale_paused(&mut depleted, &key(48), paused);
+        let result = set_sale_paused(&mut depleted, &emergency_key(), paused);
         assert!(
             matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(reason)) if reason.contains("Closed")),
             "{result:?}"
@@ -820,7 +822,7 @@ fn disabled_curve_pause_and_depleted_sale_controls_reject_without_changes() {
 #[test]
 #[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn curve_early_close_requires_the_current_creator_and_factory_relay() {
-    use curve_core::{EarlyClosePolicy, Message, PausePolicy};
+    use curve_core::{EarlyClosePolicy, Message};
     use lez_compat_core::authority::Message as RoleMessage;
 
     let mut fixture = factory_fixture();
@@ -828,7 +830,6 @@ fn curve_early_close_requires_the_current_creator_and_factory_relay() {
         &mut fixture,
         1,
         Some(301),
-        PausePolicy::AuthorityControlled,
         EarlyClosePolicy::CreatorControlled,
     );
     assert_eq!(
@@ -868,7 +869,7 @@ fn curve_early_close_requires_the_current_creator_and_factory_relay() {
         },
     )
     .unwrap();
-    set_sale_paused(&mut fixture, &successor, true).unwrap();
+    set_sale_paused(&mut fixture, &emergency_key(), true).unwrap();
 
     let stale = build_close_factory_sale_invocation(sale, id(&creator));
     rejected_without_changes(

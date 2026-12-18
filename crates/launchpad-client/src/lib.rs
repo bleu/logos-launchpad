@@ -6,7 +6,6 @@ mod curve;
 mod curve_trade;
 mod error;
 mod fee_collection;
-mod graduation;
 mod invocation;
 mod lbp;
 mod lifecycle;
@@ -15,6 +14,7 @@ mod namespace_builders;
 mod private_attempt;
 mod quotes;
 mod sale_info;
+mod token_creation;
 mod trade;
 mod types;
 mod wallet_ops;
@@ -24,7 +24,6 @@ mod write_transport;
 mod tests;
 
 pub mod allowlist;
-pub mod distribution;
 
 pub use curve::{
     CreateSaleRequest, build_buy_invocation, build_buy_with_collateral_invocation,
@@ -34,14 +33,12 @@ pub use curve::{
     curve_buy_policy, load_curve_config, load_factory_pool, load_factory_state,
 };
 pub use curve_core::token_custody::{ATA_PROGRAM_ACCOUNT_ID, TOKEN_PROGRAM_ACCOUNT_ID};
-pub use curve_core::{
-    AllowlistPolicy, BuyPolicy, EndingPolicy, MembershipPath, PausePolicy, TradeControl,
-};
+pub use curve_core::{AllowlistPolicy, BuyPolicy, EndingPolicy, MembershipPath, TradeControl};
 pub use error::{ClientError, Result};
 pub use factory_core::{
     CreationStage, CreatorAllocationRelease, EarlyClosePolicy, FixedPrice, FixedPriceInputs,
-    GraduationHook, GraduationPolicy, LbpCreationStage, MAX_FEE_COLLECTION_SALES, SaleStart,
-    SettlementPayouts, SettlementStage, TradeMode, WeightedInputs,
+    LbpCreationStage, MAX_FEE_COLLECTION_SALES, SaleStart, SettlementStage, TradeMode,
+    WeightedInputs,
 };
 pub use fee_collection::{FeeCollectionReceipt, collect_fees};
 pub use lbp_core::{
@@ -49,10 +46,6 @@ pub use lbp_core::{
     TradeQuote as LbpTradeQuote,
 };
 
-pub use graduation::{
-    GraduationReceipt, GraduationRequest, GraduationStage, GraduationTarget,
-    build_graduation_invocation, graduate,
-};
 pub use invocation::{
     PublicInvocation, build_accept_role_invocation, build_nominate_role_invocation,
 };
@@ -88,6 +81,9 @@ pub use sale_info::{
     CurvePoolObservation, CurveSaleInfo, FixedPriceSaleInfo, LbpPoolObservation, LbpSaleInfo,
     PoolProgram, SaleInfo, SaleSelection, SavedSaleTerms, TrustedDeployment, WeightedSaleInfo,
     load_sale_info, load_sale_info_by_pool,
+};
+pub use token_creation::{
+    TokenCreationReceipt, build_create_token_invocation, create_token, token_definition_id,
 };
 pub use trade::{
     PreparedTrade, Trade, TradeAmounts, TradeBound, TradeClient, TradeLimit, TradeParticipant,

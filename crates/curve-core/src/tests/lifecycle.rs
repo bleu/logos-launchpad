@@ -433,7 +433,6 @@ fn saved_open_depletion_uses_selected_custody_reserve_and_blocks_controls() {
         let mut state = pool_state();
         state.pool.ending_policy = crate::EndingPolicy::Either;
         state.pool.close_on_depletion = Some(side);
-        state.trade_control = crate::TradeControl::Running;
         match side {
             pool::TokenSide::Token0 => state.pool.real_reserve0 = 0,
             pool::TokenSide::Token1 => state.pool.real_reserve1 = 0,

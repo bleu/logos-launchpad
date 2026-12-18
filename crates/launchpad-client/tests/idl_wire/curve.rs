@@ -105,7 +105,6 @@ fn curve_pool_creation_keeps_required_factory_seed_and_sale_terms_on_wire() {
     assert_wire(
         curve_core::Message::CreatePool {
             buy_policy: curve_core::BuyPolicy::Open,
-            pause_policy: curve_core::PausePolicy::Disabled,
             early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
             ending_policy: curve_core::EndingPolicy::Either,
             creator_fee_bps: 0x0102,
@@ -124,7 +123,7 @@ fn curve_pool_creation_keeps_required_factory_seed_and_sale_terms_on_wire() {
             factory_seed: [9; 32],
         },
         concat!(
-            "07000001030201",
+            "070001030201",
             "1111111111111111111111111111111111111111111111111111111111111111",
             "01e8030000000000000000000000000000",
             "0101010101010101010101010101010101010101010101010101010101010101",
@@ -145,7 +144,6 @@ fn curve_pool_creation_keeps_required_factory_seed_and_sale_terms_on_wire() {
         json!({
             "tag":7,"name":"CreatePool","fields":[
                 {"name":"buy_policy","type":"BuyPolicy"},
-                {"name":"pause_policy","type":"PausePolicy"},
                 {"name":"early_close_policy","type":"EarlyClosePolicy"},
                 {"name":"ending_policy","type":"EndingPolicy"},
                 {"name":"creator_fee_bps","type":"u16"},
@@ -195,29 +193,21 @@ fn saved_curve_pool_requires_the_factory_program_and_seed() {
 }
 
 #[test]
-fn factory_creation_keeps_creator_namespace_and_saved_hook_terms_on_wire() {
+fn factory_creation_keeps_creator_namespace_and_allocation_on_wire() {
     assert_wire(
         factory_core::Message::CreateFactoryPool {
             buy_policy: curve_core::BuyPolicy::Open,
-            pause_policy: curve_core::PausePolicy::Disabled,
             early_close_policy: curve_core::EarlyClosePolicy::CreatorControlled,
             ending_policy: curve_core::EndingPolicy::Either,
             trade_mode: 1,
             creator_fee_bps: 0x0102,
             creator_fee_recipient: AccountId::new([17; 32]),
             per_block_token_limit: None,
-            graduation_hook_program_id: Some(AccountId::new([1; 32])),
-            graduation_hook_configuration: vec![2, 3],
             namespace: AccountId::new([4; 32]),
             launch_salt: [5; 32],
-            name: "N".into(),
+            token_definition_id: AccountId::new([16; 32]),
             uri: "U".into(),
-            graduation_reserve: 0,
             sale_reserve: 6,
-            graduation_policy: launchpad_client::GraduationPolicy {
-                launch_bps: 2500,
-                collateral_bps: 7500,
-            },
             creator_allocation: 8,
             virtual_token_reserve: 9,
             virtual_collateral_reserve: 10,
@@ -228,18 +218,14 @@ fn factory_creation_keeps_creator_namespace_and_saved_hook_terms_on_wire() {
             now: 15,
         },
         concat!(
-            "0000000103010201",
+            "00000103010201",
             "1111111111111111111111111111111111111111111111111111111111111111",
-            "0001",
-            "0101010101010101010101010101010101010101010101010101010101010101",
-            "020000000203",
+            "00",
             "0404040404040404040404040404040404040404040404040404040404040404",
             "0505050505050505050505050505050505050505050505050505050505050505",
-            "010000004e",
+            "1010101010101010101010101010101010101010101010101010101010101010",
             "0100000055",
             "06000000000000000000000000000000",
-            "00000000000000000000000000000000",
-            "c4094c1d",
             "08000000000000000000000000000000",
             "09000000000000000000000000000000",
             "0a000000000000000000000000000000",
@@ -255,18 +241,15 @@ fn factory_creation_keeps_creator_namespace_and_saved_hook_terms_on_wire() {
         json!({
             "tag":0,"name":"CreateFactoryPool","fields":[
                 {"name":"buy_policy","type":"BuyPolicy"},
-                {"name":"pause_policy","type":"PausePolicy"},
                 {"name":"early_close_policy","type":"EarlyClosePolicy"},
                 {"name":"ending_policy","type":"EndingPolicy"},
                 {"name":"trade_mode","type":"u8"},
                 {"name":"creator_fee_bps","type":"u16"},
                 {"name":"creator_fee_recipient","type":"AccountId"},
                 {"name":"per_block_token_limit","type":"Option<u128>"},
-                {"name":"graduation_hook_program_id","type":"Option<AccountId>"},
-                {"name":"graduation_hook_configuration","type":"Vec<u8>"},
                 {"name":"namespace","type":"AccountId"},{"name":"launch_salt","type":"[u8;32]"},
-                {"name":"name","type":"String"},{"name":"uri","type":"String"},
-                {"name":"sale_reserve","type":"u128"},{"name":"graduation_reserve","type":"u128"},{"name":"graduation_policy","type":"GraduationPolicy"},
+                {"name":"token_definition_id","type":"AccountId"},{"name":"uri","type":"String"},
+                {"name":"sale_reserve","type":"u128"},
                 {"name":"creator_allocation","type":"u128"},{"name":"virtual_token_reserve","type":"u128"},
                 {"name":"virtual_collateral_reserve","type":"u128"},{"name":"end_timestamp","type":"Option<u64>"},
                 {"name":"curve_program_id","type":"AccountId"},{"name":"collateral_definition_id","type":"AccountId"},
@@ -323,7 +306,7 @@ fn factory_resume_keeps_creator_stage_and_clock_lower_bound_on_wire() {
         now: 0,
     };
     let expected = hex::decode(concat!(
-        "0602",
+        "0502",
         "0505050505050505050505050505050505050505050505050505050505050505",
         "0000000000000000"
     ))
@@ -336,7 +319,7 @@ fn factory_resume_keeps_creator_stage_and_clock_lower_bound_on_wire() {
     assert_eq!(
         variant("factory", "Message", "ContinueFixedPriceCreation"),
         json!({
-            "tag":6,"name":"ContinueFixedPriceCreation","fields":[
+            "tag":5,"name":"ContinueFixedPriceCreation","fields":[
                 {"name":"expected_stage","type":"LbpCreationStage"},
                 {"name":"creator","type":"AccountId"},{"name":"now","type":"u64"}
             ]

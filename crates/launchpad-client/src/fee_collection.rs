@@ -120,6 +120,7 @@ async fn load_collection_pool(
             factory_program_id: actor.program_account_id,
             lbp_program_id: launch.lbp_program_id,
             launch_salt: launch.launch_salt,
+            token_definition: launch.token_definition_id,
             collateral_definition: launch.collateral_definition_id,
         };
         if actor.account_id
@@ -131,7 +132,7 @@ async fn load_collection_pool(
         if launch.creation_stage != LbpCreationStage::Complete {
             return Err(ClientError::PoolFundingPending);
         }
-        let pool = load_lbp_pool(client, sale, &launch, actor.account_id).await?;
+        let pool = load_lbp_pool(client, sale, &launch).await?;
         if !pool.funded {
             return Err(ClientError::PoolFundingPending);
         }
@@ -154,6 +155,7 @@ async fn load_collection_pool(
         factory_program_id: actor.program_account_id,
         curve_program_id: launch.curve_program_id,
         launch_salt: launch.launch_salt,
+        token_definition: launch.token_definition_id,
         collateral_definition: launch.collateral_definition_id,
     };
     let pool_actor = Actor::new(launch.pool_id, launch.curve_program_id);

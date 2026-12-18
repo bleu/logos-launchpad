@@ -306,15 +306,9 @@ fn fixed_sells_reject_unavailable_budget_limits_and_invalid_lifecycle() {
         quote_trade(&state, request, 10_000, 100),
         Err(Error::InvalidFee)
     );
-    for progress in [
-        lbp_core::SettlementProgress::ManualStarted,
-        lbp_core::SettlementProgress::ManualComplete,
-        lbp_core::SettlementProgress::Graduated,
-    ] {
-        let mut completed = state.clone();
-        completed.settlement_progress = progress;
-        assert_eq!(quote_trade(&completed, request, 0, 100), Err(Error::Closed));
-    }
+    let mut completed = state.clone();
+    completed.settlement_progress = lbp_core::SettlementProgress::ManualComplete;
+    assert_eq!(quote_trade(&completed, request, 0, 100), Err(Error::Closed));
     state.trade_control = lbp_core::TradeControl::Paused;
     assert_eq!(quote_trade(&state, request, 0, 100), Err(Error::Paused));
 }
@@ -558,7 +552,6 @@ fn fixed_live_namespace_rate_caps_the_creator_fee_on_buys_and_sells() {
         token_units: 1,
     };
     state.recorded_collateral = 10_000;
-    state.trade_control = lbp_core::TradeControl::Running;
     for (namespace_bps, effective_bps) in [(4000, 5999), (5000, 4999), (9999, 0)] {
         for request in [
             QuoteRequest::SellExactInput {

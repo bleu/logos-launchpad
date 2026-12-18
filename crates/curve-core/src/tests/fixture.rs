@@ -77,7 +77,6 @@ pub(super) fn namespace() -> ActorState {
 pub(super) fn create_message() -> Message {
     Message::CreatePool {
         buy_policy: crate::BuyPolicy::Open,
-        pause_policy: crate::PausePolicy::Disabled,
         early_close_policy: crate::EarlyClosePolicy::default(),
         ending_policy: crate::EndingPolicy::Scheduled,
         creator_fee_bps: 0,
@@ -123,7 +122,7 @@ pub(super) fn reply_to(
 pub(super) fn pool_state() -> PoolAccount {
     PoolAccount {
         buy_policy: crate::BuyPolicy::Open,
-        trade_control: crate::TradeControl::new(crate::PausePolicy::Disabled),
+        trade_control: crate::TradeControl::Running,
         early_close: crate::EarlyCloseControl::Disabled,
         allowed_input_token: None,
         funded: true,

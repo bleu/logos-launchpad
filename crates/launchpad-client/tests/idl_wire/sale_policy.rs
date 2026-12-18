@@ -61,10 +61,10 @@ fn shared_pause_controls_keep_separate_messages_and_weighted_aliases() {
         );
         assert_wire(
             factory_core::Message::SetPaused {
-                creator: AccountId::new([5; 32]),
+                emergency_authority: AccountId::new([5; 32]),
                 paused,
             },
-            &format!("0d{}{suffix}", "05".repeat(32)),
+            &format!("0c{}{suffix}", "05".repeat(32)),
         );
     }
     for module in ["curve", "lbp"] {
@@ -78,33 +78,18 @@ fn shared_pause_controls_keep_separate_messages_and_weighted_aliases() {
     assert_eq!(
         variant("factory", "Message", "SetPaused"),
         json!({
-            "tag":13,"name":"SetPaused","fields":[
-                {"name":"creator","type":"AccountId"},{"name":"paused","type":"bool"}
+            "tag":12,"name":"SetPaused","fields":[
+                {"name":"emergency_authority","type":"AccountId"},{"name":"paused","type":"bool"}
             ]
         })
     );
 }
 
 #[test]
-fn pause_policy_and_trade_control_have_independent_wire_tags() {
-    for (policy, tag, name) in [
-        (curve_core::PausePolicy::Disabled, 0, "Disabled"),
-        (
-            curve_core::PausePolicy::AuthorityControlled,
-            1,
-            "AuthorityControlled",
-        ),
-    ] {
-        assert_wire(policy, &format!("{tag:02x}"));
-        assert_eq!(
-            variant("controls", "PausePolicy", name),
-            json!({"tag":tag,"name":name,"fields":[]})
-        );
-    }
+fn trade_control_has_running_and_paused_wire_tags() {
     for (control, tag, name) in [
-        (curve_core::TradeControl::Unrestricted, 0, "Unrestricted"),
-        (curve_core::TradeControl::Running, 1, "Running"),
-        (curve_core::TradeControl::Paused, 2, "Paused"),
+        (curve_core::TradeControl::Running, 0, "Running"),
+        (curve_core::TradeControl::Paused, 1, "Paused"),
     ] {
         assert_wire(control, &format!("{tag:02x}"));
         assert_eq!(
@@ -113,12 +98,6 @@ fn pause_policy_and_trade_control_have_independent_wire_tags() {
         );
     }
     for (module, name, next) in [
-        ("factory", "FactoryState", "pause_policy"),
-        ("lbp_setup", "FixedPriceInputs", "pause_policy"),
-        ("lbp_setup", "WeightedInputs", "pause_policy"),
-        ("lbp_setup", "LbpLaunchState", "pause_policy"),
-        ("lbp", "FixedPricePoolInputs", "pause_policy"),
-        ("lbp", "WeightedPoolInputs", "pause_policy"),
         ("curve", "PoolAccount", "trade_control"),
         ("lbp", "PoolAccount", "trade_control"),
     ] {
@@ -133,7 +112,7 @@ fn pause_policy_and_trade_control_have_independent_wire_tags() {
         assert_eq!(
             fields[index + 1],
             json!({
-                "name":next,"type":if next == "pause_policy" { "PausePolicy" } else { "TradeControl" }
+                "name":next,"type":"TradeControl"
             }),
             "{module}::{name}"
         );
@@ -148,7 +127,7 @@ fn early_close_messages_append_to_each_program() {
         factory_core::Message::CloseSale {
             creator: AccountId::new([5; 32]),
         },
-        &format!("0f{}", "05".repeat(32)),
+        &format!("0e{}", "05".repeat(32)),
     );
     for (module, tag) in [("curve", 17), ("lbp", 22)] {
         assert_eq!(
@@ -158,7 +137,7 @@ fn early_close_messages_append_to_each_program() {
     }
     assert_eq!(
         variant("factory", "Message", "CloseSale"),
-        json!({"tag":15,"name":"CloseSale","fields":[{"name":"creator","type":"AccountId"}]})
+        json!({"tag":14,"name":"CloseSale","fields":[{"name":"creator","type":"AccountId"}]})
     );
 }
 
@@ -189,12 +168,12 @@ fn early_close_policy_and_control_keep_separate_wire_tags() {
         }
     }
     for (module, name, previous) in [
-        ("factory", "FactoryState", "pause_policy"),
-        ("lbp_setup", "FixedPriceInputs", "pause_policy"),
-        ("lbp_setup", "WeightedInputs", "pause_policy"),
-        ("lbp_setup", "LbpLaunchState", "pause_policy"),
-        ("lbp", "FixedPricePoolInputs", "pause_policy"),
-        ("lbp", "WeightedPoolInputs", "pause_policy"),
+        ("factory", "FactoryState", "buy_policy"),
+        ("lbp_setup", "FixedPriceInputs", "buy_policy"),
+        ("lbp_setup", "WeightedInputs", "buy_policy"),
+        ("lbp_setup", "LbpLaunchState", "buy_policy"),
+        ("lbp", "FixedPricePoolInputs", "buy_policy"),
+        ("lbp", "WeightedPoolInputs", "buy_policy"),
         ("curve", "PoolAccount", "trade_control"),
         ("lbp", "PoolAccount", "trade_control"),
     ] {
@@ -266,6 +245,22 @@ fn ending_policy_follows_early_close_except_inside_the_curve_pool() {
                 json!({"name":"creator_fee_bps","type":"u16"})
             );
             assert_eq!(fields[index + 3]["name"], "close_timestamp");
+        } else {
+            assert_eq!(
+                fields[index + 2],
+                json!({"name":"trade_mode","type":"TradeMode"}),
+                "{module}::{name}"
+            );
+            assert_eq!(
+                fields[index + 3],
+                json!({"name":"creator_fee_bps","type":"u16"}),
+                "{module}::{name}"
+            );
+            assert_eq!(
+                fields[index + 4],
+                json!({"name":"creator_fee_recipient","type":"AccountId"}),
+                "{module}::{name}"
+            );
         }
     }
     let outer = schema["modules"]["curve"]["PoolAccount"]["fields"]
@@ -295,17 +290,6 @@ fn shared_trade_modes_have_independent_wire_tags() {
 #[test]
 fn creator_fee_and_initial_invariant_have_explicit_schema_slots() {
     let schema = schema();
-    let fields = schema["modules"]["factory"]["FactoryState"]["fields"]
-        .as_array()
-        .unwrap();
-    let index = fields
-        .iter()
-        .position(|field| field["name"] == "trade_mode")
-        .unwrap();
-    assert_eq!(
-        fields[index + 1],
-        json!({"name":"creator_fee_bps","type":"u16"})
-    );
     let fields = schema["modules"]["pool"]["Pool"]["fields"]
         .as_array()
         .unwrap();

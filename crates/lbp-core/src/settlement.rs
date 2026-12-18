@@ -9,11 +9,8 @@ use lee_core::{
 pub struct SettlementReceipt {
     pub factory: Actor,
     pub pool: Actor,
-    pub route: SettlementRoute,
     pub creator: AccountId,
-    pub adapter: Option<Actor>,
     pub eligible: SettlementAmounts,
-    pub payouts: SettlementPayouts,
     pub progress: SettlementProgress,
 }
 
@@ -28,10 +25,6 @@ impl SettlementReceipt {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-#[expect(
-    clippy::large_enum_variant,
-    reason = "Keep the settlement wire receipt inline"
-)]
 pub enum SettlementReply {
     Applied {
         receipt: SettlementReceipt,
@@ -55,113 +48,54 @@ pub(super) struct CustodyPlan {
     pub fees: u128,
     pub creator_fees: u128,
     pub eligible: SettlementAmounts,
-    pub payouts: SettlementPayouts,
     pub progress: SettlementProgress,
 }
 
-pub(super) fn plan(state: &PoolAccount, route: SettlementRoute) -> Result<CustodyPlan, Error> {
+pub(super) fn plan(state: &PoolAccount) -> Result<CustodyPlan, Error> {
     let eligible = SettlementAmounts {
         launch_tokens: state.remaining_inventory,
         collateral: state.recorded_collateral,
     };
-    let payouts = state
-        .graduation_policy
-        .payouts(eligible, route, state.graduation_adapter.is_some())
-        .map_err(|_| Error::InvalidTerms)?;
-    state
-        .settlement_progress
-        .ensure_available(route)
-        .map_err(|_| Error::InvalidState)?;
     let mut progress = state.settlement_progress;
-    match route {
-        SettlementRoute::Manual => {
-            progress
-                .record_manual_payout(eligible)
-                .map_err(|_| Error::InvalidState)?;
-            progress.finish_manual().map_err(|_| Error::InvalidState)?;
-        }
-        SettlementRoute::Graduation => progress
-            .finish_graduation()
-            .map_err(|_| Error::InvalidState)?,
-    }
+    progress.finish_manual().map_err(|_| Error::InvalidState)?;
     Ok(CustodyPlan {
         fees: state.accrued_fees,
         creator_fees: state.accrued_creator_fees,
         eligible,
-        payouts,
         progress,
     })
 }
 
-pub(super) fn validate_saved_route(
-    state: &PoolAccount,
-    route: SettlementRoute,
-) -> Result<(), Error> {
-    state
-        .graduation_policy
-        .validate_route(route, state.graduation_adapter.is_some())
-        .map(|_| ())
-        .map_err(|_| Error::InvalidTerms)
-}
-
-pub(super) fn validate_route(
-    state: &PoolAccount,
-    route: SettlementRoute,
-    creator: AccountId,
-    adapter: Option<Actor>,
-) -> Result<(), Error> {
-    validate_saved_route(state, route)?;
+pub(super) fn validate_creator(creator: AccountId) -> Result<(), Error> {
     if creator == AccountId::default() {
         return Err(Error::Unauthorized);
     }
-    match (route, adapter) {
-        (SettlementRoute::Manual, None) => {}
-        (SettlementRoute::Graduation, Some(actor)) if Some(actor) == state.graduation_adapter => {
-            if actor.account_id == AccountId::default()
-                || actor.program_account_id == AccountId::default()
-                || actor.account_id == state.factory_owner
-                || actor.account_id == creator
-            {
-                return Err(Error::InvalidTerms);
-            }
-        }
-        _ => return Err(Error::InvalidTerms),
-    }
-    state
-        .settlement_progress
-        .ensure_available(route)
-        .map_err(|_| Error::InvalidState)
+    Ok(())
 }
 
 pub(super) fn apply(
     mut state: PoolAccount,
     receiver: Actor,
-    request: (SettlementRoute, AccountId, Option<Actor>),
+    creator: AccountId,
     treasury: AccountId,
     balances: [u128; 3],
     expiry: Option<u64>,
 ) -> Result<Response, Error> {
-    let (route, creator, adapter) = request;
-    validate_route(&state, route, creator, adapter)?;
-    let plan = plan(&state, route)?;
+    validate_creator(creator)?;
+    let plan = plan(&state)?;
     let liability = state.collateral_liability()?;
     if balances[0] < liability || balances[1] < plan.eligible.launch_tokens {
         return Err(Error::Underfunded);
     }
-    if adapter.is_some_and(|a| a.account_id == receiver.account_id)
-        || creator == receiver.account_id
-    {
+    if creator == receiver.account_id {
         return Err(Error::InvalidTerms);
     }
     let factory = Actor::new(state.factory_owner, state.factory_program_id);
     let receipt = SettlementReceipt {
         factory,
         pool: receiver,
-        route,
         creator,
-        adapter,
         eligible: plan.eligible,
-        payouts: plan.payouts,
         progress: plan.progress,
     };
     let closure_event = state.observe_closure(receiver)?;
@@ -188,7 +122,6 @@ pub(super) fn apply(
         &pending.state,
         receiver,
         creator,
-        adapter,
         treasury,
         &plan,
     );
@@ -223,15 +156,9 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             return Err(Error::InvalidState);
         }
         let mut state = pending.state;
-        validate_route(
-            &state,
-            pending.receipt.route,
-            pending.receipt.creator,
-            pending.receipt.adapter,
-        )?;
-        let expected = plan(&state, pending.receipt.route)?;
+        validate_creator(pending.receipt.creator)?;
+        let expected = plan(&state)?;
         if pending.receipt.eligible != expected.eligible
-            || pending.receipt.payouts != expected.payouts
             || pending.receipt.progress != expected.progress
             || pending.expiry != state.close_time_bound()?
         {
@@ -249,7 +176,7 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                     input.receiver,
                     curve_core::events::SaleEventKindV1::Settlement {
                         step: curve_core::events::SettlementStepV1::Completed,
-                        route: Some(crate::events::settlement_route(expected_progress)),
+                        route: Some(curve_core::events::SettlementRouteV1::Manual),
                         effects: vec![],
                     },
                 ))
@@ -279,7 +206,7 @@ mod tests {
         let state = PoolAccount {
             block_allocation: crate::BlockAllocation::default(),
             buy_policy: BuyPolicy::Open,
-            trade_control: TradeControl::Unrestricted,
+            trade_control: TradeControl::Running,
             early_close: crate::EarlyCloseControl::Disabled,
             ending_policy: if weighted {
                 EndingPolicy::Scheduled
@@ -289,8 +216,6 @@ mod tests {
             trade_mode: crate::TradeMode::BuyOnly,
             creator_fee_bps: 0,
             creator_fee_recipient: id(61),
-            graduation_adapter: Some(Actor::new(id(70), id(71))),
-            graduation_policy: sale_policy::GraduationPolicy::default(),
             mode: if weighted {
                 PoolMode::Weighted {
                     token_weight_start: crate::WEIGHT_TOTAL / 2,
@@ -461,12 +386,7 @@ mod tests {
             );
 
             let creator = id(50);
-            let route = SettlementRoute::Graduation;
-            let message = Message::Settle {
-                route,
-                creator,
-                adapter: closed.graduation_adapter,
-            };
+            let message = Message::Settle { creator };
             let mut response = invoke(&closed, Some(factory), message.clone()).unwrap();
             let namespace = curve_core::handle(
                 &ReceiveInput {
@@ -558,163 +478,114 @@ mod tests {
     }
 
     #[test]
-    fn both_assets_split_including_seed_and_excluding_fees_and_surplus() {
+    fn creator_receives_inventory_and_collateral_including_seed_but_not_fees_or_surplus() {
         for weighted in [false, true] {
-            for route in [SettlementRoute::Manual, SettlementRoute::Graduation] {
-                for policy in [
-                    GraduationPolicy::default(),
-                    GraduationPolicy {
-                        launch_bps: 2500,
-                        collateral_bps: 6000,
-                    },
-                    GraduationPolicy {
-                        launch_bps: 10_000,
-                        collateral_bps: 10_000,
-                    },
-                ] {
-                    if route == SettlementRoute::Manual && policy != GraduationPolicy::default() {
-                        continue;
-                    }
-                    let (mut state, receiver) = fixture(weighted);
-                    state.graduation_adapter = if route == SettlementRoute::Graduation {
-                        state.graduation_adapter
-                    } else {
-                        None
-                    };
-                    state.graduation_policy = policy;
-                    let eligible = SettlementAmounts {
-                        launch_tokens: 790,
-                        collateral: state.recorded_collateral,
-                    };
-                    let payouts = policy
-                        .payouts(eligible, route, state.graduation_adapter.is_some())
-                        .unwrap();
-                    let response = apply(
-                        state.clone(),
-                        receiver,
-                        (route, id(50), state.graduation_adapter),
-                        id(43),
-                        [1000, 900, 0],
-                        Some(200),
-                    )
-                    .unwrap();
-                    let receipt = applied(&response);
-                    assert_eq!(receipt.eligible, eligible);
-                    assert_eq!(receipt.payouts, payouts);
-                    let mut expected = vec![(id(43), id(42), 2)];
-                    for (recipient, amounts) in [
-                        (id(50), payouts.creator),
-                        (
-                            state.graduation_adapter.map_or(id(50), |a| a.account_id),
-                            payouts.adapter,
-                        ),
-                    ] {
-                        for (definition, amount) in [
-                            (id(41), amounts.launch_tokens),
-                            (id(42), amounts.collateral),
-                        ] {
-                            if amount != 0 {
-                                expected.push((recipient, definition, amount));
-                            }
-                        }
-                    }
-                    let (pairs, remainder) = custody_calls(&response).as_chunks::<2>();
-                    assert!(remainder.is_empty());
-                    assert_eq!(pairs.len(), expected.len());
-                    for ([create, transfer], (recipient, definition, amount)) in
-                        pairs.iter().zip(expected)
-                    {
-                        assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
-                        assert_eq!(transfer.to, ata_actor(receiver.account_id));
-                        assert!(create.grants.is_empty());
-                        assert!(create.pda_seeds.is_empty());
-                        assert!(transfer.grants.is_empty());
-                        assert_eq!(
-                            transfer.pda_seeds,
-                            [compute_pool_pda_seed(
-                                state.namespace,
-                                state.token_definition_id,
-                                state.collateral_definition_id,
-                                state.factory_owner,
-                            )]
-                            .into()
-                        );
-                        assert_eq!(
-                            borsh::from_slice::<ata::Message>(&create.message).unwrap(),
-                            ata::Message::Create {
-                                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
-                                owner: recipient,
-                                definition,
-                            }
-                        );
-                        assert_eq!(
-                            borsh::from_slice::<ata::Message>(&transfer.message).unwrap(),
-                            ata::Message::Transfer {
-                                token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
-                                definition,
-                                to: holding_address(recipient, definition),
-                                amount,
-                            }
-                        );
-                    }
-                    let pending: AwaitFactoryFinalize =
-                        borsh::from_slice(response.post_state.as_ref().unwrap()).unwrap();
-                    assert_eq!(
-                        pending.state.settlement_progress,
-                        SettlementProgress::Unselected
-                    );
-                    let done = crate::handle(
-                        &finalize(&response, receiver, &receipt),
-                        state.factory_program_id,
-                    )
-                    .unwrap();
-                    let final_state =
-                        PoolAccount::decode(done.post_state.as_ref().unwrap()).unwrap();
-                    assert_eq!(final_state.remaining_inventory, 790);
-                    assert_eq!(final_state.recorded_collateral, 0);
-                    assert_eq!(final_state.accrued_fees, 0);
-                    assert_eq!(final_state.settlement_progress, receipt.progress);
-                    assert_eq!(done.validity.timestamps.start(), Some(200_000));
-                    assert!(plan(&final_state, route).is_err());
+            let (state, receiver) = fixture(weighted);
+            let response = apply(
+                state.clone(),
+                receiver,
+                id(50),
+                id(43),
+                [1000, 900, 0],
+                Some(200),
+            )
+            .unwrap();
+            let receipt = applied(&response);
+            let collateral = if weighted { 149 } else { 49 };
+            assert_eq!(
+                receipt.eligible,
+                SettlementAmounts {
+                    launch_tokens: 790,
+                    collateral
                 }
+            );
+            assert_eq!(receipt.creator, id(50));
+            let expected = [
+                (id(43), id(42), 2),
+                (id(50), id(41), 790),
+                (id(50), id(42), collateral),
+            ];
+            let (pairs, remainder) = custody_calls(&response).as_chunks::<2>();
+            assert!(remainder.is_empty());
+            assert_eq!(pairs.len(), expected.len());
+            for ([create, transfer], (recipient, definition, amount)) in pairs.iter().zip(expected)
+            {
+                assert_eq!(create.to, ata_actor(ATA_PROGRAM_ACCOUNT_ID));
+                assert_eq!(transfer.to, ata_actor(receiver.account_id));
+                assert!(create.grants.is_empty());
+                assert!(create.pda_seeds.is_empty());
+                assert!(transfer.grants.is_empty());
+                assert_eq!(
+                    transfer.pda_seeds,
+                    [compute_pool_pda_seed(
+                        state.namespace,
+                        state.token_definition_id,
+                        state.collateral_definition_id,
+                        state.factory_owner,
+                    )]
+                    .into()
+                );
+                assert_eq!(
+                    borsh::from_slice::<ata::Message>(&create.message).unwrap(),
+                    ata::Message::Create {
+                        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                        owner: recipient,
+                        definition,
+                    }
+                );
+                assert_eq!(
+                    borsh::from_slice::<ata::Message>(&transfer.message).unwrap(),
+                    ata::Message::Transfer {
+                        token_program_id: TOKEN_PROGRAM_ACCOUNT_ID,
+                        definition,
+                        to: holding_address(recipient, definition),
+                        amount,
+                    }
+                );
             }
+            let pending: AwaitFactoryFinalize =
+                borsh::from_slice(response.post_state.as_ref().unwrap()).unwrap();
+            assert_eq!(
+                pending.state.settlement_progress,
+                SettlementProgress::Unselected
+            );
+            let done = crate::handle(
+                &finalize(&response, receiver, &receipt),
+                state.factory_program_id,
+            )
+            .unwrap();
+            let final_state = PoolAccount::decode(done.post_state.as_ref().unwrap()).unwrap();
+            assert_eq!(final_state.remaining_inventory, 790);
+            assert_eq!(final_state.recorded_collateral, 0);
+            assert_eq!(final_state.accrued_fees, 0);
+            assert_eq!(final_state.settlement_progress, receipt.progress);
+            assert_eq!(done.validity.timestamps.start(), Some(200_000));
+            assert!(plan(&final_state).is_err());
         }
     }
 
     #[test]
-    fn finalizer_binds_context_totals_each_share_and_progress() {
-        let (mut state, receiver) = fixture(true);
-        state.graduation_policy = GraduationPolicy {
-            launch_bps: 2500,
-            collateral_bps: 6000,
-        };
+    fn finalizer_binds_context_totals_and_progress() {
+        let (state, receiver) = fixture(true);
         let response = apply(
             state.clone(),
             receiver,
-            (
-                SettlementRoute::Graduation,
-                id(50),
-                state.graduation_adapter,
-            ),
+            id(50),
             id(43),
             [1000, 900, 0],
             Some(200),
         )
         .unwrap();
         let receipt = applied(&response);
-        for case in 0..9 {
+        for case in 0..5 {
             let mut pending: AwaitFactoryFinalize =
                 borsh::from_slice(response.post_state.as_ref().unwrap()).unwrap();
             match case {
                 0 => pending.receipt.pool.account_id = id(99),
                 1 => pending.receipt.factory.account_id = id(99),
-                2 => pending.receipt.progress = SettlementProgress::ManualComplete,
+                2 => pending.receipt.progress = SettlementProgress::Unselected,
                 3 => pending.receipt.eligible.launch_tokens += 1,
-                4 => pending.receipt.eligible.collateral += 1,
-                5 => pending.receipt.payouts.creator.launch_tokens += 1,
-                6 => pending.receipt.payouts.creator.collateral += 1,
-                7 => pending.receipt.payouts.adapter.launch_tokens += 1,
-                _ => pending.receipt.payouts.adapter.collateral += 1,
+                _ => pending.receipt.eligible.collateral += 1,
             }
             pending.receipt_hash = pending.receipt.hash();
             let mut input = finalize(&response, receiver, &pending.receipt);
@@ -731,7 +602,7 @@ mod tests {
         }
         for from in [
             None,
-            state.graduation_adapter,
+            Some(Actor::new(id(99), state.factory_program_id)),
             Some(Actor::new(state.factory_owner, id(99))),
         ] {
             let mut input = finalize(&response, receiver, &receipt);
@@ -744,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn zero_balances_complete_once_and_manual_cannot_bypass_saved_adapter() {
+    fn zero_balances_complete_once() {
         for weighted in [false, true] {
             let (mut state, receiver) = fixture(weighted);
             state.remaining_inventory = 0;
@@ -753,11 +624,7 @@ mod tests {
             let response = apply(
                 state.clone(),
                 receiver,
-                (
-                    SettlementRoute::Graduation,
-                    id(50),
-                    state.graduation_adapter,
-                ),
+                id(50),
                 id(43),
                 [0, 0, 0],
                 state.close_time_bound().unwrap(),
@@ -771,140 +638,48 @@ mod tests {
             )
             .unwrap();
             let state = PoolAccount::decode(done.post_state.as_ref().unwrap()).unwrap();
-            assert_eq!(state.settlement_progress, SettlementProgress::Graduated);
             assert_eq!(
-                plan(&state, SettlementRoute::Graduation).err(),
-                Some(Error::InvalidState)
-            );
-            assert_eq!(
-                plan(&state, SettlementRoute::Manual).err(),
-                Some(Error::InvalidTerms)
+                state.settlement_progress,
+                SettlementProgress::ManualComplete
             );
             let mut input = ReceiveInput {
                 receiver,
                 from: Some(receipt.factory),
                 grants: Default::default(),
                 pre_state: done.post_state.unwrap(),
-                message: vec![],
+                message: borsh::to_vec(&Message::Settle { creator: id(50) }).unwrap(),
             };
-            for message in [
+            assert_eq!(
+                crate::handle(&input, state.factory_program_id).err(),
+                Some(Error::InvalidState)
+            );
+            let retry = if weighted {
+                Message::SettleWeighted { creator: id(50) }
+            } else {
                 Message::SettleFixedPrice {
                     creator: id(50),
                     now: 200,
-                },
-                Message::SettleWeighted { creator: id(50) },
-                Message::Settle {
-                    route: SettlementRoute::Manual,
-                    creator: id(50),
-                    adapter: None,
-                },
-            ] {
-                if (weighted && matches!(message, Message::SettleFixedPrice { .. }))
-                    || (!weighted && matches!(message, Message::SettleWeighted { .. }))
-                {
-                    continue;
                 }
-                input.message = borsh::to_vec(&message).unwrap();
-                assert_eq!(
-                    crate::handle(&input, state.factory_program_id).err(),
-                    Some(Error::InvalidTerms)
-                );
-            }
+            };
+            input.message = borsh::to_vec(&retry).unwrap();
+            let response = crate::handle(&input, state.factory_program_id).unwrap();
+            assert!(response.sync_messages.is_empty());
+            assert!(response.events.is_empty());
+            assert_eq!(
+                PoolAccount::decode(&response.post_state.unwrap()).unwrap(),
+                state
+            );
         }
     }
 
     #[test]
-    fn underfunding_and_wrong_adapter_fail_before_payouts() {
+    fn underfunding_fails_before_payouts() {
         let (state, receiver) = fixture(true);
         for balances in [[150, 900, 0], [1000, 789, 0]] {
             assert_eq!(
-                apply(
-                    state.clone(),
-                    receiver,
-                    (
-                        SettlementRoute::Graduation,
-                        id(50),
-                        state.graduation_adapter
-                    ),
-                    id(43),
-                    balances,
-                    Some(200)
-                )
-                .err(),
+                apply(state.clone(), receiver, id(50), id(43), balances, Some(200)).err(),
                 Some(Error::Underfunded)
             );
-        }
-        for adapter in [
-            None,
-            Some(Actor::new(id(99), id(71))),
-            Some(Actor::new(id(70), id(99))),
-        ] {
-            assert_eq!(
-                apply(
-                    state.clone(),
-                    receiver,
-                    (SettlementRoute::Graduation, id(50), adapter),
-                    id(43),
-                    [1000, 900, 0],
-                    Some(200)
-                )
-                .err(),
-                Some(Error::InvalidTerms)
-            );
-        }
-    }
-    #[test]
-    fn saved_adapter_blocks_every_manual_entry_before_queries_or_completed_noops() {
-        for weighted in [false, true] {
-            for progress in [
-                SettlementProgress::Unselected,
-                SettlementProgress::ManualComplete,
-                SettlementProgress::Graduated,
-            ] {
-                for policy in [
-                    GraduationPolicy::default(),
-                    GraduationPolicy {
-                        launch_bps: 10_000,
-                        collateral_bps: 10_000,
-                    },
-                ] {
-                    let (mut state, receiver) = fixture(weighted);
-                    state.settlement_progress = progress;
-                    state.graduation_policy = policy;
-                    let legacy = if weighted {
-                        Message::SettleWeighted { creator: id(50) }
-                    } else {
-                        Message::SettleFixedPrice {
-                            creator: id(50),
-                            now: 200,
-                        }
-                    };
-                    for message in [
-                        legacy,
-                        Message::Settle {
-                            route: SettlementRoute::Manual,
-                            creator: id(50),
-                            adapter: None,
-                        },
-                    ] {
-                        let input = ReceiveInput {
-                            receiver,
-                            from: Some(Actor::new(state.factory_owner, state.factory_program_id)),
-                            grants: Default::default(),
-                            pre_state: borsh::to_vec(&state).unwrap().into(),
-                            message: borsh::to_vec(&message).unwrap(),
-                        };
-                        assert_eq!(
-                            crate::handle(&input, state.factory_program_id).err(),
-                            Some(Error::InvalidTerms)
-                        );
-                    }
-                    assert_eq!(
-                        plan(&state, SettlementRoute::Manual).err(),
-                        Some(Error::InvalidTerms)
-                    );
-                }
-            }
         }
     }
 }

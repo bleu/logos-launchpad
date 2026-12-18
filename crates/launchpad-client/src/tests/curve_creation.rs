@@ -5,9 +5,8 @@ use lee_core::account::Actor;
 use crate::curve::{factory_pool_addresses, validate_factory_state};
 use crate::{
     AllowlistPolicy, BuyPolicy, ClientError, ExactInputTradeTerms, ExactOutputTradeTerms,
-    GraduationPolicy, build_buy_invocation, build_buy_with_collateral_invocation,
-    build_create_sale_invocation, build_sell_invocation, curve_buy_policy,
-    next_creation_invocation,
+    build_buy_invocation, build_buy_with_collateral_invocation, build_create_sale_invocation,
+    build_sell_invocation, curve_buy_policy, next_creation_invocation,
 };
 use curve_core::token_custody::{ata_actor, holding_address};
 
@@ -90,7 +89,7 @@ fn atomic_create_skips_a_matching_sale_and_rejects_partial_setup() {
             .is_none()
     );
     for stage in [
-        CreationStage::Minted,
+        CreationStage::Depositing,
         CreationStage::Allocated,
         CreationStage::PoolPrepared,
     ] {
@@ -166,7 +165,7 @@ fn matching_active_sale_requires_the_same_allowlist() {
 fn matching_active_sale_requires_the_same_token_metadata() {
     let state = valid_factory_state(sale());
     let mut request = creation();
-    request.name = "Changed token".into();
+    request.uri = "ipfs://changed".into();
     assert!(matches!(
         next_creation_invocation(sale(), AccountId::new([9; 32]), request, Some(&state)),
         Err(ClientError::LaunchParametersMismatch)
@@ -174,7 +173,11 @@ fn matching_active_sale_requires_the_same_token_metadata() {
 }
 
 #[test]
-fn factory_launch_builds_derived_accounts_and_creator_authorization() {
+fn factory_launch_uses_the_selected_token_and_creator_spending_grant() {
+    assert_eq!(
+        factory_pool_addresses(sale()).token_definition,
+        AccountId::new([51; 32])
+    );
     let creator = AccountId::new([9; 32]);
     let call = build_create_sale_invocation(sale(), creator, creation()).unwrap();
     assert_eq!(
@@ -183,10 +186,10 @@ fn factory_launch_builds_derived_accounts_and_creator_authorization() {
     );
     assert_eq!(
         call.signer_grants(),
-        [Actor::new(
-            creator,
-            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
-        )]
+        [
+            Actor::new(creator, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+            curve_core::token_custody::ata_actor(creator)
+        ]
     );
     let role = factory_core::compute_curve_creator_role_pda(
         sale().namespace,
@@ -215,7 +218,6 @@ fn factory_creation_admits_derived_launch_accounts_and_canonical_holdings() {
     let mentions = call.account_mentions();
     for account in [
         a.factory,
-        a.token_definition,
         a.pool,
         factory_core::compute_mint_pda(
             sale().namespace,
@@ -384,46 +386,6 @@ fn creation_admits_the_factory_curve_relay_without_authorization() {
 }
 
 #[test]
-fn creation_preserves_pause_policy_and_checks_it_on_the_active_sale() {
-    for policy in [
-        curve_core::PausePolicy::Disabled,
-        curve_core::PausePolicy::AuthorityControlled,
-    ] {
-        let mut request = creation();
-        request.pause_policy = policy;
-        let call =
-            build_create_sale_invocation(sale(), AccountId::new([9; 32]), request.clone()).unwrap();
-        assert!(
-            matches!(call.instruction, factory_core::Message::CreateFactoryPool { pause_policy, .. } if pause_policy == policy)
-        );
-        let mut state = valid_factory_state(sale());
-        state.pause_policy = policy;
-        assert!(
-            next_creation_invocation(
-                sale(),
-                AccountId::new([9; 32]),
-                request.clone(),
-                Some(&state)
-            )
-            .is_ok()
-        );
-        state.pause_policy = match policy {
-            curve_core::PausePolicy::Disabled => curve_core::PausePolicy::AuthorityControlled,
-            curve_core::PausePolicy::AuthorityControlled => curve_core::PausePolicy::Disabled,
-        };
-        assert!(matches!(
-            next_creation_invocation(
-                sale(),
-                AccountId::new([9; 32]),
-                request.clone(),
-                Some(&state)
-            ),
-            Err(ClientError::LaunchParametersMismatch)
-        ));
-    }
-}
-
-#[test]
 fn creation_binds_the_early_close_policy_to_the_saved_sale() {
     use curve_core::EarlyClosePolicy::{CreatorControlled, Disabled};
 
@@ -525,49 +487,6 @@ fn matching_active_sale_requires_the_same_ending_policy_and_deadline() {
 }
 
 #[test]
-fn matching_active_sale_requires_the_same_graduation_hook() {
-    let hook = factory_core::GraduationHook {
-        program_id: AccountId::new([19; 32]),
-        configuration: vec![3, 7],
-    };
-    let mut state = valid_factory_state(sale());
-    state.graduation_hook = Some(hook.clone());
-    let mut request = creation();
-    request.graduation_hook = Some(hook.clone());
-    assert!(
-        next_creation_invocation(
-            sale(),
-            AccountId::new([9; 32]),
-            request.clone(),
-            Some(&state)
-        )
-        .is_ok()
-    );
-    for changed in [
-        None,
-        Some(factory_core::GraduationHook {
-            program_id: AccountId::new([20; 32]),
-            ..hook.clone()
-        }),
-        Some(factory_core::GraduationHook {
-            configuration: vec![3, 8],
-            ..hook.clone()
-        }),
-    ] {
-        request.graduation_hook = changed;
-        assert!(matches!(
-            next_creation_invocation(
-                sale(),
-                AccountId::new([9; 32]),
-                request.clone(),
-                Some(&state)
-            ),
-            Err(ClientError::LaunchParametersMismatch)
-        ));
-    }
-}
-
-#[test]
 fn curve_creation_rejects_missing_or_pool_fee_recipient() {
     let mut request = creation();
     for (rate, recipient) in [
@@ -644,122 +563,16 @@ fn creation_forwards_creator_fee_and_checks_it_on_the_active_sale() {
 }
 
 #[test]
-fn curve_creation_preserves_and_validates_graduation_percentages() {
-    for policy in [
-        GraduationPolicy {
-            launch_bps: 0,
-            collateral_bps: 0,
-        },
-        GraduationPolicy {
-            launch_bps: 2500,
-            collateral_bps: 7500,
-        },
-        GraduationPolicy {
-            launch_bps: 10000,
-            collateral_bps: 10000,
-        },
-    ] {
-        let mut request = creation();
-        request.graduation_hook = Some(factory_core::GraduationHook {
-            program_id: AccountId::new([19; 32]),
-            configuration: vec![],
-        });
-        request.graduation_policy = policy;
-        let call =
-            build_create_sale_invocation(sale(), AccountId::new([9; 32]), request.clone()).unwrap();
-        assert!(
-            matches!(call.instruction, factory_core::Message::CreateFactoryPool { graduation_policy, .. } if graduation_policy == policy)
-        );
-        request.graduation_hook = None;
-        assert_eq!(
-            build_create_sale_invocation(sale(), AccountId::new([9; 32]), request).is_ok(),
-            policy == GraduationPolicy::default()
-        );
-    }
-    for policy in [
-        GraduationPolicy {
-            launch_bps: 10001,
-            collateral_bps: 0,
-        },
-        GraduationPolicy {
-            launch_bps: 0,
-            collateral_bps: 10001,
-        },
-    ] {
-        let mut request = creation();
-        request.graduation_hook = Some(factory_core::GraduationHook {
-            program_id: AccountId::new([19; 32]),
-            configuration: vec![],
-        });
-        request.graduation_policy = policy;
-        assert!(build_create_sale_invocation(sale(), AccountId::new([9; 32]), request).is_err());
-    }
-}
-
-#[test]
-fn matching_active_sale_requires_the_same_graduation_split() {
-    let mut state = valid_factory_state(sale());
-    state.graduation_hook = Some(factory_core::GraduationHook {
-        program_id: AccountId::new([19; 32]),
-        configuration: vec![],
-    });
-    state.graduation_policy = GraduationPolicy {
-        launch_bps: 2500,
-        collateral_bps: 7500,
-    };
+fn creation_checks_inventory_and_creator_allocation_before_submission() {
     let mut request = creation();
-    request.graduation_hook = state.graduation_hook.clone();
-    request.graduation_policy = state.graduation_policy;
-    assert!(
-        next_creation_invocation(
-            sale(),
-            AccountId::new([9; 32]),
-            request.clone(),
-            Some(&state)
-        )
-        .is_ok()
-    );
-    for policy in [
-        GraduationPolicy {
-            launch_bps: 2501,
-            collateral_bps: 7500,
-        },
-        GraduationPolicy {
-            launch_bps: 2500,
-            collateral_bps: 7501,
-        },
-    ] {
-        request.graduation_policy = policy;
-        assert!(matches!(
-            next_creation_invocation(
-                sale(),
-                AccountId::new([9; 32]),
-                request.clone(),
-                Some(&state)
-            ),
-            Err(ClientError::LaunchParametersMismatch)
-        ));
-    }
-}
-
-#[test]
-fn matching_active_sale_requires_the_same_graduation_reserve() {
-    let sale = sale();
-    let creator = AccountId::new([9; 32]);
-    let mut state = valid_factory_state(sale);
-    state.graduation_reserve = 120;
-    state.total_supply += 120;
-    let mut request = creation();
+    assert_eq!(request.deposit().unwrap(), 850);
+    request.creator_allocation = u128::MAX;
     assert!(matches!(
-        next_creation_invocation(sale, creator, request.clone(), Some(&state)),
-        Err(ClientError::LaunchParametersMismatch)
+        build_create_sale_invocation(sale(), AccountId::new([9; 32]), request),
+        Err(ClientError::FactoryParameters(
+            factory_core::CreateError::SupplyOverflow
+        ))
     ));
-    request.graduation_reserve = 120;
-    assert!(
-        next_creation_invocation(sale, creator, request, Some(&state))
-            .unwrap()
-            .is_none()
-    );
 }
 
 #[test]
