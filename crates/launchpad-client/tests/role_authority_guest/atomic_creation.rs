@@ -2,9 +2,7 @@ use crate::fixture::{
     CURVE, FACTORY, FactoryFixture, SALT, balance, declare, declare_mentions, execute_at,
     factory_fixture, guest, holding, id, invocation_evidence, key, transfer_tokens,
 };
-use factory_core::{
-    CreationStage, GraduationPolicy, LbpCreationStage, LbpLaunchState, Message as FactoryMessage,
-};
+use factory_core::{CreationStage, LbpCreationStage, LbpLaunchState, Message as FactoryMessage};
 use launchpad_client::{
     CreateSaleRequest, ExactInputTradeTerms, FactorySale, LbpSale, PublicInvocation,
     build_create_fixed_price_invocation, build_create_sale_invocation,
@@ -148,12 +146,9 @@ fn curve_request() -> CreateSaleRequest {
         trade_mode: factory_core::TradeMode::BuyAndSell,
         sell_fee_bps: 777,
         per_block_token_limit: None,
-        graduation_hook: None,
         name: "Curve".into(),
         uri: "https://example.test/curve".into(),
         sale_reserve: 800,
-        graduation_reserve: 100,
-        graduation_policy: GraduationPolicy::default(),
         creator_allocation: 200,
         virtual_token_reserve: 2_000,
         virtual_collateral_reserve: 100,
@@ -185,6 +180,7 @@ fn sdk_curve_create_funds_the_canonical_sale() {
             .actor_state(FACTORY),
     )
     .unwrap();
+    assert_eq!(launch.total_supply, 1_000);
     assert_eq!(launch.creation_stage, CreationStage::Active);
     let pool = curve_core::PoolAccount::decode(
         state
@@ -261,14 +257,11 @@ fn fixed_create(
             ending_policy: lbp_core::EndingPolicy::Either,
             trade_mode: lbp_core::TradeMode::BuyOnly,
             sell_fee_bps: 0,
-            graduation_hook: None,
-            graduation_policy: GraduationPolicy::default(),
             namespace,
             launch_salt: SALT,
             name: "Fixed".into(),
             uri: "https://example.test/fixed".into(),
             sale_inventory: 800,
-            graduation_reserve: 100,
             creator_allocation: 200,
             price: lbp_core::FixedPrice {
                 collateral_units: 3,
@@ -303,14 +296,11 @@ fn weighted_create(
             ending_policy: lbp_core::EndingPolicy::Scheduled,
             trade_mode: lbp_core::TradeMode::BuyOnly,
             sell_fee_bps: 0,
-            graduation_hook: None,
-            graduation_policy: GraduationPolicy::default(),
             namespace,
             launch_salt: SALT,
             name: "Weighted".into(),
             uri: "https://example.test/weighted".into(),
             sale_inventory: 800,
-            graduation_reserve: 100,
             creator_allocation: 200,
             collateral_seed,
             token_weight_start: lbp_core::WEIGHT_TOTAL * 4 / 5,
@@ -341,6 +331,7 @@ fn assert_lbp_funded(
             .actor_state(FACTORY),
     )
     .unwrap();
+    assert_eq!(launch.total_supply, 1_000);
     assert_eq!(launch.creation_stage, LbpCreationStage::Complete);
     let pool = lbp_pool(fixture);
     assert_eq!(launch.pool_id, pool);
@@ -371,7 +362,7 @@ fn assert_lbp_funded(
     assert_eq!(balance(state, pool, fixture.definition), 800);
     assert_eq!(balance(state, creator, fixture.definition), 200);
     let mint = factory_core::compute_mint_pda(fixture.namespace, FACTORY, SALT);
-    assert_eq!(balance(state, mint, fixture.definition), 100);
+    assert_eq!(balance(state, mint, fixture.definition), 0);
     let escrow = factory_core::compute_escrow_pda(fixture.namespace, FACTORY, SALT);
     assert_eq!(balance(state, escrow, fixture.definition), 0);
 }

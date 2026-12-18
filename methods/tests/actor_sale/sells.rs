@@ -7,7 +7,6 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
         factory_core::CreatorAllocationRelease::AfterSetup,
         curve_core::PausePolicy::AuthorityControlled,
         lbp_core::EndingPolicy::Scheduled,
-        None,
         lbp_core::TradeMode::BuyAndSell,
     );
     let creator = env.creator();
@@ -138,7 +137,7 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
 #[test]
 fn signed_common_sells_weighted_seed_fee_surplus_isolation() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) =
-        weighted_factory_env_with_trade_mode(true, None, lbp_core::TradeMode::BuyAndSell);
+        weighted_factory_env_with_trade_mode(true, lbp_core::TradeMode::BuyAndSell);
     let creator = public_account_id(&key);
     let before = fixed_pool(&state, pool);
     state = state.with_public_accounts([token_holding(
@@ -278,7 +277,6 @@ fn signed_common_sells_selected_depletion_and_scheduled_refill() {
             factory_core::CreatorAllocationRelease::AfterEnd,
             curve_core::PausePolicy::Disabled,
             ending,
-            None,
             lbp_core::TradeMode::BuyAndSell,
         );
         let creator = env.creator();
@@ -441,7 +439,6 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
                 let (state, factory, pool, launch, _, key, actors, salt) =
                     weighted_factory_env_with_sell_fee(
                         true,
-                        None,
                         lbp_core::TradeMode::BuyAndSell,
                         retained_bps,
                     );
@@ -454,7 +451,6 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
                     factory_core::CreatorAllocationRelease::AfterEnd,
                     curve_core::PausePolicy::AuthorityControlled,
                     lbp_core::EndingPolicy::Scheduled,
-                    None,
                     lbp_core::TradeMode::BuyAndSell,
                     retained_bps,
                 );

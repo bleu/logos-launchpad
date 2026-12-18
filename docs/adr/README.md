@@ -23,7 +23,7 @@ Read [CONTEXT.md](../../CONTEXT.md) for terms. See the [workspace guide](../arch
 | [0017](0017-quotes-and-slippage.md) | Quotes and slippage | Accepted |
 | [0018](0018-private-participation.md) | Direct private payment and deferred collection | Accepted design; implementation and Logos review pending |
 | [0019](0019-product-packages.md) | Two QML apps and shared core | Accepted design; packaging unverified |
-| [0020](0020-settlement-and-graduation.md) | Manual settlement by the current creator | Accepted; removal of graduation pending; Logos review pending |
+| [0020](0020-settlement-and-graduation.md) | Manual settlement by the current creator | Accepted; Logos review pending |
 | [0021](0021-modes-and-open-limits.md) | Trade modes, allowlists and allocation ceiling | Public admission and optional per-block ceilings implemented; wallet/private route pending; allowlist and curve ceiling departures need Logos review |
 | [0022](0022-verification-boundaries.md) | Verification boundaries | Accepted |
 | [0025](0025-sale-closing.md) | Ending and payout eligibility | Implemented; early weighted settlement and deferral of the curve expiry minimum need Logos review |

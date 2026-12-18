@@ -24,8 +24,6 @@ mod creation;
 mod creator_authority;
 #[path = "curve/fixture.rs"]
 mod fixture;
-#[path = "curve/graduation.rs"]
-mod graduation;
 #[path = "curve/settlement.rs"]
 mod settlement;
 

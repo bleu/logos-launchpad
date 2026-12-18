@@ -7,11 +7,11 @@ mod fees;
 mod funding;
 mod post_close;
 pub(super) use fees::begin_fee_collection;
-pub(super) use post_close::{begin_hook, begin_payout};
+pub(super) use post_close::begin_payout;
 
 const MINT_COMMIT: [u8; 8] = *b"LZLBMINT";
 const FUNDING_COMMIT: [u8; 8] = *b"LZLBFUND";
-const LAUNCH_STATE_VERSION: u16 = 9;
+const LAUNCH_STATE_VERSION: u16 = 10;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize,
@@ -29,14 +29,11 @@ pub struct FixedPriceInputs {
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
-    pub graduation_hook: Option<GraduationHook>,
-    pub graduation_policy: GraduationPolicy,
     pub namespace: AccountId,
     pub launch_salt: [u8; 32],
     pub name: String,
     pub uri: String,
     pub sale_inventory: u128,
-    pub graduation_reserve: u128,
     pub creator_allocation: u128,
     pub price: FixedPrice,
     pub start: SaleStart,
@@ -57,14 +54,11 @@ pub struct WeightedInputs {
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
-    pub graduation_hook: Option<GraduationHook>,
-    pub graduation_policy: GraduationPolicy,
     pub namespace: AccountId,
     pub launch_salt: [u8; 32],
     pub name: String,
     pub uri: String,
     pub sale_inventory: u128,
-    pub graduation_reserve: u128,
     pub creator_allocation: u128,
     pub collateral_seed: u128,
     pub token_weight_start: u128,
@@ -125,8 +119,6 @@ pub struct LbpLaunchState {
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
-    pub graduation_hook: Option<GraduationHook>,
-    pub graduation_policy: GraduationPolicy,
     format: [u8; 8],
     version: u16,
     pub creator_role_id: AccountId,
@@ -142,7 +134,6 @@ pub struct LbpLaunchState {
     pub namespace_program_id: AccountId,
     pub lbp_program_id: AccountId,
     pub sale_inventory: u128,
-    pub graduation_reserve: u128,
     pub creator_allocation: u128,
     pub total_supply: u128,
     pub price: FixedPrice,
@@ -157,26 +148,12 @@ pub struct LbpLaunchState {
 }
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 enum LbpSettlementPhase {
-    AdapterHoldings {
-        pool: lbp_core::PoolAccount,
-        creator_hint: AccountId,
-        step: u8,
-    },
-    Creator {
-        pool: lbp_core::PoolAccount,
-        creator_hint: AccountId,
-    },
     PoolApplied {
         receipt: SettlementReceipt,
-    },
-    AdapterResult {
-        receipt: SettlementReceipt,
-        request_hash: [u8; 32],
     },
     PoolCompleted {
         receipt_hash: [u8; 32],
         progress: SettlementProgress,
-        graduation_amounts: Option<SettlementAmounts>,
     },
 }
 
@@ -188,14 +165,11 @@ struct SetupInputs {
     ending_policy: EndingPolicy,
     trade_mode: TradeMode,
     sell_fee_bps: u16,
-    graduation_hook: Option<GraduationHook>,
-    graduation_policy: GraduationPolicy,
     namespace: AccountId,
     launch_salt: [u8; 32],
     name: String,
     uri: String,
     sale_inventory: u128,
-    graduation_reserve: u128,
     creator_allocation: u128,
     price: FixedPrice,
     start: SaleStart,
@@ -225,14 +199,11 @@ pub(super) fn create_fixed(
             ending_policy: inputs.ending_policy,
             trade_mode: inputs.trade_mode,
             sell_fee_bps: inputs.sell_fee_bps,
-            graduation_hook: inputs.graduation_hook,
-            graduation_policy: inputs.graduation_policy,
             namespace: inputs.namespace,
             launch_salt: inputs.launch_salt,
             name: inputs.name,
             uri: inputs.uri,
             sale_inventory: inputs.sale_inventory,
-            graduation_reserve: inputs.graduation_reserve,
             creator_allocation: inputs.creator_allocation,
             price: inputs.price,
             start: inputs.start,
@@ -293,14 +264,11 @@ pub(super) fn create_weighted(
             ending_policy: inputs.ending_policy,
             trade_mode: inputs.trade_mode,
             sell_fee_bps: inputs.sell_fee_bps,
-            graduation_hook: inputs.graduation_hook,
-            graduation_policy: inputs.graduation_policy,
             namespace: inputs.namespace,
             launch_salt: inputs.launch_salt,
             name: inputs.name,
             uri: inputs.uri,
             sale_inventory: inputs.sale_inventory,
-            graduation_reserve: inputs.graduation_reserve,
             creator_allocation: inputs.creator_allocation,
             price: FixedPrice {
                 collateral_units: 0,
@@ -395,17 +363,6 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
     {
         return Err(Error::InvalidTerms);
     }
-    if inputs
-        .graduation_hook
-        .as_ref()
-        .is_some_and(|hook| hook.program_id == AccountId::default())
-    {
-        return Err(Error::InvalidTerms);
-    }
-    inputs
-        .graduation_policy
-        .validate(inputs.graduation_hook.is_some())
-        .map_err(|_| Error::InvalidTerms)?;
     if inputs.per_block_token_limit == Some(0) {
         return Err(Error::InvalidTerms);
     }
@@ -435,8 +392,6 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
         ending_policy: inputs.ending_policy,
         trade_mode: inputs.trade_mode,
         sell_fee_bps: inputs.sell_fee_bps,
-        graduation_hook: inputs.graduation_hook,
-        graduation_policy: inputs.graduation_policy,
         format: match inputs.mode {
             LbpSetupMode::FixedPrice => *b"LZFXLAUN",
             LbpSetupMode::Weighted { .. } => *b"LZWGLAUN",
@@ -456,13 +411,9 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
         namespace_program_id: inputs.namespace_program_id,
         lbp_program_id: inputs.lbp_program_id,
         sale_inventory: inputs.sale_inventory,
-        graduation_reserve: inputs.graduation_reserve,
         creator_allocation: inputs.creator_allocation,
-        total_supply: inputs
-            .sale_inventory
-            .checked_add(inputs.graduation_reserve)
-            .and_then(|amount| amount.checked_add(inputs.creator_allocation))
-            .ok_or(Error::Overflow)?,
+        total_supply: total_supply(inputs.sale_inventory, inputs.creator_allocation)
+            .map_err(|_| Error::Overflow)?,
         price: inputs.price,
         start_timestamp,
         end_timestamp: inputs.end_timestamp,
@@ -500,10 +451,8 @@ fn create(input: &ReceiveInput, inputs: SetupInputs, command: Message) -> Result
                 creator_role: *state.creator_role_id.value(),
                 token_definition: *state.token_definition_id.value(),
                 collateral_definition: *state.collateral_definition_id.value(),
-                graduation_reserve: state.graduation_reserve,
                 sale_inventory: state.sale_inventory,
                 creator_allocation: state.creator_allocation,
-                graduation_policy: state.graduation_policy,
                 collateral_seed: match state.mode {
                     LbpSetupMode::FixedPrice => 0,
                     LbpSetupMode::Weighted {
@@ -744,20 +693,13 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 .send_sync(expected.actor, &lbp_core::Message::CollectFees));
         }
         pending.values.push(reply.state.to_vec());
-        if matches!(pending.command, Message::ExecuteGraduationHook { .. })
-            && pending.values.len() == 1
-        {
-            return post_close::after_graduation_pool_read(input, state, pending);
-        }
         if pending.values.len() < pending.reads.len() {
             state.pending = Some(pending);
             return Ok(state.next());
         }
         if matches!(
             pending.command,
-            Message::ExecuteGraduationHook { .. }
-                | Message::WithdrawFactoryProceeds { .. }
-                | Message::WithdrawWeightedProceeds { .. }
+            Message::WithdrawFactoryProceeds { .. } | Message::WithdrawWeightedProceeds { .. }
         ) {
             return post_close::settlement_ready(input, state, pending);
         }
@@ -883,19 +825,12 @@ impl LbpLaunchState {
         ))
     }
     fn validate_terms(&self) -> Result<(), Error> {
-        if total_supply(
-            self.sale_inventory,
-            self.graduation_reserve,
-            self.creator_allocation,
-        )
-        .map_err(|_| Error::InvalidState)?
+        if total_supply(self.sale_inventory, self.creator_allocation)
+            .map_err(|_| Error::InvalidState)?
             != self.total_supply
         {
             return Err(Error::InvalidState);
         }
-        self.graduation_policy
-            .validate(self.graduation_hook.is_some())
-            .map_err(|_| Error::InvalidState)?;
         if self.per_block_token_limit == Some(0) {
             return Err(Error::InvalidState);
         }
@@ -907,13 +842,6 @@ impl LbpLaunchState {
             self.end_timestamp,
         )
         .map_err(|_| Error::InvalidState)?;
-        if self
-            .graduation_hook
-            .as_ref()
-            .is_some_and(|hook| hook.program_id == AccountId::default())
-        {
-            return Err(Error::InvalidState);
-        }
         let expected = match self.mode {
             LbpSetupMode::FixedPrice => *b"LZFXLAUN",
             LbpSetupMode::Weighted { .. } => *b"LZWGLAUN",
@@ -963,14 +891,5 @@ impl LbpLaunchState {
         let state: Self = borsh::from_slice(bytes).map_err(|_| Error::InvalidState)?;
         state.validate_terms()?;
         Ok(state)
-    }
-
-    fn adapter(&self, factory: Actor) -> Option<Actor> {
-        self.graduation_hook.as_ref().map(|hook| {
-            Actor::new(
-                compute_graduation_pda(hook.program_id, factory.account_id),
-                hook.program_id,
-            )
-        })
     }
 }

@@ -218,7 +218,6 @@ fn fixed_price_policy_survives_every_prepare_and_activation_callback() {
     inputs.buy_policy = policy.clone();
     inputs.trade_mode = lbp_core::TradeMode::BuyAndSell;
     inputs.sell_fee_bps = 250;
-    inputs.graduation_adapter = Some(Actor::new(id(70), id(71)));
     input.message = borsh::to_vec(&Message::PrepareFixedPrice { inputs }).unwrap();
     let factory = input.from;
     let mut response = handle(&input).unwrap();
@@ -245,7 +244,6 @@ fn fixed_price_policy_survives_every_prepare_and_activation_callback() {
             assert_eq!(saved.buy_policy, policy);
             assert_eq!(saved.trade_mode, lbp_core::TradeMode::BuyAndSell);
             assert_eq!(saved.sell_fee_bps, 250);
-            assert_eq!(saved.graduation_adapter, Some(Actor::new(id(70), id(71))));
             assert_eq!(
                 saved.settlement_progress,
                 lbp_core::SettlementProgress::Unselected

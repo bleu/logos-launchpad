@@ -131,7 +131,7 @@ async fn load_collection_pool(
         if launch.creation_stage != LbpCreationStage::Complete {
             return Err(ClientError::PoolFundingPending);
         }
-        let pool = load_lbp_pool(client, sale, &launch, actor.account_id).await?;
+        let pool = load_lbp_pool(client, sale, &launch).await?;
         if !pool.funded {
             return Err(ClientError::PoolFundingPending);
         }

@@ -978,19 +978,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "distribution-adapter"
-version = "0.1.0"
-dependencies = [
- "borsh",
- "curve-core",
- "factory-core",
- "integer-math",
- "lee_core",
- "risc0-zkvm",
- "serde",
-]
-
-[[package]]
 name = "docker-generate"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1608,7 +1595,6 @@ dependencies = [
  "borsh",
  "clock_core",
  "curve-core",
- "distribution-adapter",
  "factory-core",
  "lbp-core",
  "lee",

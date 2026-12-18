@@ -1,46 +1,44 @@
 use super::*;
 
 #[test]
-fn settlement_and_graduation_use_expiry_until_the_creator_closes_the_pool() {
-    for hook in [false, true] {
-        let (mut input, mut active) = active_for_route(hook);
-        let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
-        state.early_close_policy = EarlyClosePolicy::CreatorControlled;
-        active.post_state = Some(borsh::to_vec(&state).unwrap().into());
-        let saved = pool_state(&state, input.receiver, true);
-        let (_, scheduled) = settlement(&input, &active, saved.clone(), 100, 0, hook);
-        assert_eq!(scheduled.validity.timestamps.start(), Some(400_000));
+fn settlement_uses_expiry_until_the_creator_closes_the_pool() {
+    let (mut input, mut active) = active();
+    let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
+    state.early_close_policy = EarlyClosePolicy::CreatorControlled;
+    active.post_state = Some(borsh::to_vec(&state).unwrap().into());
+    let saved = pool_state(&state, input.receiver, true);
+    let (_, scheduled) = settlement(&input, &active, saved.clone(), 100, 0);
+    assert_eq!(scheduled.validity.timestamps.start(), Some(400_000));
 
-        input.pre_state = active.post_state.clone().unwrap();
-        input.from = None;
-        input.message = borsh::to_vec(&Message::CloseSale { creator: id(42) }).unwrap();
-        let check = handle(&input).unwrap();
-        let forward = handle(&proof(&input, &check, id(42))).unwrap();
-        let call = &forward.sync_messages[0];
-        let mut close = ReceiveInput {
-            receiver: call.to,
-            from: Some(input.receiver),
-            grants: Default::default(),
-            pre_state: borsh::to_vec(&saved).unwrap().into(),
-            message: call.message.clone(),
-        };
-        let closed = curve_core::handle(&close, input.receiver.program_account_id).unwrap();
-        assert!(closed.validity.timestamps.is_valid_for(399_999));
-        assert!(!closed.validity.timestamps.is_valid_for(400_000));
-        assert_eq!(closed.events.len(), 1);
-        assert!(closed.sync_messages.is_empty());
-        close.pre_state = closed.post_state.unwrap();
-        assert_eq!(
-            curve_core::handle(&close, input.receiver.program_account_id).err(),
-            Some(curve_core::Error::Closed)
-        );
+    input.pre_state = active.post_state.clone().unwrap();
+    input.from = None;
+    input.message = borsh::to_vec(&Message::CloseSale { creator: id(42) }).unwrap();
+    let check = handle(&input).unwrap();
+    let forward = handle(&proof(&input, &check, id(42))).unwrap();
+    let call = &forward.sync_messages[0];
+    let mut close = ReceiveInput {
+        receiver: call.to,
+        from: Some(input.receiver),
+        grants: Default::default(),
+        pre_state: borsh::to_vec(&saved).unwrap().into(),
+        message: call.message.clone(),
+    };
+    let closed = curve_core::handle(&close, input.receiver.program_account_id).unwrap();
+    assert!(closed.validity.timestamps.is_valid_for(399_999));
+    assert!(!closed.validity.timestamps.is_valid_for(400_000));
+    assert_eq!(closed.events.len(), 1);
+    assert!(closed.sync_messages.is_empty());
+    close.pre_state = closed.post_state.unwrap();
+    assert_eq!(
+        curve_core::handle(&close, input.receiver.program_account_id).err(),
+        Some(curve_core::Error::Closed)
+    );
 
-        let saved = curve_core::PoolAccount::decode(&close.pre_state).unwrap();
-        assert!(saved.early_close.is_exercised());
-        let (_, response) = settlement(&input, &active, saved, 100, 0, hook);
-        assert_eq!(response.validity.timestamps.start(), None);
-        assert_eq!(response.validity.timestamps.end(), None);
-    }
+    let saved = curve_core::PoolAccount::decode(&close.pre_state).unwrap();
+    assert!(saved.early_close.is_exercised());
+    let (_, response) = settlement(&input, &active, saved, 100, 0);
+    assert_eq!(response.validity.timestamps.start(), None);
+    assert_eq!(response.validity.timestamps.end(), None);
 }
 
 #[test]
@@ -53,7 +51,6 @@ fn expiry_starts_manual_settlement_with_canonical_collateral_custody() {
         pool_state(&state, input.receiver, true),
         100,
         0,
-        false,
     );
     let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(state.settlement_stage, SettlementStage::Ready);
@@ -76,11 +73,11 @@ fn compute_pool_address(state: &FactoryState, actor: Actor) -> AccountId {
 }
 
 fn withdrawn() -> (ReceiveInput, Response, curve_core::PoolAccount) {
-    withdrawn_for_route(false, 0)
+    withdrawn_with_collateral(0)
 }
 
 fn payout_ready(collateral: u128) -> (ReceiveInput, Response, curve_core::PoolAccount) {
-    let (input, response, mut saved) = withdrawn_for_route(false, collateral);
+    let (input, response, mut saved) = withdrawn_with_collateral(collateral);
     saved.pool.real_reserve0 = 0;
     saved.pool.real_reserve1 = 0;
     (input, response, saved)
@@ -116,7 +113,7 @@ fn reserve_withdrawal_records_unsold_inventory_and_recorded_collateral() {
 #[test]
 fn manual_settlement_pays_both_assets_without_burning_or_paying_surplus() {
     let (input, withdrawn, saved) = payout_ready(50);
-    let (mut input, complete) = settlement(&input, &withdrawn, saved, 817, 67, false);
+    let (mut input, complete) = settlement(&input, &withdrawn, saved, 817, 67);
     let state = FactoryState::decode(complete.post_state.as_ref().unwrap()).unwrap();
     assert_eq!(state.settlement_stage, SettlementStage::Complete);
     assert!(!state.creator_allocation_claimed);
@@ -164,7 +161,7 @@ fn traded_pool_settlement_checks_immutable_k_instead_of_initial_virtual_reserves
         })
         .unwrap();
     assert_ne!(saved.pool.virtual_reserve0, 1000);
-    let (_, ready) = settlement(&input, &active, saved.clone(), 100, 0, false);
+    let (_, ready) = settlement(&input, &active, saved.clone(), 100, 0);
     assert_eq!(
         FactoryState::decode(ready.post_state.as_ref().unwrap())
             .unwrap()
@@ -222,15 +219,24 @@ fn expiry_is_proved_separately_from_the_supplied_zero_lower_bound() {
 }
 
 #[test]
-fn selected_ending_controls_allocation_proceeds_and_hook_payouts() {
+fn selected_ending_controls_allocation_and_proceeds() {
     for ending in [
         EndingPolicy::Scheduled,
         EndingPolicy::Depletion,
         EndingPolicy::Either,
     ] {
         for remaining in [0, 800] {
-            for action in 0..3 {
-                let (mut input, active) = active_for_route(action == 2);
+            for command in [
+                Message::ClaimCreatorAllocation {
+                    creator: id(42),
+                    now: 999,
+                },
+                Message::WithdrawFactoryProceeds {
+                    creator: id(42),
+                    now: 999,
+                },
+            ] {
+                let (mut input, active) = active();
                 let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
                 state.ending_policy = ending;
                 state.end_timestamp = if ending == EndingPolicy::Depletion {
@@ -242,29 +248,12 @@ fn selected_ending_controls_allocation_proceeds_and_hook_payouts() {
                 saved.pool.real_reserve0 = remaining;
                 input.pre_state = borsh::to_vec(&state).unwrap().into();
                 input.from = None;
-                let command = match action {
-                    0 => Message::ClaimCreatorAllocation {
-                        creator: id(42),
-                        now: 999,
-                    },
-                    1 => Message::WithdrawFactoryProceeds {
-                        creator: id(42),
-                        now: 999,
-                    },
-                    _ => Message::ExecuteGraduationHook {
-                        creator_hint: Some(id(42)),
-                    },
-                };
                 input.message = borsh::to_vec(&command).unwrap();
                 let mut response = handle(&input).unwrap();
-                input = if action == 2 {
-                    resolved(&input, &response, id(42))
-                } else {
-                    proof(&input, &response, id(42))
-                };
+                input = proof(&input, &response, id(42));
                 response = handle(&input).unwrap();
                 let mut values = vec![borsh::to_vec(&saved).unwrap()];
-                if action == 0 {
+                if matches!(command, Message::ClaimCreatorAllocation { .. }) {
                     values.push(holding(state.token_definition_id, 100));
                 } else {
                     values.extend([
@@ -323,24 +312,9 @@ fn curve_settlement_progress_and_wire_tags_match_the_payout_stages() {
             vec![17_u128, 29],
         ),
         (
-            SettlementStage::HookReady {
-                unsold: 17,
-                collateral_due: 29,
-            },
-            SettlementProgress::Unselected,
-            3,
-            vec![17, 29],
-        ),
-        (
             SettlementStage::Complete,
             SettlementProgress::ManualComplete,
-            4,
-            vec![],
-        ),
-        (
-            SettlementStage::Graduated,
-            SettlementProgress::Graduated,
-            5,
+            3,
             vec![],
         ),
     ] {
@@ -414,24 +388,13 @@ fn retained_curve_invariant_binds_original_product_and_allows_checked_growth() {
             .unwrap();
     }
     assert!(saved.pool.k > saved.pool.initial_k);
-    for hook in [false, true] {
-        let mut routed = active.clone();
-        let mut terms = state.clone();
-        if hook {
-            terms.graduation_hook = Some(GraduationHook {
-                program_id: id(9),
-                configuration: b"route".to_vec(),
-            });
-        }
-        routed.post_state = Some(borsh::to_vec(&terms).unwrap().into());
-        let (_, ready) = settlement(&input, &routed, saved.clone(), 100, 0, hook);
-        assert_eq!(
-            FactoryState::decode(ready.post_state.as_ref().unwrap())
-                .unwrap()
-                .settlement_stage,
-            SettlementStage::Ready
-        );
-    }
+    let (_, ready) = settlement(&input, &active, saved.clone(), 100, 0);
+    assert_eq!(
+        FactoryState::decode(ready.post_state.as_ref().unwrap())
+            .unwrap()
+            .settlement_stage,
+        SettlementStage::Ready
+    );
     for case in 0..5 {
         let mut forged = saved.clone();
         match case {
@@ -452,29 +415,14 @@ fn retained_curve_invariant_binds_original_product_and_allows_checked_growth() {
                 creator: id(42),
                 now: 400,
             },
-            Message::ExecuteGraduationHook {
-                creator_hint: Some(id(42)),
-            },
         ] {
             let allocation = matches!(command, Message::ClaimCreatorAllocation { .. });
-            let hook = matches!(command, Message::ExecuteGraduationHook { .. });
             let mut request = input.clone();
             request.from = None;
-            let mut terms = state.clone();
-            if hook {
-                terms.graduation_hook = Some(GraduationHook {
-                    program_id: id(9),
-                    configuration: b"route".to_vec(),
-                });
-            }
-            request.pre_state = borsh::to_vec(&terms).unwrap().into();
+            request.pre_state = active.post_state.clone().unwrap();
             request.message = borsh::to_vec(&command).unwrap();
             let response = handle(&request).unwrap();
-            request = if hook {
-                resolved(&request, &response, id(42))
-            } else {
-                proof(&request, &response, id(42))
-            };
+            request = proof(&request, &response, id(42));
             let mut response = handle(&request).unwrap();
             request = reply(&request, &response, borsh::to_vec(&forged).unwrap());
             if allocation {
@@ -498,102 +446,106 @@ fn retained_curve_invariant_binds_original_product_and_allows_checked_growth() {
 
 #[test]
 fn curve_payouts_use_the_withdrawal_snapshot_for_no_buyers_partial_sale_and_depletion() {
-    for hook in [false, true] {
-        for scenario in 0..3 {
-            let (input, active) = active_for_route(hook);
-            let state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
-            let mut saved = pool_state(&state, input.receiver, true);
-            if scenario != 0 {
-                saved
-                    .pool
-                    .swap_exact_input(pool::ExactInputSwap {
-                        token_in: pool::TokenSide::Token1,
-                        amount_in: 100,
-                        min_amount_out: 1,
-                        pool_fee_bps: 0,
-                        protocol_fee_bps: 100,
-                        now: 100,
-                    })
-                    .unwrap();
-                assert!(saved.pool.fees_accrued > 0);
-            }
-            if scenario == 2 {
-                saved.pool.real_reserve0 = 0;
-            }
-            let unsold = saved.pool.real_reserve0;
-            let collateral = saved.pool.real_reserve1;
-            let fees = saved.pool.fees_accrued;
-            let (input, ready) = settlement(&input, &active, saved.clone(), 17, 19, hook);
-            let (input, withdrawn) = settlement(&input, &ready, saved.clone(), 17, 19, hook);
-            assert_eq!(
-                FactoryState::decode(withdrawn.post_state.as_ref().unwrap())
-                    .unwrap()
-                    .settlement_stage,
-                SettlementStage::Withdrawn {
-                    unsold,
-                    collateral_due: collateral
-                }
-            );
-            saved.pool.real_reserve0 = 0;
-            saved.pool.real_reserve1 = 0;
-            let (mut input, mut response) = settlement(
-                &input,
-                &withdrawn,
-                saved.clone(),
-                unsold + 17,
-                collateral + fees + 19,
-                hook,
-            );
-            if hook {
-                input = reply(
-                    &input,
-                    &response,
-                    adapter_state(input.receiver, response.post_state.as_ref().unwrap()),
-                );
-                response = handle(&input).unwrap();
-                let (next, pending) = settlement(
-                    &input,
-                    &response,
-                    saved,
-                    unsold + 17,
-                    collateral + fees + 19,
-                    true,
-                );
-                input = reply(
-                    &next,
-                    &pending,
-                    adapter_state(next.receiver, pending.post_state.as_ref().unwrap()),
-                );
-                response = handle(&input).unwrap();
-            }
-            let calls = ata_transfers(&response);
-            for (definition, eligible) in [
-                (state.token_definition_id, unsold),
-                (state.collateral_definition_id, collateral),
-            ] {
-                let paid: u128 = calls
-                    .iter()
-                    .filter_map(|call| match call {
-                        ata::Message::Transfer {
-                            definition: actual,
-                            amount,
-                            ..
-                        } if *actual == definition => Some(*amount),
-                        _ => None,
-                    })
-                    .sum();
-                assert_eq!(paid, eligible, "hook {hook}, scenario {scenario}");
-            }
-            assert!(
-                calls
-                    .iter()
-                    .all(|call| matches!(call, ata::Message::Transfer { .. }))
-            );
-            assert!(
-                !FactoryState::decode(response.post_state.as_ref().unwrap())
-                    .unwrap()
-                    .creator_allocation_claimed
-            );
+    for scenario in 0..3 {
+        let (input, active) = active();
+        let state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
+        let mut saved = pool_state(&state, input.receiver, true);
+        if scenario != 0 {
+            saved
+                .pool
+                .swap_exact_input(pool::ExactInputSwap {
+                    token_in: pool::TokenSide::Token1,
+                    amount_in: 100,
+                    min_amount_out: 1,
+                    pool_fee_bps: 0,
+                    protocol_fee_bps: 100,
+                    now: 100,
+                })
+                .unwrap();
+            assert!(saved.pool.fees_accrued > 0);
         }
+        if scenario == 2 {
+            saved.pool.real_reserve0 = 0;
+        }
+        let unsold = saved.pool.real_reserve0;
+        let collateral = saved.pool.real_reserve1;
+        let fees = saved.pool.fees_accrued;
+        let (input, ready) = settlement(&input, &active, saved.clone(), 17, 19);
+        let (input, withdrawn) = settlement(&input, &ready, saved.clone(), 17, 19);
+        assert_eq!(
+            FactoryState::decode(withdrawn.post_state.as_ref().unwrap())
+                .unwrap()
+                .settlement_stage,
+            SettlementStage::Withdrawn {
+                unsold,
+                collateral_due: collateral
+            }
+        );
+        saved.pool.real_reserve0 = 0;
+        saved.pool.real_reserve1 = 0;
+        let (_, response) = settlement(
+            &input,
+            &withdrawn,
+            saved,
+            unsold + 17,
+            collateral + fees + 19,
+        );
+        let calls = ata_transfers(&response);
+        for (definition, eligible) in [
+            (state.token_definition_id, unsold),
+            (state.collateral_definition_id, collateral),
+        ] {
+            let paid: u128 = calls
+                .iter()
+                .filter_map(|call| match call {
+                    ata::Message::Transfer {
+                        definition: actual,
+                        amount,
+                        ..
+                    } if *actual == definition => Some(*amount),
+                    _ => None,
+                })
+                .sum();
+            assert_eq!(paid, eligible, "scenario {scenario}");
+        }
+        assert!(
+            calls
+                .iter()
+                .all(|call| matches!(call, ata::Message::Transfer { .. }))
+        );
+        assert!(
+            !FactoryState::decode(response.post_state.as_ref().unwrap())
+                .unwrap()
+                .creator_allocation_claimed
+        );
     }
+}
+
+#[test]
+fn curve_zero_balances_finalize_once() {
+    let (input, active) = active();
+    let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
+    state.settlement_stage = SettlementStage::Withdrawn {
+        unsold: 0,
+        collateral_due: 0,
+    };
+    let mut previous = active;
+    previous.post_state = Some(borsh::to_vec(&state).unwrap().into());
+    let mut saved = pool_state(&state, input.receiver, true);
+    saved.pool.real_reserve0 = 0;
+    saved.pool.real_reserve1 = 0;
+    let (mut input, response) = settlement(&input, &previous, saved, 17, 19);
+    assert!(ata_transfers(&response).is_empty());
+    let stage = FactoryState::decode(response.post_state.as_ref().unwrap())
+        .unwrap()
+        .settlement_stage;
+    assert_eq!(stage, SettlementStage::Complete);
+    input.pre_state = response.post_state.unwrap();
+    input.from = None;
+    input.message = borsh::to_vec(&Message::WithdrawFactoryProceeds {
+        creator: id(42),
+        now: 400,
+    })
+    .unwrap();
+    assert_eq!(handle(&input).err(), Some(Error::AlreadySettled));
 }

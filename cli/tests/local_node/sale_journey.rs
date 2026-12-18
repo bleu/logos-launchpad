@@ -28,7 +28,6 @@ use super::{Fixture, actor_state, balance, check_receipt, required};
 use crate::launchpad;
 
 const INVENTORY: u128 = 800;
-const GRADUATION_RESERVE: u128 = 30;
 const CREATOR_ALLOCATION: u128 = 50;
 const WEIGHTED_SEED: u128 = 1_000;
 
@@ -177,7 +176,6 @@ impl Journey {
         let creator = self.fixture.creator.to_string();
         let collateral = self.fixture.collateral.to_string();
         let inventory = INVENTORY.to_string();
-        let reserve = GRADUATION_RESERVE.to_string();
         let allocation = CREATOR_ALLOCATION.to_string();
         let end_arg = end.map(|second| second.to_string());
         let now = self.now().await?;
@@ -221,8 +219,6 @@ impl Journey {
             "ipfs://local-sale",
             "--sale-reserve",
             &inventory,
-            "--graduation-reserve",
-            &reserve,
             "--creator-allocation",
             &allocation,
         ]);
@@ -290,11 +286,10 @@ impl Journey {
             self.fixture.collateral.to_string()
         );
         assert_eq!(number(&terms["sale_inventory"])?, INVENTORY);
-        assert_eq!(number(&terms["graduation_reserve"])?, GRADUATION_RESERVE);
         assert_eq!(number(&terms["creator_allocation"])?, CREATOR_ALLOCATION);
         assert_eq!(
             number(&terms["total_supply"])?,
-            INVENTORY + GRADUATION_RESERVE + CREATOR_ALLOCATION
+            INVENTORY + CREATOR_ALLOCATION
         );
         assert_eq!(terms["end_timestamp"], serde_json::json!(end));
         assert_eq!(terms["trade_mode"], "buy-and-sell");
@@ -585,7 +580,7 @@ impl Journey {
         assert_eq!(self.holding(sale.pool, collateral).await?, 0);
         assert_eq!(
             self.holding(creator, sale.token).await?,
-            creator_tokens + unsold + GRADUATION_RESERVE
+            creator_tokens + unsold
         );
         assert_eq!(
             self.holding(creator, collateral).await?,
@@ -604,7 +599,7 @@ impl Journey {
         assert_eq!(claimed[claim_field], true);
         assert_eq!(
             self.holding(creator, sale.token).await?,
-            creator_tokens + unsold + GRADUATION_RESERVE + CREATOR_ALLOCATION
+            creator_tokens + unsold + CREATOR_ALLOCATION
         );
         Ok(())
     }

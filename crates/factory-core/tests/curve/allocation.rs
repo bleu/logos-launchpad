@@ -121,8 +121,7 @@ fn curve_allocation_read_emits_only_actual_allocation_payment() {
         let (mut input, active) = active();
         let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
         state.creator_allocation = amount;
-        state.total_supply =
-            total_supply(state.sale_reserve, state.graduation_reserve, amount).unwrap();
+        state.total_supply = total_supply(state.sale_reserve, amount).unwrap();
         let pool = pool_state(&state, input.receiver, true);
         let creator = if self_recipient {
             state.creator_escrow_id
