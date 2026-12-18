@@ -13,7 +13,7 @@ fn policy_params() -> PoolCreateParams {
         virtual_reserve0: 100,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     }

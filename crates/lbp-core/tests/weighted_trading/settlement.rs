@@ -195,7 +195,7 @@ fn weighted_settlement_available_when_frozen() {
 #[test]
 fn weighted_settlement_available_when_paused() {
     let (input, mut state) = funded();
-    state.trade_control.set_paused(true).unwrap();
+    state.trade_control.set_paused(true);
     let response = settle(
         &input,
         &state,
@@ -487,130 +487,113 @@ fn weighted_settlement_rejects_recorded_seed_shortfall_even_with_vault_surplus()
 fn weighted_completed_retries_still_check_factory_mode_and_recipient() {
     use lbp_core::SettlementProgress;
     let (mut input, mut state) = funded();
-    for progress in [
-        SettlementProgress::ManualComplete,
-        SettlementProgress::Graduated,
+    state.settlement_progress = SettlementProgress::ManualComplete;
+    state.recorded_collateral = 0;
+    state.remaining_inventory = 0;
+    input.pre_state = borsh::to_vec(&state).unwrap().into();
+    input.message = borsh::to_vec(&Message::SettleWeighted { creator: id(50) }).unwrap();
+    for from in [
+        None,
+        Some(Actor::new(id(50), id(8))),
+        Some(Actor::new(id(99), state.factory_program_id)),
+        Some(Actor::new(state.factory_owner, id(99))),
     ] {
-        state.settlement_progress = progress;
-        state.recorded_collateral = 0;
-        state.remaining_inventory = 0;
-        input.pre_state = borsh::to_vec(&state).unwrap().into();
-        input.message = borsh::to_vec(&Message::SettleWeighted { creator: id(50) }).unwrap();
-        for from in [
-            None,
-            Some(Actor::new(id(50), id(8))),
-            Some(Actor::new(id(99), state.factory_program_id)),
-            Some(Actor::new(state.factory_owner, id(99))),
-        ] {
-            input.from = from;
-            assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
-        }
-        input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
-        let retry = handle(&input).unwrap();
-        assert_eq!(state_of(&retry), state);
-        assert!(retry.sync_messages.is_empty());
-        assert_eq!(retry.validity.timestamps.start(), Some(3_000_000));
-        input.message = borsh::to_vec(&Message::SettleWeighted {
-            creator: AccountId::default(),
-        })
-        .unwrap();
+        input.from = from;
         assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
-        input.message = borsh::to_vec(&Message::SettleFixedPrice {
-            creator: id(50),
-            now: 3000,
-        })
-        .unwrap();
-        assert_eq!(handle(&input).err(), Some(lbp_core::Error::InvalidMessage));
     }
+    input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
+    let retry = handle(&input).unwrap();
+    assert_eq!(state_of(&retry), state);
+    assert!(retry.sync_messages.is_empty());
+    assert_eq!(retry.validity.timestamps.start(), Some(3_000_000));
+    input.message = borsh::to_vec(&Message::SettleWeighted {
+        creator: AccountId::default(),
+    })
+    .unwrap();
+    assert_eq!(handle(&input).err(), Some(lbp_core::Error::Unauthorized));
+    input.message = borsh::to_vec(&Message::SettleFixedPrice {
+        creator: id(50),
+        now: 3000,
+    })
+    .unwrap();
+    assert_eq!(handle(&input).err(), Some(lbp_core::Error::InvalidMessage));
 }
 
 #[test]
-fn receipt_settlement_keeps_selected_ending_and_net_collateral_for_both_routes() {
+fn receipt_settlement_keeps_selected_ending_and_net_collateral() {
     let (input, original) = funded();
     for ending in [
         lbp_core::EndingPolicy::Scheduled,
         lbp_core::EndingPolicy::Either,
     ] {
         for remaining in [0, 1] {
-            for route in [
-                lbp_core::SettlementRoute::Manual,
-                lbp_core::SettlementRoute::Graduation,
-            ] {
-                let mut state = original.clone();
-                state.ending_policy = ending;
-                state.remaining_inventory = remaining;
-                state.recorded_collateral = 149;
-                state.accrued_fees = 1;
-                state.graduation_adapter = Some(Actor::new(id(70), id(71)));
-                if let lbp_core::PoolMode::Weighted {
-                    pricing_collateral, ..
-                } = &mut state.mode
-                {
-                    *pricing_collateral = 149;
-                }
-                if route == lbp_core::SettlementRoute::Manual {
-                    state.graduation_adapter = None;
-                }
-                let adapter = state.graduation_adapter;
-                let message = Message::Settle {
-                    route,
-                    creator: id(50),
-                    adapter,
-                };
-                let response = settle(
+            let mut state = original.clone();
+            state.ending_policy = ending;
+            state.remaining_inventory = remaining;
+            state.recorded_collateral = 149;
+            state.accrued_fees = 1;
+            if let lbp_core::PoolMode::Weighted {
+                pricing_collateral, ..
+            } = &mut state.mode
+            {
+                *pricing_collateral = 149;
+            }
+            let message = Message::Settle { creator: id(50) };
+            let response = settle(
+                &input,
+                &state,
+                message.clone(),
+                config(100, id(43), false),
+                [150, remaining],
+            )
+            .unwrap();
+            let expected = if ending == lbp_core::EndingPolicy::Either && remaining == 0 {
+                None
+            } else {
+                Some(3_000_000)
+            };
+            assert_eq!(response.validity.timestamps.start(), expected);
+            let lbp_core::SettlementReply::Applied { receipt } =
+                borsh::from_slice(&response.sync_messages.last().unwrap().message).unwrap()
+            else {
+                panic!("expected applied receipt")
+            };
+            assert_eq!(receipt.eligible.collateral, 149);
+            assert_eq!(receipt.eligible.launch_tokens, remaining);
+            assert_eq!(receipt.creator, id(50));
+            assert_eq!(
+                receipt.progress,
+                lbp_core::SettlementProgress::ManualComplete
+            );
+            let mut finalize = input.clone();
+            finalize.from = Some(receipt.factory);
+            finalize.pre_state = response.post_state.unwrap();
+            finalize.message = borsh::to_vec(&Message::FinalizeSettlement {
+                receipt_hash: receipt.hash(),
+            })
+            .unwrap();
+            let completed = handle(&finalize).unwrap();
+            let next = state_of(&completed);
+            assert_eq!(next.remaining_inventory, remaining);
+            assert_eq!(next.settlement_progress, receipt.progress);
+            assert_eq!(completed.validity.timestamps.start(), expected);
+            if let lbp_core::PoolMode::Weighted {
+                pricing_collateral, ..
+            } = &mut state.mode
+            {
+                *pricing_collateral = 150;
+            }
+            assert_eq!(
+                settle(
                     &input,
                     &state,
-                    message.clone(),
+                    message,
                     config(100, id(43), false),
-                    [150, remaining],
+                    [150, remaining]
                 )
-                .unwrap();
-                let expected = if ending == lbp_core::EndingPolicy::Either && remaining == 0 {
-                    None
-                } else {
-                    Some(3_000_000)
-                };
-                assert_eq!(response.validity.timestamps.start(), expected);
-                let lbp_core::SettlementReply::Applied { receipt } =
-                    borsh::from_slice(&response.sync_messages.last().unwrap().message).unwrap()
-                else {
-                    panic!("expected applied receipt")
-                };
-                assert_eq!(receipt.eligible.collateral, 149);
-                assert_eq!(
-                    receipt.payouts.creator.collateral + receipt.payouts.adapter.collateral,
-                    149
-                );
-                let mut finalize = input.clone();
-                finalize.from = Some(receipt.factory);
-                finalize.pre_state = response.post_state.unwrap();
-                finalize.message = borsh::to_vec(&Message::FinalizeSettlement {
-                    receipt_hash: receipt.hash(),
-                })
-                .unwrap();
-                let completed = handle(&finalize).unwrap();
-                let next = state_of(&completed);
-                assert_eq!(next.remaining_inventory, remaining);
-                assert_eq!(next.settlement_progress, receipt.progress);
-                assert_eq!(completed.validity.timestamps.start(), expected);
-                if let lbp_core::PoolMode::Weighted {
-                    pricing_collateral, ..
-                } = &mut state.mode
-                {
-                    *pricing_collateral = 150;
-                }
-                assert_eq!(
-                    settle(
-                        &input,
-                        &state,
-                        message,
-                        config(100, id(43), false),
-                        [150, remaining]
-                    )
-                    .err(),
-                    Some(lbp_core::Error::InvalidState)
-                );
-            }
+                .err(),
+                Some(lbp_core::Error::InvalidState)
+            );
         }
     }
 }

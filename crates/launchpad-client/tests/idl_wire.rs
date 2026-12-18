@@ -44,13 +44,8 @@ where
 #[test]
 fn state_reads_keep_their_program_specific_tags_on_wire() {
     assert_wire(curve_core::Message::ReadState, "00");
-    assert_wire(factory_core::Message::ReadState, "07");
-    assert_wire(factory_core::AdapterMessage::ReadState, "01");
-    for (module, message, tag) in [
-        ("curve", "Message", 0),
-        ("factory", "Message", 7),
-        ("hook", "AdapterMessage", 1),
-    ] {
+    assert_wire(factory_core::Message::ReadState, "06");
+    for (module, message, tag) in [("curve", "Message", 0), ("factory", "Message", 6)] {
         assert_eq!(
             variant(module, message, "ReadState"),
             json!({

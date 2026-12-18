@@ -1,4 +1,4 @@
-use curve_core::token_custody::{ata_actor, token, token_actor};
+use curve_core::token_custody::ata_actor;
 use factory_core::{LbpCreationStage, Message};
 use lee_core::{
     account::Actor,
@@ -8,14 +8,14 @@ use lee_core::{
 pub struct Creation {
     factory: Actor,
     namespace: Actor,
-    mint: SyncMessage,
+    deposit_response: SyncMessage,
     continuations: [SyncMessage; 3],
 }
 
 impl Creation {
     pub fn new(input: &ReceiveInput, response: &Response) -> Self {
         let stages = [
-            LbpCreationStage::Minted,
+            LbpCreationStage::Depositing,
             LbpCreationStage::Allocated,
             LbpCreationStage::PoolPrepared,
         ];
@@ -54,7 +54,7 @@ impl Creation {
                 ),
                 _ => panic!("expected a create message"),
             };
-        let [read, mint, continuations @ ..] = response.sync_messages.as_slice() else {
+        let [read, deposit_response, continuations @ ..] = response.sync_messages.as_slice() else {
             panic!("expected a namespace read and queued setup calls");
         };
         assert!(read.grants.is_empty());
@@ -62,9 +62,11 @@ impl Creation {
         let funding_actor = ata_actor(creator);
         let role_grants: std::collections::BTreeSet<_> =
             input.grants.get(&role_actor).copied().into_iter().collect();
-        assert_eq!(mint.to, input.receiver);
-        assert!(mint.pda_seeds.is_empty());
-        assert_eq!(mint.grants, role_grants);
+        assert_eq!(deposit_response.to, input.receiver);
+        assert!(deposit_response.pda_seeds.is_empty());
+        let mut deposit_grants = role_grants.clone();
+        deposit_grants.extend(input.grants.get(&funding_actor).copied());
+        assert_eq!(deposit_response.grants, deposit_grants);
         let namespace_actor =
             Actor::new(curve_core::compute_config_pda(namespace, program), program);
         assert_eq!(read.to, namespace_actor);
@@ -92,7 +94,7 @@ impl Creation {
         Self {
             factory: input.receiver,
             namespace: read.to,
-            mint: mint.clone(),
+            deposit_response: deposit_response.clone(),
             continuations,
         }
     }
@@ -110,43 +112,8 @@ impl Creation {
         }
     }
 
-    pub fn finish_mint(&self, ready: &Response) -> Response {
-        let mut response = Self::finish_call(self.factory, &self.mint, ready).unwrap();
-        let request = response.sync_messages.last().unwrap();
-        if matches!(
-            borsh::from_slice(&request.message),
-            Ok(token::Message::LendInitialHoldingGrant { .. })
-        ) {
-            let issued =
-                factory_core::handle(&Self::holding_grant_reply(self.factory, &response)).unwrap();
-            response.validity = response.validity.intersect(issued.validity).unwrap();
-            response.sync_messages.extend(issued.sync_messages);
-            response.events.extend(issued.events);
-            response.post_state = issued.post_state.or(response.post_state);
-        }
-        response
-    }
-
-    pub fn holding_grant_reply(factory: Actor, response: &Response) -> ReceiveInput {
-        use lee_core::account::AccountId;
-
-        let request = response.sync_messages.last().unwrap();
-        let token::Message::LendInitialHoldingGrant { seed } =
-            borsh::from_slice(&request.message).unwrap()
-        else {
-            panic!("expected raw mint holding grant request");
-        };
-        let holding = AccountId::for_public_pda(&factory.program_account_id, &seed);
-        assert_eq!(request.to, token_actor(holding));
-        assert_eq!(request.pda_seeds, [seed].into_iter().collect());
-        assert!(request.grants.is_empty());
-        ReceiveInput {
-            receiver: factory,
-            from: Some(request.to),
-            grants: [request.to].into(),
-            pre_state: response.post_state.clone().unwrap(),
-            message: borsh::to_vec(&token::InitialHoldingGrant { holding }).unwrap(),
-        }
+    pub fn finish_deposit(&self, ready: &Response) -> Response {
+        Self::finish_call(self.factory, &self.deposit_response, ready).unwrap()
     }
 
     pub fn finish_call(
@@ -161,7 +128,7 @@ impl Creation {
     }
 
     pub fn assert_rejects_external_continuation(&self, previous: &Response) {
-        let mut input = self.continuation(previous, LbpCreationStage::Minted);
+        let mut input = self.continuation(previous, LbpCreationStage::Depositing);
         for sender in [
             None,
             Some(Actor::new(
@@ -183,7 +150,7 @@ impl Creation {
 
     pub fn continuation(&self, previous: &Response, stage: LbpCreationStage) -> ReceiveInput {
         let index = match stage {
-            LbpCreationStage::Minted => 0,
+            LbpCreationStage::Depositing => 0,
             LbpCreationStage::Allocated => 1,
             LbpCreationStage::PoolPrepared => 2,
             LbpCreationStage::Complete => panic!("creation is already complete"),

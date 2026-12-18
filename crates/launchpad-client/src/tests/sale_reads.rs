@@ -18,9 +18,9 @@ use super::{launchpad_transport, lbp_fixture};
 async fn reads_saved_curve_terms_before_the_pool_exists() {
     let sale = sale();
     let mut state = valid_factory_state(sale);
-    state.creation_stage = CreationStage::Minted;
+    state.creation_stage = CreationStage::Depositing;
     state.settlement_stage = SettlementStage::Unstarted;
-    let mut transport = launchpad_transport::FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     transport.save(
         Actor::new(
             factory_pool_addresses(sale).factory,
@@ -36,8 +36,13 @@ async fn reads_saved_curve_terms_before_the_pool_exists() {
     else {
         panic!("expected bonding-curve terms");
     };
-    assert_eq!(info.setup_stage, CreationStage::Minted);
+    assert_eq!(info.setup_stage, CreationStage::Depositing);
     assert_eq!(info.terms.sale_inventory, 800);
+    assert_eq!(info.terms.deposit, 850);
+    assert_eq!(info.terms.total_supply, 12_000);
+    assert_eq!(info.terms.mint_authority, Some(AccountId::new([52; 32])));
+    assert_eq!(info.terms.current_total_supply, 15_000);
+    assert_eq!(info.terms.current_mint_authority, None);
     assert_eq!(info.initial_virtual_collateral_reserve, 100);
     assert!(info.pool.is_none());
 }
@@ -46,7 +51,7 @@ fn saved_lbp_transport(weighted: bool) -> launchpad_transport::FixtureTransport 
     let sale = lbp_sale();
     let mut state = valid_lbp_factory_state(weighted);
     state.creation_stage = factory_core::LbpCreationStage::Allocated;
-    let mut transport = launchpad_transport::FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     transport.save(
         Actor::new(lbp_addresses(sale).factory, sale.factory_program_id),
         borsh::to_vec(&state).unwrap(),
@@ -122,9 +127,13 @@ async fn completed_lbp_reads_require_the_canonical_pool() {
 async fn completed_lbp_reads_reject_substituted_pool_terms() {
     let sale = lbp_sale();
     let factory = Actor::new(lbp_addresses(sale).factory, sale.factory_program_id);
-    let state = valid_lbp_factory_state(true);
+    let mut state = valid_lbp_factory_state(true);
+    state.creator_fee_recipient = AccountId::new([17; 32]);
+    state.creator_fee_bps = 500;
     let mut pool = lbp_fixture::funded_pool(factory, &state);
-    let mut transport = launchpad_transport::FixtureTransport::default();
+    pool.accrued_creator_fees = 3;
+    pool.accrued_fees = 7;
+    let mut transport = super::fixtures::token_transport();
     transport.save(factory, borsh::to_vec(&state).unwrap());
     let pool_actor = Actor::new(state.pool_id, sale.lbp_program_id);
     transport.save(pool_actor, borsh::to_vec(&pool).unwrap());
@@ -133,8 +142,21 @@ async fn completed_lbp_reads_reject_substituted_pool_terms() {
     let SaleInfo::Weighted(info) = load_sale_info(&transport, selection).await.unwrap() else {
         panic!("expected weighted terms");
     };
-    assert!(info.sale.pool.unwrap().funded);
-
+    let observation = info.sale.pool.unwrap();
+    assert!(observation.funded);
+    assert_eq!(observation.accrued_fees, 7);
+    assert_eq!(observation.accrued_creator_fees, 3);
+    assert_eq!(
+        info.sale.terms.creator_fee_recipient,
+        state.creator_fee_recipient
+    );
+    pool.creator_fee_recipient = AccountId::new([18; 32]);
+    transport.save(pool_actor, borsh::to_vec(&pool).unwrap());
+    assert!(matches!(
+        load_sale_info(&transport, selection).await,
+        Err(ClientError::FactorySaleMismatch)
+    ));
+    pool.creator_fee_recipient = state.creator_fee_recipient;
     pool.start_timestamp = 11;
     transport.save(pool_actor, borsh::to_vec(&pool).unwrap());
     assert!(matches!(
@@ -164,7 +186,7 @@ async fn active_curve_read_keeps_saved_and_observed_reserves_separate() {
     let mut pool = matching_factory_pool(&state);
     pool.pool.real_reserve0 = 700;
     pool.pool.virtual_reserve1 = 120;
-    let mut transport = launchpad_transport::FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     transport.save(
         Actor::new(
             factory_pool_addresses(sale).factory,
@@ -278,7 +300,7 @@ async fn resolves_curve_pool_using_the_factory_salt_and_trusted_pin() {
     let sale = sale();
     let factory = valid_factory_state(sale);
     let pool = matching_factory_pool(&factory);
-    let mut transport = launchpad_transport::FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     save_actor(
         &mut transport,
         Actor::new(pool.owner, sale.factory_program_id),
@@ -320,7 +342,7 @@ async fn resolves_curve_pool_using_the_factory_salt_and_trusted_pin() {
     };
     assert_eq!(**saved_factory, factory);
     assert_eq!(**saved_pool, pool);
-    let SaleInfo::BondingCurve(info) = resolved.into_sale_info().unwrap() else {
+    let SaleInfo::BondingCurve(info) = resolved.into_sale_info(&transport).await.unwrap() else {
         panic!("expected curve terms");
     };
     assert_eq!(info.terms.pool, factory.pool_id);
@@ -337,7 +359,7 @@ async fn resolves_lbp_modes_from_the_saved_factory_and_pool() {
     ] {
         let factory = valid_lbp_factory_state(weighted);
         let pool = lbp_fixture::funded_pool(factory_actor, &factory);
-        let mut transport = launchpad_transport::FixtureTransport::default();
+        let mut transport = super::fixtures::token_transport();
         save_actor(&mut transport, factory_actor, &factory);
         save_actor(
             &mut transport,
@@ -363,7 +385,7 @@ async fn resolves_lbp_modes_from_the_saved_factory_and_pool() {
         };
         assert_eq!(**saved_factory, factory);
         assert_eq!(**saved_pool, pool);
-        match resolved.into_sale_info().unwrap() {
+        match resolved.into_sale_info(&transport).await.unwrap() {
             SaleInfo::FixedPrice(info) if !weighted => {
                 assert_eq!(info.sale.terms.pool, factory.pool_id);
                 assert_eq!(info.price, factory.price);
@@ -563,7 +585,7 @@ async fn sale_info_by_pool_reports_unfunded_setup() {
     factory.settlement_stage = SettlementStage::Unstarted;
     let mut pool = matching_factory_pool(&factory);
     pool.funded = false;
-    let mut transport = launchpad_transport::FixtureTransport::default();
+    let mut transport = super::fixtures::token_transport();
     save_actor(
         &mut transport,
         Actor::new(pool.owner, sale.factory_program_id),

@@ -1,8 +1,9 @@
-use super::{admin_call, create_controls_sale, emergency_key, fresh_sale, namespace_config};
+use super::{admin_call, create_controls_sale, emergency_key, namespace_config};
 use crate::fixture::{
     AUTHORITY, CURVE, TREASURY, balance, base_state, curve_call, curve_sale_fixture, id, key,
     rejected_without_changes, role_holder, signed_role_call,
 };
+use launchpad_client::build_set_factory_paused_invocation;
 use lee::{AccountId, Actor};
 use lez_compat_core::authority::Message as AuthorityMessage;
 
@@ -334,7 +335,9 @@ fn emergency_transfer_preserves_freeze_and_all_noop_calls_require_current_author
 #[test]
 #[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn namespace_freeze_and_emergency_transfer_do_not_control_another_namespace_sale() {
-    let mut first = fresh_sale(1, None);
+    let mut first = crate::fixture::factory_fixture_with_supply(900);
+    first.actors.push(Actor::new(id(&emergency_key()), CURVE));
+    create_controls_sale(&mut first, 1, None, curve_core::EarlyClosePolicy::Disabled);
     let second_admin = key(63);
     let second_namespace = id(&second_admin);
     let participant = key(49);
@@ -366,6 +369,7 @@ fn namespace_freeze_and_emergency_transfer_do_not_control_another_namespace_sale
         first.state,
         first.actors,
         second_namespace,
+        first.definition,
         first.collateral,
         &[id(&key(48)), id(&participant)],
     );
@@ -373,10 +377,10 @@ fn namespace_freeze_and_emergency_transfer_do_not_control_another_namespace_sale
         &mut second,
         1,
         None,
-        curve_core::PausePolicy::Disabled,
-        curve_core::EarlyClosePolicy::Disabled,
+        curve_core::EarlyClosePolicy::CreatorControlled,
     );
     assert_ne!(first.pool, second.pool);
+    let pause_second = build_set_factory_paused_invocation(second.sale(), id(&participant), true);
     let state = &mut second.state;
     let actors = &second.actors;
     admin_call(
@@ -425,6 +429,18 @@ fn namespace_freeze_and_emergency_transfer_do_not_control_another_namespace_sale
                     namespace: first.namespace,
                     protocol_fee_bps: 100,
                 },
+            )
+        },
+        "Unauthorized",
+    );
+    rejected_without_changes(
+        state,
+        |state| {
+            crate::fixture::execute_invocation(
+                state,
+                &pause_second,
+                &[&participant],
+                second.inclusion_timestamp_ms,
             )
         },
         "Unauthorized",

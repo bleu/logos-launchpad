@@ -59,9 +59,9 @@ fn weighted_trade_events_use_net_pricing_input_and_trusted_time_for_both_forms()
 
                 fee_bps: 100,
 
-                retained_fee: 0,
+                creator_fee: 0,
 
-                sell_fee_bps: 0,
+                creator_fee_bps: 0,
                 pricing_time: Some(1500)
             }
         );
@@ -149,11 +149,10 @@ fn weighted_settlement_events_report_both_assets_and_scheduled_closure() {
 }
 
 #[test]
-fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks() {
+fn weighted_depletion_waits_for_schedule_and_completed_settlement_cannot_pay_again() {
     use curve_core::events::*;
     let (input, mut state) = funded();
     state.remaining_inventory = 0;
-    state.graduation_adapter = None;
     let response = settle(
         &input,
         &state,
@@ -187,16 +186,12 @@ fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks
         settle(
             &input,
             &next,
-            Message::Settle {
-                route: lbp_core::SettlementRoute::Graduation,
-                creator: id(50),
-                adapter: next.graduation_adapter,
-            },
+            Message::Settle { creator: id(50) },
             config(100, id(43), false),
             [900, 0],
         )
         .err(),
-        Some(lbp_core::Error::InvalidTerms)
+        Some(lbp_core::Error::InvalidState)
     );
     let manual_retry = handle(&ReceiveInput {
         receiver: input.receiver,
@@ -208,23 +203,21 @@ fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks
     .unwrap();
     assert!(sale_events(&manual_retry).is_empty());
     assert_eq!(state_of(&manual_retry), next);
-    state.graduation_adapter = Some(Actor::new(id(70), id(71)));
-    let hook = settle(
+    let applied = settle(
         &input,
         &state,
-        Message::Settle {
-            route: lbp_core::SettlementRoute::Graduation,
-            creator: id(50),
-            adapter: state.graduation_adapter,
-        },
+        Message::Settle { creator: id(50) },
         config(100, id(43), false),
         [100, 0],
     )
     .unwrap();
-    assert_eq!(sale_events(&hook).len(), sale_events(&response).len() - 1);
-    assert_eq!(hook.validity.timestamps.start(), Some(3_000_000));
+    assert_eq!(
+        sale_events(&applied).len(),
+        sale_events(&response).len() - 1
+    );
+    assert_eq!(applied.validity.timestamps.start(), Some(3_000_000));
     let lbp_core::SettlementReply::Applied { receipt } =
-        borsh::from_slice(&hook.sync_messages.last().unwrap().message).unwrap()
+        borsh::from_slice(&applied.sync_messages.last().unwrap().message).unwrap()
     else {
         panic!("expected receipt")
     };
@@ -232,7 +225,7 @@ fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks
         receiver: input.receiver,
         from: Some(receipt.factory),
         grants: Default::default(),
-        pre_state: hook.post_state.unwrap(),
+        pre_state: applied.post_state.unwrap(),
         message: borsh::to_vec(&Message::FinalizeSettlement {
             receipt_hash: receipt.hash(),
         })
@@ -244,7 +237,7 @@ fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks
         sale_events(&done)[0].kind,
         SaleEventKindV1::Settlement {
             step: SettlementStepV1::Completed,
-            route: Some(SettlementRouteV1::Graduation),
+            route: Some(SettlementRouteV1::Manual),
             effects: vec![]
         }
     );
@@ -259,7 +252,10 @@ fn weighted_depletion_waits_for_schedule_and_zero_manual_completion_blocks_hooks
         pre_state: borsh::to_vec(&completed).unwrap().into(),
         message: borsh::to_vec(&Message::SettleWeighted { creator: id(51) }).unwrap(),
     });
-    assert_eq!(repeated.err(), Some(lbp_core::Error::InvalidTerms));
+    let repeated = repeated.unwrap();
+    assert!(repeated.sync_messages.is_empty());
+    assert!(sale_events(&repeated).is_empty());
+    assert_eq!(state_of(&repeated), completed);
 }
 
 #[test]
@@ -280,8 +276,8 @@ fn weighted_setup_events_preserve_configured_seed_and_activated_accounting() {
             reserve1: 100,
             policies: EventPoliciesV1 {
                 ending: lbp_core::EndingPolicy::Scheduled,
-                pause: lbp_core::PausePolicy::AuthorityControlled,
-                sell_fee_bps: 0,
+                creator_fee_bps: 0,
+                creator_fee_recipient: *id(61).value(),
             }
         }
     );

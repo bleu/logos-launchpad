@@ -77,10 +77,10 @@ pub(super) fn namespace() -> ActorState {
 pub(super) fn create_message() -> Message {
     Message::CreatePool {
         buy_policy: crate::BuyPolicy::Open,
-        pause_policy: crate::PausePolicy::Disabled,
         early_close_policy: crate::EarlyClosePolicy::default(),
         ending_policy: crate::EndingPolicy::Scheduled,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
+        creator_fee_recipient: AccountId::default(),
         per_block_token_limit: None,
         namespace: NS,
         token0_definition_id: TOKEN0,
@@ -122,7 +122,7 @@ pub(super) fn reply_to(
 pub(super) fn pool_state() -> PoolAccount {
     PoolAccount {
         buy_policy: crate::BuyPolicy::Open,
-        trade_control: crate::TradeControl::new(crate::PausePolicy::Disabled),
+        trade_control: crate::TradeControl::Running,
         early_close: crate::EarlyCloseControl::Disabled,
         allowed_input_token: None,
         funded: true,
@@ -133,13 +133,14 @@ pub(super) fn pool_state() -> PoolAccount {
         token1_definition_id: TOKEN1,
         owner: owner(),
         owner_program: (FACTORY, FACTORY_SEED),
+        creator_fee_recipient: AccountId::default(),
         pool: pool::Pool::create(pool::PoolCreateParams {
             token0_amount: 800,
             token1_amount: 100,
             virtual_reserve0: 1000,
             virtual_reserve1: 100,
             ending_policy: pool::EndingPolicy::Scheduled,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_timestamp: Some(42),
             close_on_depletion: None,
         })

@@ -36,16 +36,7 @@ fn fee_batch_collects_fixed_and_weighted_fees_into_one_treasury_holding() {
 #[test]
 fn fee_batch_collects_from_all_three_pricing_engines() {
     let (mut state, [fixed, weighted]) = fixed_and_weighted();
-    let curve = curve_factory_env_with_fee(
-        false,
-        vec![],
-        factory_core::GraduationPolicy::default(),
-        launchpad_methods::GRADUATION_FAULT_ADAPTER_ELF,
-        0,
-        [26; 32],
-        100,
-        curve_core::EarlyClosePolicy::Disabled,
-    );
+    let curve = curve_factory_env_with_fee([26; 32], 100, curve_core::EarlyClosePolicy::Disabled);
     state = state.with_public_accounts(
         [
             curve.factory,
@@ -213,10 +204,7 @@ fn fixed_and_weighted() -> (V03State, [(AccountId, Actor); 2]) {
     fixed.buy(100, 156);
     let (weighted, launch, pool, ..) = weighted_factory_env_with_salt(
         true,
-        None,
         lbp_core::TradeMode::BuyOnly,
-        0,
-        factory_core::GraduationPolicy::default(),
         0,
         [25; 32],
         curve_core::EarlyClosePolicy::Disabled,

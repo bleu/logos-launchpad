@@ -223,31 +223,34 @@ fn malformed_policy_quotes_keep_the_quote_error_label_and_source() {
 }
 
 #[test]
-fn curve_quotes_expose_retained_fee_without_changing_buy_quotes() {
+fn curve_quotes_charge_both_fees_on_buys_and_sells() {
     let (mut pool, mut config) = pool_snapshot();
     config.protocol_fee_bps = 1_000;
     let zero_sell = quote_sell(&pool, &config, 250, 1).unwrap();
     let zero_buy = quote_buy_with_collateral(&pool, &config, 25, 1, None).unwrap();
-    assert_eq!(zero_sell.retained_fee, 0);
-    pool.pool.sell_fee_bps = 500;
+    assert_eq!(zero_sell.creator_fee, 0);
+    pool.pool.creator_fee_bps = 500;
+    pool.creator_fee_recipient = lee::AccountId::new([17; 32]);
     let sell = quote_sell(&pool, &config, 250, 1).unwrap();
     assert_eq!(
         (
             sell.raw_amount_out,
             sell.protocol_fee,
-            sell.retained_fee,
+            sell.creator_fee,
             sell.amount_out
         ),
         (20, 2, 1, 17)
     );
+    let buy = quote_buy_with_collateral(&pool, &config, 25, 1, None).unwrap();
     assert_eq!(
-        quote_buy_with_collateral(&pool, &config, 25, 1, None).unwrap(),
-        zero_buy
+        (buy.effective_amount_in, buy.protocol_fee, buy.creator_fee),
+        (20, 3, 2)
     );
+    assert!(buy.amount_out < zero_buy.amount_out);
     assert_eq!(pool.pool.k, pool.pool.initial_k);
     config.protocol_fee_bps = 9_500;
     assert!(quote_sell(&pool, &config, 250, 1).is_err());
-    assert!(quote_buy_with_collateral(&pool, &config, 100, 1, None).is_ok());
+    assert!(quote_buy_with_collateral(&pool, &config, 100, 1, None).is_err());
 }
 
 #[test]

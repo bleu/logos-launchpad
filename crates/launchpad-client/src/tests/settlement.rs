@@ -15,13 +15,15 @@ use super::fixtures::{CURVE_PROGRAM_ID, FACTORY_PROGRAM_ID, sale, valid_factory_
 fn settlement_admits_escrow_and_current_creator_and_treasury_holdings() {
     let creator = AccountId::new([9; 32]);
     let treasury = AccountId::new([10; 32]);
-    let call = build_withdraw_factory_proceeds_invocation(sale(), creator, treasury, 0);
+    let recipient = AccountId::new([17; 32]);
+    let call = build_withdraw_factory_proceeds_invocation(sale(), creator, treasury, recipient, 0);
     let a = factory_pool_addresses(sale());
     let mentions = call.account_mentions();
     for account in [
         a.creator_escrow,
         holding_address(creator, sale().collateral_definition),
         holding_address(treasury, sale().collateral_definition),
+        holding_address(recipient, sale().collateral_definition),
     ] {
         let mention = mentions
             .iter()
@@ -76,18 +78,10 @@ fn creator_claim_uses_factory_escrow_and_derived_recipient_ata() {
 fn saved_settlement_stages_identify_completed_manual_work() {
     for (stage, complete) in [
         (SettlementStage::Complete, true),
-        (SettlementStage::Graduated, true),
         (SettlementStage::Unstarted, false),
         (SettlementStage::Ready, false),
         (
             SettlementStage::Withdrawn {
-                unsold: 0,
-                collateral_due: 0,
-            },
-            false,
-        ),
-        (
-            SettlementStage::HookReady {
                 unsold: 0,
                 collateral_due: 0,
             },
@@ -108,8 +102,13 @@ fn saved_settlement_stages_identify_completed_manual_work() {
 fn settlement_builders_use_factory_actor_and_creator_signature() {
     let creator = AccountId::new([9; 32]);
     let claim = build_claim_creator_allocation_invocation(sale(), creator, 0);
-    let withdrawal =
-        build_withdraw_factory_proceeds_invocation(sale(), creator, AccountId::new([4; 32]), 0);
+    let withdrawal = build_withdraw_factory_proceeds_invocation(
+        sale(),
+        creator,
+        AccountId::new([4; 32]),
+        AccountId::default(),
+        0,
+    );
     assert_eq!(claim.destination, withdrawal.destination);
     assert_eq!(
         claim.signer_grants(),
@@ -137,14 +136,20 @@ fn collection_is_unsigned_and_factory_withdrawal_removes_duplicate_treasury_ata(
         pool,
         sale().collateral_definition,
         creator,
+        AccountId::new([17; 32]),
     );
+    assert!(collection.actors.contains(&token_actor(holding_address(
+        AccountId::new([17; 32]),
+        sale().collateral_definition
+    ))));
     assert!(collection.signer_grants().is_empty());
     assert_eq!(collection.destination, Actor::new(pool, CURVE_PROGRAM_ID));
     assert!(collection.actors.contains(&token_actor(holding_address(
         creator,
         sale().collateral_definition
     ))));
-    let withdrawal = build_withdraw_factory_proceeds_invocation(sale(), creator, creator, 0);
+    let withdrawal =
+        build_withdraw_factory_proceeds_invocation(sale(), creator, creator, creator, 0);
     assert_eq!(
         withdrawal.actors.len(),
         withdrawal
@@ -164,6 +169,7 @@ fn collection_builder_omits_the_treasury_when_it_is_the_pool_vault() {
         pool,
         sale().collateral_definition,
         pool,
+        AccountId::default(),
     );
     assert_eq!(
         call.actors.len(),
@@ -180,8 +186,13 @@ fn collection_builder_omits_the_treasury_when_it_is_the_pool_vault() {
 fn factory_withdrawal_routes_reserves_through_factory_policy() {
     let creator = AccountId::new([9; 32]);
     let a = factory_pool_addresses(sale());
-    let call =
-        build_withdraw_factory_proceeds_invocation(sale(), creator, AccountId::new([4; 32]), 0);
+    let call = build_withdraw_factory_proceeds_invocation(
+        sale(),
+        creator,
+        AccountId::new([4; 32]),
+        AccountId::default(),
+        0,
+    );
     assert_eq!(call.destination, Actor::new(a.factory, FACTORY_PROGRAM_ID));
     assert_eq!(
         call.signer_grants(),

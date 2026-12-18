@@ -27,6 +27,7 @@ const COLLATERAL: AccountId = AccountId::new([11; 32]);
 const LBP: AccountId = AccountId::new([14; 32]);
 const TREASURY: AccountId = AccountId::new([15; 32]);
 const NEXT_TREASURY: AccountId = AccountId::new([16; 32]);
+const CREATOR_FEE_RECIPIENT: AccountId = AccountId::new([18; 32]);
 const FACTORY: AccountId = AccountId::new([17; 32]);
 
 #[path = "actor_sale/allowlist.rs"]
@@ -39,8 +40,6 @@ mod controls;
 mod creation;
 #[path = "actor_sale/curve_fixture.rs"]
 mod curve_fixture;
-#[path = "actor_sale/distribution.rs"]
-mod distribution;
 #[path = "actor_sale/early_close.rs"]
 mod early_close;
 #[path = "actor_sale/event_fixture.rs"]
@@ -53,12 +52,6 @@ mod exact_output_sells;
 mod fee_batch;
 #[path = "actor_sale/fixed_factory.rs"]
 mod fixed_factory;
-#[path = "actor_sale/graduation.rs"]
-mod graduation;
-#[path = "actor_sale/graduation_fixture.rs"]
-mod graduation_fixture;
-#[path = "actor_sale/graduation_rollback.rs"]
-mod graduation_rollback;
 #[path = "actor_sale/lbp_fixture.rs"]
 mod lbp_fixture;
 #[path = "actor_sale/runtime.rs"]
@@ -75,7 +68,6 @@ mod weighted_factory;
 use curve_fixture::*;
 use event_fixture::*;
 use fixed_factory::*;
-use graduation_fixture::*;
 use lbp_fixture::*;
 use runtime::*;
 use weighted_factory::*;

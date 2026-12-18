@@ -6,11 +6,11 @@ Status: Accepted internally; public admission and optional per-block ceilings im
 
 All factory engines require immutable `TradeMode::{BuyOnly, BuyAndSell}`. Both modes permit exact-input and exact-output buys with collateral. Only `BuyAndSell` permits exact-input and exact-output sells. Both sell forms use the same admission and lifecycle checks. UI defaults remain open.
 
-Exact-input fixed-price buys spend the full input and round output down. Exact-output buys round payment up. Reject oversized buys in full, without partial fills or refunds for rounding differences. Exact-input fixed-price sells round gross collateral down at the saved price. Weighted sells use the authenticated pricing clock and cannot spend the saved seed, accrued fees or surplus. See [sell fees and backing](0015-fee-accounting.md#retained-sell-fees) and [trade limits](0017-quotes-and-slippage.md).
+Exact-input fixed-price buys spend the full input and round output down. Exact-output buys round payment up. Reject oversized buys in full, without partial fills or refunds for rounding differences. Exact-input fixed-price sells round gross collateral down at the saved price. Weighted sells use the authenticated pricing clock and cannot spend the saved seed, accrued fees or surplus. See [sell fees and backing](0015-fee-accounting.md#creator-fees) and [trade limits](0017-quotes-and-slippage.md).
 
 [Setup](0032-fixed-price-lbp-setup.md) defines fixed-price start-now and scheduled bounds. Weighted sales require an explicit scheduled start, a later schedule end and canonical clock time at or before start. There is no weighted start-now option without trusted clock reads. [ADR 0026](0026-lbp-clock-and-poke.md) defines interpolation. [ADR 0025](0025-sale-closing.md) defines sale expiry and the pending decision on minimum duration.
 
-Optional [pause](0031-shared-launch-factory.md#policy-contract) belongs to the current creator, including before start. Authenticate repeated calls; unchanged calls emit no event. Pause does not stop weights or move the end. Resume cannot reopen an ended sale or clear freeze. It grants no sale control to namespace administrators.
+The [emergency authority](0028-token-custody-and-freeze.md#namespace-emergency-control) can pause a funded sale even before its start. Pause does not stop weight changes or move the end.
 
 Allowlist admission gates buys only. A permitted sell can replenish inventory under `Scheduled`; selected depletion is final and rejects later sells. Settlement payouts cannot create depletion evidence.
 
@@ -46,7 +46,7 @@ The proposal's sale-scoped nullifier limited each enrolled member to one purchas
 
 ## Limits and open work
 
-All three sale types accept immutable `per_block_token_limit: Option<u128>`. `None` disables the ceiling; a configured limit must be positive. The pool counts actual launch-token output across exact-input and exact-output buys in the same inclusion block, regardless of trader or allowlist membership. Reject the whole buy when the aggregate would exceed the limit. Sells do not refill this allowance. Commit the counter with the trade so a failed transaction cannot consume allocation.
+All three sale types accept immutable `per_block_token_limit: Option<u128>`. `None` disables the ceiling; a configured limit must be positive. Bonding-curve sales also require the [reserve-based minimum](0008-curve-allocation-and-close.md#creation-checks). The pool counts actual launch-token output across exact-input and exact-output buys in the same inclusion block, regardless of trader or allowlist membership. Reject the whole buy when the aggregate would exceed the limit. Sells do not refill this allowance. Commit the counter with the trade so a failed transaction cannot consume allocation.
 
 Capped buys read `ReadBlockId { granularity: 1 }` from the canonical upstream clock. LEZ ticks last, so all user transactions in one block observe the preceding block ID. Use that value as the bucket and constrain inclusion to the following block. Reset only when the observed ID advances. Authenticate the reply and reject malformed data and backward IDs. A disabled ceiling adds no clock read; weighted pricing keeps its separate timestamp read.
 

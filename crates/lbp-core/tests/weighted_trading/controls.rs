@@ -64,7 +64,7 @@ fn weighted_repeated_pause_succeeds_without_event() {
 #[test]
 fn weighted_pause_blocks_both_buy_forms() {
     let (mut input, mut state) = funded();
-    state.trade_control.set_paused(true).unwrap();
+    state.trade_control.set_paused(true);
     for message in [
         Message::BuyWeightedExactInput {
             membership: None,
@@ -110,7 +110,7 @@ fn weighted_fees_collectible_when_paused() {
     let (input, mut state) = funded();
     state.accrued_fees = 5;
     state.recorded_collateral = 100;
-    state.trade_control.set_paused(true).unwrap();
+    state.trade_control.set_paused(true);
     let response = operation(
         &input,
         &state,
@@ -189,10 +189,7 @@ fn common_weighted_controls_match_legacy_events_and_keep_the_scheduled_end() {
         assert_eq!(common.validity.timestamps.start(), None);
         assert_eq!(common.validity.timestamps.end(), Some(3_000_000));
         state = state_of(&common);
-        assert_eq!(
-            state.trade_control.policy(),
-            lbp_core::PausePolicy::AuthorityControlled
-        );
+        assert_eq!(state.trade_control.is_paused(), paused);
         for from in [
             None,
             Some(Actor::new(id(50), id(8))),
@@ -218,7 +215,7 @@ fn common_weighted_controls_match_legacy_events_and_keep_the_scheduled_end() {
 }
 
 #[test]
-fn weighted_controls_reject_disabled_unfunded_settled_and_overflow_even_on_noops() {
+fn weighted_controls_reject_unfunded_settled_and_overflow_even_on_noops() {
     let (mut input, original) = funded();
     input.from = Some(Actor::new(
         original.factory_owner,
@@ -226,14 +223,10 @@ fn weighted_controls_reject_disabled_unfunded_settled_and_overflow_even_on_noops
     ));
     for legacy in [false, true] {
         for paused in [false, true] {
-            for case in 0..4 {
+            for case in 1..=3 {
                 let mut state = original.clone();
-                state.trade_control.set_paused(paused).unwrap();
+                state.trade_control.set_paused(paused);
                 let expected = match case {
-                    0 => {
-                        state.trade_control = lbp_core::TradeControl::Unrestricted;
-                        lbp_core::Error::PauseDisabled
-                    }
                     1 => {
                         state.funded = false;
                         lbp_core::Error::PendingFunding
@@ -311,44 +304,39 @@ fn common_weighted_resume_keeps_namespace_freeze_for_both_buys() {
 fn weighted_completed_progress_blocks_controls_and_both_buy_forms() {
     use lbp_core::SettlementProgress;
     let (mut input, mut state) = funded();
-    for progress in [
-        SettlementProgress::ManualComplete,
-        SettlementProgress::Graduated,
+    state.settlement_progress = SettlementProgress::ManualComplete;
+    input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
+    input.pre_state = borsh::to_vec(&state).unwrap().into();
+    for message in [
+        Message::SetPaused { paused: false },
+        Message::SetWeightedPaused { paused: false },
     ] {
-        state.settlement_progress = progress;
-        input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
-        input.pre_state = borsh::to_vec(&state).unwrap().into();
-        for message in [
-            Message::SetPaused { paused: false },
-            Message::SetWeightedPaused { paused: false },
-        ] {
-            input.message = borsh::to_vec(&message).unwrap();
-            assert_eq!(handle(&input).err(), Some(lbp_core::Error::Closed));
-        }
-        input.from = Some(Actor::new(id(50), id(8)));
-        for message in [
-            Message::BuyWeightedExactInput {
-                membership: None,
-                amount_in: 50,
-                min_amount_out: 1,
-            },
-            Message::BuyWeightedExactOutput {
-                membership: None,
-                amount_out: 500,
-                max_amount_in: 1000,
-            },
-        ] {
-            assert_eq!(
-                operation(
-                    &input,
-                    &state,
-                    message,
-                    config(100, id(43), false),
-                    [100, state.remaining_inventory, 1000]
-                )
-                .err(),
-                Some(lbp_core::Error::Closed)
-            );
-        }
+        input.message = borsh::to_vec(&message).unwrap();
+        assert_eq!(handle(&input).err(), Some(lbp_core::Error::Closed));
+    }
+    input.from = Some(Actor::new(id(50), id(8)));
+    for message in [
+        Message::BuyWeightedExactInput {
+            membership: None,
+            amount_in: 50,
+            min_amount_out: 1,
+        },
+        Message::BuyWeightedExactOutput {
+            membership: None,
+            amount_out: 500,
+            max_amount_in: 1000,
+        },
+    ] {
+        assert_eq!(
+            operation(
+                &input,
+                &state,
+                message,
+                config(100, id(43), false),
+                [100, state.remaining_inventory, 1000]
+            )
+            .err(),
+            Some(lbp_core::Error::Closed)
+        );
     }
 }

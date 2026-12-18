@@ -190,6 +190,7 @@ pub(super) fn curve_call_at(
         factory_program_id: FACTORY,
         curve_program_id: CURVE,
         launch_salt: SALT,
+        token_definition: saved.token0_definition_id,
         collateral_definition: saved.token1_definition_id,
     };
     let trader = id(signer);
@@ -510,6 +511,7 @@ impl FactoryFixture {
             factory_program_id: FACTORY,
             curve_program_id: CURVE,
             launch_salt: SALT,
+            token_definition: self.definition,
             collateral_definition: self.collateral,
         }
     }
@@ -528,11 +530,12 @@ impl FactoryFixture {
         command: factory_core::Message,
     ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
         let grants = match &command {
-            factory_core::Message::CreateFactoryPool { .. }
-            | factory_core::Message::ContinueCreation { .. }
+            factory_core::Message::CreateFactoryPool { .. } => {
+                vec![Actor::new(id(signer), AUTHORITY), ata_actor(id(signer))]
+            }
+            factory_core::Message::ContinueCreation { .. }
             | factory_core::Message::ClaimCreatorAllocation { .. }
             | factory_core::Message::WithdrawFactoryProceeds { .. }
-            | factory_core::Message::SetPaused { .. }
             | factory_core::Message::CloseSale { .. } => {
                 vec![Actor::new(id(signer), AUTHORITY)]
             }
@@ -551,6 +554,10 @@ impl FactoryFixture {
 }
 
 pub(super) fn factory_fixture() -> FactoryFixture {
+    factory_fixture_with_supply(450)
+}
+
+pub(super) fn factory_fixture_with_supply(supply: u128) -> FactoryFixture {
     let namespace = key(47);
     let holders = [id(&key(48)), id(&key(49))];
     let (state, actors) = base_state(&namespace, &holders);
@@ -563,18 +570,37 @@ pub(super) fn factory_fixture() -> FactoryFixture {
         .map(|(address, program)| (address, program, true)),
     );
     let collateral = issue_collateral(&mut state, &holders.map(|owner| (owner, 1_000)));
-    curve_sale_fixture(state, actors, id(&namespace), collateral, &holders)
+    let token_salt = [90; 32];
+    let issue = launchpad_client::build_create_token_invocation(
+        FACTORY,
+        holders[0],
+        token_salt,
+        "BLUE".into(),
+        supply,
+    )
+    .unwrap();
+    execute_invocation(&mut state, &issue, &[&key(48)], 1_000).unwrap();
+    let definition = launchpad_client::token_definition_id(FACTORY, holders[0], token_salt);
+    assert_eq!(balance(&state, holders[0], definition), supply);
+    curve_sale_fixture(
+        state,
+        actors,
+        id(&namespace),
+        definition,
+        collateral,
+        &holders,
+    )
 }
 
 pub(super) fn curve_sale_fixture(
     state: V03State,
     mut actors: Vec<Actor>,
     namespace: AccountId,
+    definition: AccountId,
     collateral: AccountId,
     holders: &[AccountId],
 ) -> FactoryFixture {
     let factory = factory_core::compute_factory_pda(namespace, FACTORY, SALT);
-    let definition = factory_core::compute_definition_pda(namespace, FACTORY, SALT);
     let pool = curve_core::compute_pool_pda(namespace, CURVE, definition, collateral, factory);
     let mint = factory_core::compute_mint_pda(namespace, FACTORY, SALT);
     let escrow = factory_core::compute_escrow_pda(namespace, FACTORY, SALT);
@@ -588,7 +614,6 @@ pub(super) fn curve_sale_fixture(
         ),
         token_actor(definition),
         token_actor(collateral),
-        token_actor(mint),
         ata_actor(ATA),
     ]);
     let mut fixture = FactoryFixture {
@@ -603,7 +628,6 @@ pub(super) fn curve_sale_fixture(
         evidence: [
             factory_core::compute_factory_seed(namespace, SALT),
             factory_core::compute_curve_creator_role_seed(namespace, SALT),
-            factory_core::compute_definition_seed(namespace, SALT),
             factory_core::compute_mint_seed(namespace, SALT),
             factory_core::compute_escrow_seed(namespace, SALT),
         ]

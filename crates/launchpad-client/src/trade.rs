@@ -76,6 +76,8 @@ pub struct TradeQuote {
     pub sale: SaleSelection,
     pub trade: Trade,
     pub amounts: TradeAmounts,
+    /// All remaining Curve tokens at the same total debit. Request this output separately to opt in.
+    pub same_total_tokens: Option<u128>,
     pub limit: TradeLimit,
     pub bound: TradeBound,
     pub early_close_policy: EarlyClosePolicy,
@@ -89,7 +91,8 @@ pub struct TradeAmounts {
     pub raw_amount_out: u128,
     pub amount_out: u128,
     pub protocol_fee: u128,
-    pub retained_fee: u128,
+    pub creator_fee: u128,
+    pub creator_fee_bps: u16,
 }
 
 impl TradeQuote {
@@ -106,8 +109,10 @@ impl TradeQuote {
                 raw_amount_out: quote.amounts.raw_amount_out,
                 amount_out: quote.amounts.amount_out,
                 protocol_fee: quote.amounts.protocol_fee,
-                retained_fee: quote.amounts.retained_fee,
+                creator_fee: quote.amounts.creator_fee,
+                creator_fee_bps: quote.creator_fee_bps,
             },
+            same_total_tokens: quote.same_total_tokens,
             limit: quote.limit,
             bound: quote.bound,
             early_close_policy,
@@ -394,7 +399,8 @@ async fn observe_lbp_trade(
         },
         amount_out: quote.amount_out,
         protocol_fee: quote.protocol_fee,
-        retained_fee: quote.retained_fee,
+        creator_fee: quote.creator_fee,
+        creator_fee_bps: quote.creator_fee_bps,
     };
     let bound = resolve_bound(trade, amounts.amount_in, amounts.amount_out, limit)?;
     Ok(TradeQuote {
@@ -403,6 +409,7 @@ async fn observe_lbp_trade(
         amounts,
         limit,
         bound,
+        same_total_tokens: None,
         early_close_policy: pool.early_close.policy(),
         pricing_time,
     })

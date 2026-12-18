@@ -2,21 +2,19 @@ use super::*;
 use lee::error::LeeError;
 
 const RECEIPT: u128 = 11;
-const RETAINED_BPS: u16 = 777;
-const RETAINED: u128 = 2;
+const CREATOR_FEE_BPS: u16 = 777;
+const CREATOR_FEE: u128 = 2;
 
 #[test]
 fn signed_exact_output_sell_fixed_price_pays_exact_collateral() {
-    let mut env = fixed_factory_env_with_sell_fee(
+    let mut env = fixed_factory_env_with_creator_fee(
         Some(200),
         factory_core::CreatorAllocationRelease::AfterEnd,
-        curve_core::PausePolicy::AuthorityControlled,
         lbp_core::EndingPolicy::Scheduled,
-        None,
         lbp_core::TradeMode::BuyAndSell,
-        RETAINED_BPS,
+        CREATOR_FEE_BPS,
     );
-    env.buy(100, 156);
+    env.buy(100, 170);
     let trader = env.creator();
     let before = env.state.clone();
     let sell = |max_amount_in| lbp_core::Message::SellExactOutput {
@@ -51,7 +49,7 @@ fn signed_exact_output_sell_curve_pays_exact_collateral() {
         key,
         launch,
         ..
-    } = curve_event_env_with_terms(curve_core::EndingPolicy::Either, Some(200), RETAINED_BPS);
+    } = curve_event_env_with_terms(curve_core::EndingPolicy::Either, Some(200), CREATOR_FEE_BPS);
     let trader = public_account_id(&key);
     curve_execute_events_at(
         &mut state,
@@ -73,17 +71,17 @@ fn signed_exact_output_sell_curve_pays_exact_collateral() {
         max_amount_in,
         now: 1,
     };
-    let rejected = curve_execute_events_at(&mut state, pool, &key, sell(127), 1_000);
+    let rejected = curve_execute_events_at(&mut state, pool, &key, sell(129), 1_000);
     assert_program_rejection(rejected, "InvalidPool");
     assert!(state == before);
 
-    let events = curve_execute_events_at(&mut state, pool, &key, sell(129), 1_000).unwrap();
+    let events = curve_execute_events_at(&mut state, pool, &key, sell(131), 1_000).unwrap();
     ExactSell {
         engine: PricingEngineV1::Curve,
         pool,
         trader,
         launch,
-        debit: 128,
+        debit: 130,
         gross: 15,
         fee: 2,
         fee_bps: 1_000,
@@ -96,20 +94,23 @@ fn signed_exact_output_sell_curve_pays_exact_collateral() {
             .pool
     };
     let (initial, sale) = (read(&before), read(&state));
-    assert_eq!(sale.real_reserve0, initial.real_reserve0 + 128);
-    assert_eq!(sale.real_reserve1, initial.real_reserve1 - 13);
+    assert_eq!(sale.real_reserve0, initial.real_reserve0 + 130);
+    assert_eq!(sale.real_reserve1, initial.real_reserve1 - 15);
     assert_eq!(sale.fees_accrued, initial.fees_accrued + 2);
     assert_eq!(sale.initial_k, initial.initial_k);
-    assert_eq!(sale.k, initial.k + sale.virtual_reserve0 * RETAINED);
+    assert_eq!(sale.k, initial.k);
+    assert_eq!(
+        sale.creator_fees_accrued,
+        initial.creator_fees_accrued + CREATOR_FEE
+    );
 }
 
 #[test]
 fn signed_exact_output_sell_weighted_keeps_pricing_time_and_inclusion_window_separate() {
-    let (before, _, pool, launch, _, key, _, _) = weighted_factory_env_with_sell_fee(
+    let (before, _, pool, launch, _, key, _, _) = weighted_factory_env_with_creator_fee(
         true,
-        None,
         lbp_core::TradeMode::BuyAndSell,
-        RETAINED_BPS,
+        CREATOR_FEE_BPS,
     );
     let trader = public_account_id(&key);
     let sell = |max_amount_in| lbp_core::Message::SellWeightedExactOutput {
@@ -117,17 +118,17 @@ fn signed_exact_output_sell_weighted_keeps_pricing_time_and_inclusion_window_sep
         max_amount_in,
     };
     let mut rejected = before.clone();
-    let result = fixed_execute_events_at(&mut rejected, pool, &key, sell(55), 150_000);
+    let result = fixed_execute_events_at(&mut rejected, pool, &key, sell(58), 150_000);
     assert_program_rejection(result, "Slippage");
     assert!(rejected == before);
 
-    let tx = fixed_transaction(&before, pool, &key, sell(57));
+    let tx = fixed_transaction(&before, pool, &key, sell(60));
     let expected = ExactSell {
         engine: PricingEngineV1::Weighted,
         pool,
         trader,
         launch,
-        debit: 56,
+        debit: 59,
         gross: 14,
         fee: 1,
         fee_bps: 100,
@@ -219,8 +220,8 @@ impl ExactSell {
                 fee_definition: COLLATERAL.to_bytes(),
                 fee_amount: self.fee,
                 fee_bps: self.fee_bps,
-                retained_fee: RETAINED,
-                sell_fee_bps: RETAINED_BPS,
+                creator_fee: CREATOR_FEE,
+                creator_fee_bps: CREATOR_FEE_BPS,
                 pricing_time: self.pricing_time,
             }
         );
@@ -234,8 +235,12 @@ impl ExactSell {
         );
         assert_eq!(
             after.recorded_collateral,
-            before.recorded_collateral - self.gross + RETAINED
+            before.recorded_collateral - self.gross
         );
         assert_eq!(after.accrued_fees, before.accrued_fees + self.fee);
+        assert_eq!(
+            after.accrued_creator_fees,
+            before.accrued_creator_fees + CREATOR_FEE
+        );
     }
 }

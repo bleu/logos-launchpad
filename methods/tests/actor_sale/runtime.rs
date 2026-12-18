@@ -33,9 +33,48 @@ pub(super) fn test_witnesses(message: &Message, keys: &[&PublicAccountSecret]) -
     WitnessSet::sign(message, &TEST_ZONE, &signers)
 }
 
-pub(super) fn creator_grants(creator: AccountId, factory: AccountId) -> [Actor; 2] {
+pub(super) fn emergency_key() -> PublicAccountSecret {
+    PublicAccountSecret::new([52; 32])
+}
+
+pub(super) fn pause_at(
+    state: &mut V03State,
+    factory: AccountId,
+    pool: Actor,
+    key: &PublicAccountSecret,
+    instruction: factory_core::Message,
+    timestamp: u64,
+) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
+    let signer = public_account_id(key);
+    let grant = Actor::new(signer, CURVE);
+    let receiver = Actor::new(factory, FACTORY);
+    let config = Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE);
+    let actors = [
+        receiver,
+        grant,
+        config,
+        Actor::new(factory, pool.program_account_id),
+        pool,
+        clock_core::clock_actor(),
+    ];
+    let message = Message::try_new(
+        receiver,
+        declarations(actors, &[grant]),
+        BTreeMap::from([(signer, state.get_account_by_id(signer).nonce)]),
+        instruction,
+    )
+    .unwrap();
+    let witnesses = test_witnesses(&message, &[key]);
+    state.transition_from_public_transaction(
+        &PublicTransaction::new(message, witnesses),
+        1,
+        timestamp,
+    )
+}
+
+pub(super) fn creation_grants(creator: AccountId) -> [Actor; 2] {
     [
-        Actor::new(creator, factory),
+        ata_actor(creator),
         Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
     ]
 }
@@ -58,17 +97,6 @@ pub(super) fn token_ata_programs() -> [(AccountId, Program, bool); 2] {
             true,
         ),
     ]
-}
-
-pub(super) fn test_graduation_policy(adapter: bool) -> factory_core::GraduationPolicy {
-    if adapter {
-        factory_core::GraduationPolicy {
-            launch_bps: 2_500,
-            collateral_bps: 6_000,
-        }
-    } else {
-        factory_core::GraduationPolicy::default()
-    }
 }
 
 pub(super) fn holding(owner: AccountId, definition: AccountId) -> Actor {
@@ -94,7 +122,6 @@ pub(super) fn factory_pda_evidence(salt: [u8; 32], curve: bool) -> Vec<lee::Publ
     [
         factory_core::compute_factory_seed(NAMESPACE, salt),
         factory_core::compute_mint_seed(NAMESPACE, salt),
-        factory_core::compute_definition_seed(NAMESPACE, salt),
         factory_core::compute_escrow_seed(NAMESPACE, salt),
         role_seed,
     ]
@@ -146,11 +173,12 @@ pub(super) fn fixed_transaction(
     key: &PublicAccountSecret,
     instruction: lbp_core::Message,
 ) -> PublicTransaction {
-    let launch = fixed_pool(state, pool).token_definition_id;
+    let sale = fixed_pool(state, pool);
+    let launch = sale.token_definition_id;
     let buyer = public_account_id(key);
     let collect = matches!(instruction, lbp_core::Message::CollectFees);
     let receiver = Actor::new(if collect { pool } else { buyer }, LBP);
-    let actors = vec![
+    let mut actors = vec![
         Actor::new(buyer, LBP),
         Actor::new(pool, LBP),
         Actor::new(curve_core::compute_config_pda(NAMESPACE, CURVE), CURVE),
@@ -167,6 +195,9 @@ pub(super) fn fixed_transaction(
         holding(NEXT_TREASURY, COLLATERAL),
         clock_core::clock_actor(),
     ];
+    if collect && sale.accrued_creator_fees != 0 {
+        actors.push(holding(sale.creator_fee_recipient, COLLATERAL));
+    }
     let nonces = if collect {
         BTreeMap::new()
     } else {
@@ -188,6 +219,11 @@ pub(super) fn fixed_transaction(
         instruction,
     )
     .unwrap();
+    if collect && sale.accrued_creator_fees != 0 {
+        message
+            .admission_evidence
+            .push(holding_evidence(sale.creator_fee_recipient, COLLATERAL));
+    }
     for owner in [buyer, pool, TREASURY, NEXT_TREASURY] {
         for definition in [launch, COLLATERAL] {
             message
@@ -290,31 +326,8 @@ pub(super) fn factory_execute_events_at(
     instruction: factory_core::Message,
     timestamp: u64,
 ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
-    let graduation = matches!(
-        instruction,
-        factory_core::Message::ExecuteGraduationHook { .. }
-    );
     let transaction =
         factory_transaction(state, factory, actors, key, salt, launch, pool, instruction);
-    if graduation {
-        assert!(
-            transaction
-                .message
-                .public_context
-                .actors
-                .values()
-                .all(|authority| matches!(authority, Authority::None)),
-            "graduation must not have application signer grants"
-        );
-        assert!(
-            transaction.message.nonces.is_empty(),
-            "graduation must not use signer nonces"
-        );
-        assert!(
-            transaction.witness_set.entries().is_empty(),
-            "graduation must not have witnesses"
-        );
-    }
     state.transition_from_public_transaction(&transaction, 1, timestamp)
 }
 
@@ -330,25 +343,19 @@ pub(super) fn factory_transaction(
     instruction: factory_core::Message,
 ) -> PublicTransaction {
     let creator = public_account_id(key);
-    let graduation = matches!(
-        instruction,
-        factory_core::Message::ExecuteGraduationHook { .. }
-    );
-    let mut grants = creator_grants(creator, FACTORY).to_vec();
-    if matches!(instruction, factory_core::Message::CreateWeightedLbp { .. }) {
-        grants.push(ata_actor(creator));
-    }
-    let nonces = if graduation {
-        BTreeMap::new()
-    } else {
-        BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)])
+    let grants = match instruction {
+        factory_core::Message::CreateFactoryPool { .. }
+        | factory_core::Message::CreateFixedPriceLbp { .. }
+        | factory_core::Message::CreateWeightedLbp { .. } => creation_grants(creator),
+        _ => [
+            Actor::new(creator, FACTORY),
+            Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+        ],
     };
+    let nonces = BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)]);
     let mut message = Message::try_new(
         Actor::new(factory, FACTORY),
-        declarations(
-            actors.iter().copied(),
-            if graduation { &[] } else { &grants },
-        ),
+        declarations(actors.iter().copied(), &grants),
         nonces,
         instruction,
     )
@@ -365,15 +372,6 @@ pub(super) fn factory_transaction(
                 lbp_core::compute_pool_pda_seed(NAMESPACE, launch, COLLATERAL, factory)
             },
         });
-    let adapter = factory_core::compute_graduation_pda(LBP_HOOK_PROGRAM, factory);
-    if actors.contains(&Actor::new(adapter, LBP_HOOK_PROGRAM)) {
-        message
-            .admission_evidence
-            .push(lee::PublicAccountEvidence::Pda {
-                program: LBP_HOOK_PROGRAM,
-                seed: factory_core::compute_graduation_seed(factory),
-            });
-    }
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
     let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     for owner in [
@@ -384,7 +382,7 @@ pub(super) fn factory_transaction(
         creator,
         TREASURY,
         NEXT_TREASURY,
-        adapter,
+        CREATOR_FEE_RECIPIENT,
     ] {
         for definition in [launch, COLLATERAL] {
             if actors.contains(&holding(owner, definition)) {
@@ -394,8 +392,7 @@ pub(super) fn factory_transaction(
             }
         }
     }
-    let keys = [key];
-    let witnesses = test_witnesses(&message, if graduation { &[] } else { &keys });
+    let witnesses = test_witnesses(&message, &[key]);
     PublicTransaction::new(message, witnesses)
 }
 
@@ -433,6 +430,15 @@ pub(super) fn tick_clock(state: &mut V03State, timestamp: u64) {
         (updated.block_id, updated.timestamp),
         (old.block_id + 1, timestamp)
     );
+}
+
+pub(super) const LAUNCH_SUPPLY: u128 = 12_000;
+
+pub(super) fn creator_inventory(creator: AccountId, amount: u128) -> [(AccountId, Account); 2] {
+    [
+        token_definition(LAUNCH, "Launch", LAUNCH_SUPPLY),
+        token_holding(creator, LAUNCH, amount),
+    ]
 }
 
 pub(super) fn token_definition(
@@ -588,4 +594,25 @@ pub(super) fn allowlist_for(
         }),
         path,
     )
+}
+
+pub(super) fn reject_factory(
+    env: &mut FixedFactoryEnv,
+    instruction: factory_core::Message,
+    timestamp: u64,
+    reason: &str,
+) {
+    let before = env.state.clone();
+    let creator = env.creator();
+    let nonce = env.state.get_account_by_id(creator).nonce;
+    let result = env.execute(instruction, timestamp);
+    assert!(
+        matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains(reason)),
+        "expected {reason}, got {result:?}"
+    );
+    assert!(
+        env.state == before,
+        "rejected factory call changed runtime state"
+    );
+    assert_eq!(env.state.get_account_by_id(creator).nonce, nonce);
 }

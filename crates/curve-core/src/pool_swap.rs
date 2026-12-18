@@ -61,13 +61,20 @@ pub fn begin(input: &ReceiveInput, message: Message) -> Result<Response, Error> 
         .send(commit))
 }
 pub(crate) fn backed(pending: &Pending) -> Result<(), Error> {
+    if pending.balances[0] < pending.state.pool.real_reserve0 {
+        return Err(Error::Underfunded);
+    }
+    collateral_backed(pending)
+}
+pub(crate) fn collateral_backed(pending: &Pending) -> Result<(), Error> {
     let collateral = pending
         .state
         .pool
         .real_reserve1
         .checked_add(pending.state.pool.fees_accrued)
+        .and_then(|total| total.checked_add(pending.state.pool.creator_fees_accrued))
         .ok_or(Error::Arithmetic)?;
-    if pending.balances[0] < pending.state.pool.real_reserve0 || pending.balances[1] < collateral {
+    if pending.balances[1] < collateral {
         return Err(Error::Underfunded);
     }
     Ok(())
@@ -215,25 +222,29 @@ pub(crate) fn finish(mut pending: Pending, input: &ReceiveInput) -> Result<Respo
             .try_block_window(inclusion)
             .map_err(|_| Error::InvalidState)?;
     }
-    response = response.event(pending.state.event(
-        receiver,
-        SaleEventKindV1::Trade {
-            trader: *pending.authority.value(),
-            form,
-            token_in: *token_in.value(),
-            token_out: *token_out.value(),
-            amount_in: outcome.amount_in,
-            pricing_input: outcome.effective_amount_in,
-            gross_output: outcome.raw_amount_out,
-            amount_out: outcome.amount_out,
-            fee_definition: *pending.state.token1_definition_id.value(),
-            fee_amount: outcome.protocol_fee,
-            fee_bps: config.protocol_fee_bps,
-            retained_fee: outcome.retained_fee,
-            sell_fee_bps: pending.state.pool.sell_fee_bps,
-            pricing_time: None,
-        },
-    ));
+    response = response.event(
+        pending.state.event(
+            receiver,
+            SaleEventKindV1::Trade {
+                trader: *pending.authority.value(),
+                form,
+                token_in: *token_in.value(),
+                token_out: *token_out.value(),
+                amount_in: outcome.amount_in,
+                pricing_input: outcome.effective_amount_in,
+                gross_output: outcome.raw_amount_out,
+                amount_out: outcome.amount_out,
+                fee_definition: *pending.state.token1_definition_id.value(),
+                fee_amount: outcome.protocol_fee,
+                fee_bps: config.protocol_fee_bps,
+                creator_fee: outcome.creator_fee,
+                creator_fee_bps: crate::CreatorFeeRate::new(pending.state.pool.creator_fee_bps)
+                    .map_err(|_| Error::InvalidPool)?
+                    .effective_bps(config.protocol_fee_bps),
+                pricing_time: None,
+            },
+        ),
+    );
     if let Some(event) = closure {
         response = response.event(event);
     }

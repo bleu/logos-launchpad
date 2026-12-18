@@ -100,13 +100,13 @@ fn curve_allowlist_signed_buy_checks_actual_trader_and_reuses_membership() {
 
 #[test]
 fn curve_factory_locks_allowlist_before_setup_and_buys_with_the_same_policy() {
-    for (ending_policy, sell_fee_bps) in [
+    for (ending_policy, creator_fee_bps) in [
         (curve_core::EndingPolicy::Scheduled, 0),
         (curve_core::EndingPolicy::Depletion, 0),
         (curve_core::EndingPolicy::Either, 0),
         (curve_core::EndingPolicy::Either, 777),
     ] {
-        curve_factory_setup_case(ending_policy, sell_fee_bps, true);
+        curve_factory_setup_case(ending_policy, creator_fee_bps, true);
     }
 }
 

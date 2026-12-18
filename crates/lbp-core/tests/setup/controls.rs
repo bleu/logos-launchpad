@@ -6,38 +6,29 @@ use lbp_core::Message;
 use lee_core::account::Actor;
 
 #[test]
-fn fixed_controls_preserve_policy_and_emit_only_changes_before_start() {
+fn fixed_controls_preserve_early_close_and_emit_only_changes_before_start() {
     let mut input = prepare();
     let Message::PrepareFixedPrice { mut inputs } = borsh::from_slice(&input.message).unwrap()
     else {
         unreachable!()
     };
-    for (pause, early_close) in [
-        (
-            lbp_core::PausePolicy::Disabled,
-            lbp_core::EarlyClosePolicy::default(),
-        ),
-        (
-            lbp_core::PausePolicy::AuthorityControlled,
-            lbp_core::EarlyClosePolicy::CreatorControlled,
-        ),
+    for early_close in [
+        lbp_core::EarlyClosePolicy::default(),
+        lbp_core::EarlyClosePolicy::CreatorControlled,
     ] {
-        inputs.pause_policy = pause;
         inputs.early_close_policy = early_close;
         input.message = borsh::to_vec(&Message::PrepareFixedPrice {
             inputs: inputs.clone(),
         })
         .unwrap();
         let state = state_of(&handle(&input).unwrap());
-        assert_eq!(state.trade_control.policy(), pause);
-        assert!(!state.trade_control.is_paused());
+        assert_eq!(state.trade_control, lbp_core::TradeControl::Running);
         assert_eq!(
             state.early_close,
             lbp_core::EarlyCloseControl::new(early_close)
         );
     }
     let (input, mut state) = funded();
-    state.trade_control = lbp_core::TradeControl::new(lbp_core::PausePolicy::AuthorityControlled);
     let original = state.clone();
     for paused in [false, true, true, false, false] {
         let response = control(&input, &state, paused).unwrap();
@@ -56,10 +47,6 @@ fn fixed_controls_preserve_policy_and_emit_only_changes_before_start() {
         assert!(response.sync_messages.is_empty());
         state = state_of(&response);
         assert_eq!(state.trade_control.is_paused(), paused);
-        assert_eq!(
-            state.trade_control.policy(),
-            lbp_core::PausePolicy::AuthorityControlled
-        );
         let mut unchanged = state.clone();
         unchanged.trade_control = original.trade_control;
         assert_eq!(unchanged, original);
@@ -67,17 +54,10 @@ fn fixed_controls_preserve_policy_and_emit_only_changes_before_start() {
 }
 
 #[test]
-fn fixed_control_noops_authenticate_and_reject_disabled_unfunded_and_ended_sales() {
+fn fixed_control_noops_authenticate_and_reject_unfunded_and_ended_sales() {
     let (mut input, mut state) = funded();
     for paused in [false, true] {
-        assert_eq!(
-            control(&input, &state, paused).err(),
-            Some(lbp_core::Error::PauseDisabled)
-        );
-    }
-    state.trade_control = lbp_core::TradeControl::new(lbp_core::PausePolicy::AuthorityControlled);
-    for paused in [false, true] {
-        state.trade_control.set_paused(paused).unwrap();
+        state.trade_control.set_paused(paused);
         input.message = borsh::to_vec(&Message::SetPaused { paused }).unwrap();
         input.pre_state = borsh::to_vec(&state).unwrap().into();
         for from in [
@@ -139,16 +119,27 @@ fn fixed_control_noops_authenticate_and_reject_disabled_unfunded_and_ended_sales
 }
 
 #[test]
-fn fixed_pause_gates_both_buys_and_resume_keeps_namespace_freeze() {
+fn fixed_pause_gates_buys_and_sells_and_resume_keeps_namespace_freeze() {
     let (input, mut state) = funded();
-    state.trade_control = lbp_core::TradeControl::new(lbp_core::PausePolicy::AuthorityControlled);
-    state = state_of(&control(&input, &state, true).unwrap());
+    state.trade_mode = lbp_core::TradeMode::BuyAndSell;
+    state.recorded_collateral = 100;
+    let state = state_of(&control(&input, &state, true).unwrap());
     for message in [
         exact_in(5),
         Message::BuyExactOutput {
             membership: None,
             amount_out: 3,
             max_amount_in: 6,
+            now: 100,
+        },
+        Message::SellExactInput {
+            amount_in: 20,
+            min_amount_out: 1,
+            now: 100,
+        },
+        Message::SellExactOutput {
+            amount_out: 10,
+            max_amount_in: 20,
             now: 100,
         },
     ] {
@@ -158,7 +149,7 @@ fn fixed_pause_gates_both_buys_and_resume_keeps_namespace_freeze() {
                 &state,
                 message.clone(),
                 config(100, id(43), false),
-                [0, 800, 100]
+                [100, 800, 100]
             )
             .err(),
             Some(lbp_core::Error::Paused)
@@ -170,7 +161,7 @@ fn fixed_pause_gates_both_buys_and_resume_keeps_namespace_freeze() {
                 &resumed,
                 message.clone(),
                 config(100, id(43), true),
-                [0, 800, 100]
+                [100, 800, 100]
             )
             .err(),
             Some(lbp_core::Error::Frozen)
@@ -181,7 +172,7 @@ fn fixed_pause_gates_both_buys_and_resume_keeps_namespace_freeze() {
                 &resumed,
                 message,
                 config(100, id(43), false),
-                [0, 800, 100]
+                [100, 800, 100]
             )
             .is_ok()
         );
@@ -190,9 +181,8 @@ fn fixed_pause_gates_both_buys_and_resume_keeps_namespace_freeze() {
 
 #[test]
 fn fixed_pause_and_freeze_leave_collection_and_safe_settlement_available() {
-    let (input, mut state) = funded();
-    state.trade_control = lbp_core::TradeControl::new(lbp_core::PausePolicy::AuthorityControlled);
-    state = state_of(&control(&input, &state, true).unwrap());
+    let (input, state) = funded();
+    let mut state = state_of(&control(&input, &state, true).unwrap());
     state.accrued_fees = 1;
     state.recorded_collateral = 4;
     let collected = operation(
@@ -231,36 +221,30 @@ fn fixed_pause_and_freeze_leave_collection_and_safe_settlement_available() {
 fn fixed_completed_progress_blocks_controls_and_both_buy_forms() {
     use lbp_core::SettlementProgress;
     let (input, mut state) = funded();
-    state.trade_control = lbp_core::TradeControl::new(lbp_core::PausePolicy::AuthorityControlled);
-    for progress in [
-        SettlementProgress::ManualComplete,
-        SettlementProgress::Graduated,
+    state.settlement_progress = SettlementProgress::ManualComplete;
+    assert_eq!(
+        control(&input, &state, false).err(),
+        Some(lbp_core::Error::Closed)
+    );
+    for message in [
+        exact_in(5),
+        Message::BuyExactOutput {
+            membership: None,
+            amount_out: 3,
+            max_amount_in: 6,
+            now: 100,
+        },
     ] {
-        state.settlement_progress = progress;
         assert_eq!(
-            control(&input, &state, false).err(),
+            operation(
+                &input,
+                &state,
+                message,
+                config(100, id(43), false),
+                [0, 800, 100]
+            )
+            .err(),
             Some(lbp_core::Error::Closed)
         );
-        for message in [
-            exact_in(5),
-            Message::BuyExactOutput {
-                membership: None,
-                amount_out: 3,
-                max_amount_in: 6,
-                now: 100,
-            },
-        ] {
-            assert_eq!(
-                operation(
-                    &input,
-                    &state,
-                    message,
-                    config(100, id(43), false),
-                    [0, 800, 100]
-                )
-                .err(),
-                Some(lbp_core::Error::Closed)
-            );
-        }
     }
 }

@@ -8,28 +8,25 @@ pub(super) fn creation() -> ReceiveInput {
     ReceiveInput {
         receiver: Actor::new(compute_factory_pda(id(40), id(7), [3; 32]), id(7)),
         from: None,
-        grants: [Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID)].into(),
+        grants: [
+            Actor::new(id(42), AUTHORITY_PROGRAM_ACCOUNT_ID),
+            ata_actor(id(42)),
+        ]
+        .into(),
         pre_state: vec![].into(),
         message: borsh::to_vec(&Message::CreateFactoryPool {
             buy_policy: curve_core::BuyPolicy::Open,
-            pause_policy: curve_core::PausePolicy::Disabled,
             early_close_policy: factory_core::EarlyClosePolicy::default(),
             ending_policy: factory_core::EndingPolicy::Either,
             trade_mode: 0,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
+            creator_fee_recipient: AccountId::default(),
             per_block_token_limit: None,
-            graduation_hook_program_id: None,
-            graduation_hook_configuration: vec![],
             namespace: id(40),
             launch_salt: [3; 32],
-            name: "Launch".into(),
+            token_definition_id: id(51),
             uri: "uri".into(),
-            graduation_reserve: 0,
             sale_reserve: 800,
-            graduation_policy: GraduationPolicy {
-                launch_bps: 0,
-                collateral_bps: 0,
-            },
             creator_allocation: 100,
             virtual_token_reserve: 1000,
             virtual_collateral_reserve: 100,
@@ -104,64 +101,17 @@ pub(super) fn proof(input: &ReceiveInput, response: &Response, creator: AccountI
     }
 }
 
-pub(super) fn resolved(
-    input: &ReceiveInput,
-    response: &Response,
-    creator: AccountId,
-) -> ReceiveInput {
-    let role = compute_curve_creator_role_pda(id(40), id(7), [3; 32]);
-    let call = response.sync_messages.last().unwrap();
-    assert_eq!(call.to, Actor::new(role, AUTHORITY_PROGRAM_ACCOUNT_ID));
-    assert_eq!(
-        borsh::from_slice::<authority::Message>(&call.message).unwrap(),
-        authority::Message::Resolve
-    );
-    ReceiveInput {
-        receiver: input.receiver,
-        from: Some(call.to),
-        grants: Default::default(),
-        pre_state: response.post_state.clone().unwrap(),
-        message: borsh::to_vec(&authority::CurrentAuthority {
-            role,
-            authority: creator,
-        })
-        .unwrap(),
-    }
+pub(super) fn deposited() -> (ReceiveInput, Response, Creation) {
+    deposited_with_policy(curve_core::BuyPolicy::Open)
 }
 
-pub(super) fn minted() -> (ReceiveInput, Response, Creation) {
-    minted_with_policy(curve_core::BuyPolicy::Open)
-}
-
-pub(super) fn minted_with_policy(
+pub(super) fn deposited_with_policy(
     policy: curve_core::BuyPolicy,
-) -> (ReceiveInput, Response, Creation) {
-    minted_with_terms(policy, false)
-}
-
-fn minted_with_terms(
-    policy: curve_core::BuyPolicy,
-    hook: bool,
 ) -> (ReceiveInput, Response, Creation) {
     let mut input = creation();
     let mut message: Message = borsh::from_slice(&input.message).unwrap();
-    if let Message::CreateFactoryPool {
-        buy_policy,
-        graduation_hook_program_id,
-        graduation_hook_configuration,
-        graduation_policy,
-        ..
-    } = &mut message
-    {
+    if let Message::CreateFactoryPool { buy_policy, .. } = &mut message {
         *buy_policy = policy;
-        if hook {
-            *graduation_hook_program_id = Some(id(9));
-            *graduation_hook_configuration = b"route".to_vec();
-            *graduation_policy = GraduationPolicy {
-                launch_bps: 2500,
-                collateral_bps: 3333,
-            };
-        }
     }
     input.message = borsh::to_vec(&message).unwrap();
     mint_from(&input)
@@ -174,7 +124,7 @@ pub(super) fn mint_from(input: &ReceiveInput) -> (ReceiveInput, Response, Creati
     let response = handle(&input).unwrap();
     let input = reply(&input, &response, definition());
     let ready = handle(&input).unwrap();
-    (input, setup.finish_mint(&ready), setup)
+    (input, setup.finish_deposit(&ready), setup)
 }
 
 pub(super) fn holding(definition_id: AccountId, balance: u128) -> Vec<u8> {
@@ -187,8 +137,8 @@ pub(super) fn holding(definition_id: AccountId, balance: u128) -> Vec<u8> {
 
 pub(super) fn launch_definition(state: &FactoryState) -> Vec<u8> {
     TokenState::Definition(TokenDefinition {
-        name: state.name.clone(),
-        total_supply: state.total_supply,
+        name: "Launch".into(),
+        total_supply: state.deposit,
         authority: None,
     })
     .encode()
@@ -203,7 +153,7 @@ pub(super) fn continued(
 ) -> (ReceiveInput, Response) {
     let state = FactoryState::decode(previous.post_state.as_ref().unwrap()).unwrap();
     let stage = match state.creation_stage {
-        CreationStage::Minted => LbpCreationStage::Minted,
+        CreationStage::Depositing => LbpCreationStage::Depositing,
         CreationStage::Allocated => LbpCreationStage::Allocated,
         CreationStage::PoolPrepared => LbpCreationStage::PoolPrepared,
         CreationStage::Active => unreachable!(),
@@ -221,14 +171,6 @@ pub(super) fn continued(
         input = reply(&input, &response, bytes);
         response = handle(&input).unwrap()
     }
-    if stage == LbpCreationStage::Minted {
-        assert_eq!(
-            response.sync_messages.last().unwrap().to,
-            token_actor(compute_mint_pda(id(40), id(7), [3; 32]))
-        );
-        input = reply(&input, &response, holding(state.token_definition_id, 0));
-        response = handle(&input).unwrap();
-    }
     (input, response)
 }
 
@@ -239,7 +181,8 @@ pub(super) fn pool_state(
 ) -> curve_core::PoolAccount {
     curve_core::PoolAccount {
         buy_policy: state.buy_policy.clone(),
-        trade_control: curve_core::TradeControl::new(state.pause_policy),
+        creator_fee_recipient: state.creator_fee_recipient,
+        trade_control: curve_core::TradeControl::Running,
         early_close: curve_core::EarlyCloseControl::new(state.early_close_policy),
         allowed_input_token: match state.trade_mode {
             TradeMode::BuyOnly => Some(pool::TokenSide::Token1),
@@ -262,7 +205,7 @@ pub(super) fn pool_state(
             virtual_reserve0: 1000,
             virtual_reserve1: 100,
             ending_policy: state.ending_policy,
-            sell_fee_bps: state.sell_fee_bps,
+            creator_fee_bps: state.creator_fee_bps,
             close_timestamp: state.end_timestamp,
             close_on_depletion: match state.ending_policy {
                 EndingPolicy::Scheduled => None,
@@ -274,11 +217,7 @@ pub(super) fn pool_state(
 }
 
 pub(super) fn active() -> (ReceiveInput, Response) {
-    active_for_route(false)
-}
-
-pub(super) fn active_for_route(hook: bool) -> (ReceiveInput, Response) {
-    let (_, mint, setup) = minted_with_terms(curve_core::BuyPolicy::Open, hook);
+    let (_, mint, setup) = deposited();
     let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
     let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
     let (mut input, mut response) = continued(&setup, &prepared, 0, 800, 100);
@@ -299,38 +238,15 @@ pub(super) fn settlement(
     pool: curve_core::PoolAccount,
     tokens: u128,
     collateral: u128,
-    hook: bool,
 ) -> (ReceiveInput, Response) {
-    settlement_as(input, previous, pool, tokens, collateral, hook, id(42))
-}
-
-pub(super) fn settlement_as(
-    input: &ReceiveInput,
-    previous: &Response,
-    pool: curve_core::PoolAccount,
-    tokens: u128,
-    collateral: u128,
-    hook: bool,
-    creator: AccountId,
-) -> (ReceiveInput, Response) {
+    let creator = id(42);
     let state = FactoryState::decode(previous.post_state.as_ref().unwrap()).unwrap();
     let mut input = input.clone();
     input.pre_state = previous.post_state.clone().unwrap();
     input.from = None;
-    input.message = borsh::to_vec(&if hook {
-        Message::ExecuteGraduationHook {
-            creator_hint: Some(creator),
-        }
-    } else {
-        Message::WithdrawFactoryProceeds { creator, now: 400 }
-    })
-    .unwrap();
+    input.message = borsh::to_vec(&Message::WithdrawFactoryProceeds { creator, now: 400 }).unwrap();
     let mut response = handle(&input).unwrap();
-    input = if hook {
-        resolved(&input, &response, creator)
-    } else {
-        proof(&input, &response, creator)
-    };
+    input = proof(&input, &response, creator);
     response = handle(&input).unwrap();
     for bytes in [
         borsh::to_vec(&pool).unwrap(),
@@ -343,16 +259,15 @@ pub(super) fn settlement_as(
     (input, response)
 }
 
-pub(super) fn withdrawn_for_route(
-    hook: bool,
+pub(super) fn withdrawn_with_collateral(
     collateral: u128,
 ) -> (ReceiveInput, Response, curve_core::PoolAccount) {
-    let (input, active) = active_for_route(hook);
+    let (input, active) = active();
     let state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
     let mut saved = pool_state(&state, input.receiver, true);
     saved.pool.real_reserve1 = collateral;
-    let (input, ready) = settlement(&input, &active, saved.clone(), 17, 19, hook);
-    let (input, response) = settlement(&input, &ready, saved.clone(), 17, 19, hook);
+    let (input, ready) = settlement(&input, &active, saved.clone(), 17, 19);
+    let (input, response) = settlement(&input, &ready, saved.clone(), 17, 19);
     (input, response, saved)
 }
 
@@ -370,31 +285,6 @@ pub(super) fn ata_transfers(response: &Response) -> Vec<ata::Message> {
         .into_iter()
         .filter(|call| matches!(call, ata::Message::Transfer { .. }))
         .collect()
-}
-
-pub(super) fn adapter_state(factory: Actor, factory_state: &[u8]) -> Vec<u8> {
-    let input = ReceiveInput {
-        receiver: Actor::new(compute_graduation_pda(id(9), factory.account_id), id(9)),
-        from: None,
-        grants: Default::default(),
-        pre_state: vec![].into(),
-        message: borsh::to_vec(&AdapterMessage::Initialize {
-            factory_program_id: id(7),
-            namespace: id(40),
-            launch_salt: [3; 32],
-            accepted_intent: GraduationIntentKind::Curve,
-        })
-        .unwrap(),
-    };
-    let response = handle_adapter(&input).unwrap();
-    let call = response.sync_messages.last().unwrap();
-    assert_eq!(call.to, factory);
-    assert_eq!(
-        borsh::from_slice::<Message>(&call.message).unwrap(),
-        Message::ReadState
-    );
-    let input = reply(&input, &response, factory_state.to_vec());
-    handle_adapter(&input).unwrap().post_state.unwrap().to_vec()
 }
 
 pub(super) fn launch_events(response: &Response) -> Vec<SaleEventV1> {

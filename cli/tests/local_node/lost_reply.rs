@@ -12,17 +12,13 @@ use curve_core::{
     token_custody::{token, token_actor},
 };
 use eyre::{Result, WrapErr, ensure, eyre};
-use factory_core::{
-    compute_definition_pda, compute_escrow_pda, compute_factory_pda, compute_mint_pda,
-};
+use factory_core::{compute_escrow_pda, compute_factory_pda, compute_mint_pda};
 use lee::Actor;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use wallet::HOME_DIR_ENV_VAR;
 
-use super::{
-    CREATOR_ALLOCATION, GRADUATION_RESERVE, INVENTORY, Journey, actor_state, number, required,
-};
+use super::{CREATOR_ALLOCATION, INVENTORY, Journey, actor_state, number, required};
 use crate::{check_receipt, launchpad_command, local_wallet_config};
 
 impl Journey {
@@ -33,23 +29,15 @@ impl Journey {
         let curve = self.curve.parse()?;
         let collateral = self.fixture.collateral;
         let launch = compute_factory_pda(namespace, factory, salt);
-        let definition = compute_definition_pda(namespace, factory, salt);
+        let definition = self.create_token(4, super::DEPOSIT).await?;
         let mint = compute_mint_pda(namespace, factory, salt);
         let escrow = compute_escrow_pda(namespace, factory, salt);
         let pool = compute_pool_pda(namespace, curve, definition, collateral, launch);
         let client = self.wallet.client();
-        for actor in [
-            Actor::new(launch, factory),
-            Actor::new(pool, curve),
-            token_actor(definition),
-        ] {
+        for actor in [Actor::new(launch, factory), Actor::new(pool, curve)] {
             assert!(actor_state(client, actor).await?.is_empty());
         }
-        let allocations = [
-            (pool, INVENTORY),
-            (escrow, CREATOR_ALLOCATION),
-            (mint, GRADUATION_RESERVE),
-        ];
+        let allocations = [(pool, INVENTORY), (escrow, CREATOR_ALLOCATION), (mint, 0)];
         for (owner, _) in allocations {
             assert_eq!(self.holding(owner, definition).await?, 0);
         }
@@ -71,18 +59,17 @@ impl Journey {
             &self.curve,
             "--collateral-definition",
             &collateral.to_string(),
-            "--name",
-            "Local recovery sale",
+            "--token-definition",
+            &definition.to_string(),
             "--uri",
             "ipfs://local-recovery-sale",
             "--sale-reserve",
             &INVENTORY.to_string(),
-            "--graduation-reserve",
-            &GRADUATION_RESERVE.to_string(),
             "--creator-allocation",
             &CREATOR_ALLOCATION.to_string(),
             "--ending-policy",
             "depletion",
+            "--allow-early-close",
             "--virtual-token-reserve",
             "2000",
             "--virtual-collateral-reserve",

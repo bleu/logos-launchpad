@@ -1,76 +1,6 @@
 use super::*;
 
 #[test]
-fn curve_pause_policy_survives_setup_and_checks_policy_instead_of_pause_value() {
-    for policy in [PausePolicy::Disabled, PausePolicy::AuthorityControlled] {
-        let mut input = creation();
-        let mut message: Message = borsh::from_slice(&input.message).unwrap();
-        if let Message::CreateFactoryPool { pause_policy, .. } = &mut message {
-            *pause_policy = policy;
-        }
-        input.message = borsh::to_vec(&message).unwrap();
-        let initial = handle(&input).unwrap();
-        let setup = Creation::new(&input, &initial);
-        let input = setup.namespace_reply(&initial, config());
-        let checked = handle(&input).unwrap();
-        let ready = handle(&reply(&input, &checked, definition())).unwrap();
-        let mint = setup.finish_mint(&ready);
-        for response in [&initial, &checked, &mint] {
-            assert_eq!(
-                FactoryState::decode(response.post_state.as_ref().unwrap())
-                    .unwrap()
-                    .pause_policy,
-                policy
-            );
-        }
-        let (_, allocated) = continued(&setup, &mint, 900, 0, 0);
-        assert_eq!(
-            FactoryState::decode(allocated.post_state.as_ref().unwrap())
-                .unwrap()
-                .pause_policy,
-            policy
-        );
-        let (_, prepared) = continued(&setup, &allocated, 0, 800, 100);
-        assert_eq!(
-            FactoryState::decode(prepared.post_state.as_ref().unwrap())
-                .unwrap()
-                .pause_policy,
-            policy
-        );
-        let create = prepared
-            .sync_messages
-            .iter()
-            .find_map(|call| borsh::from_slice::<curve_core::Message>(&call.message).ok())
-            .unwrap();
-        assert!(
-            matches!(create, curve_core::Message::CreatePool { pause_policy, .. } if pause_policy == policy)
-        );
-        for control in [
-            curve_core::TradeControl::Unrestricted,
-            curve_core::TradeControl::Running,
-            curve_core::TradeControl::Paused,
-        ] {
-            let (mut input, mut response) = continued(&setup, &prepared, 0, 800, 100);
-            let state = FactoryState::decode(response.post_state.as_ref().unwrap()).unwrap();
-            let mut saved = pool_state(&state, input.receiver, false);
-            saved.trade_control = control;
-            input = reply(&input, &response, borsh::to_vec(&saved).unwrap());
-            response = handle(&input).unwrap();
-            input = reply(&input, &response, holding(state.token_definition_id, 0));
-            let result = handle(&input);
-            if control.policy() != policy {
-                assert_eq!(result.err(), Some(Error::InvalidState));
-            } else {
-                let active =
-                    FactoryState::decode(result.unwrap().post_state.as_ref().unwrap()).unwrap();
-                assert_eq!(active.creation_stage, CreationStage::Active);
-                assert_eq!(active.pause_policy, policy);
-            }
-        }
-    }
-}
-
-#[test]
 fn curve_early_close_binds_the_exact_initial_control() {
     use curve_core::EarlyCloseControl::{Available, Disabled, Exercised};
 
@@ -118,32 +48,14 @@ fn curve_early_close_binds_the_exact_initial_control() {
 }
 
 #[test]
-fn curve_controls_check_current_creator_on_every_call_and_forward_only_to_bound_pool() {
+fn curve_early_close_checks_current_creator_on_every_call_and_forward_only_to_bound_pool() {
     let (mut input, active) = active();
     let mut state = FactoryState::decode(active.post_state.as_ref().unwrap()).unwrap();
-    state.pause_policy = PausePolicy::AuthorityControlled;
     state.early_close_policy = EarlyClosePolicy::CreatorControlled;
     let creator = id(99);
-    for (command, expected) in [
-        (
-            Message::SetPaused {
-                creator,
-                paused: true,
-            },
-            curve_core::Message::SetPaused { paused: true },
-        ),
-        (
-            Message::SetPaused {
-                creator,
-                paused: false,
-            },
-            curve_core::Message::SetPaused { paused: false },
-        ),
-        (
-            Message::CloseSale { creator },
-            curve_core::Message::CloseEarly,
-        ),
-    ] {
+    let command = Message::CloseSale { creator };
+    let expected = curve_core::Message::CloseEarly;
+    {
         input.pre_state = borsh::to_vec(&state).unwrap().into();
         input.from = None;
         input.grants = [Actor::new(creator, AUTHORITY_PROGRAM_ACCOUNT_ID)].into();
@@ -187,9 +99,25 @@ fn curve_controls_check_current_creator_on_every_call_and_forward_only_to_bound_
     input.pre_state = borsh::to_vec(&state).unwrap().into();
     assert_eq!(handle(&input).err(), Some(Error::CreationPending));
     input.message = borsh::to_vec(&Message::SetWeightedPaused {
-        creator: id(42),
+        emergency_authority: id(42),
         paused: true,
     })
     .unwrap();
     assert_eq!(handle(&input).err(), Some(Error::InvalidState));
+}
+
+#[test]
+fn curve_pause_requires_the_current_emergency_authority() {
+    let (mut input, active) = active();
+    input.pre_state = active.post_state.unwrap();
+    let state = FactoryState::decode(&input.pre_state).unwrap();
+    pause::check(
+        input,
+        config(),
+        state.curve_program_id,
+        Actor::new(state.pool_id, state.curve_program_id),
+        state.launch_salt,
+        false,
+        |paused| curve_core::Message::SetPaused { paused },
+    );
 }

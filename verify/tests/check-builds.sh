@@ -51,8 +51,6 @@ if [[ "${NO_ARTIFACTS:-}" != 1 && "$*" == *"build --manifest-path methods/Cargo.
   printf binary > methods/target/riscv-guest/fixture/release/curve.bin
   printf binary > methods/target/riscv-guest/fixture/release/factory.bin
   printf binary > methods/target/riscv-guest/fixture/release/lbp.bin
-  printf binary > methods/target/riscv-guest/fixture/release/graduation_adapter.bin
-  printf binary > methods/target/riscv-guest/fixture/release/graduation_fault_adapter.bin
 fi
 if [[ "${NO_ARTIFACTS:-}" != 1 && "$*" == *"build --manifest-path packages/lez-compat/methods/Cargo.toml"* ]]; then
   mkdir -p packages/lez-compat/methods/target/riscv-guest/fixture/release

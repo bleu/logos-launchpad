@@ -353,30 +353,21 @@ fn activation_binds_open_and_expired_branches_to_inclusion_time() {
 
 #[test]
 fn controls_survive_deferred_creation_and_activation() {
-    for (pause, early_close) in [
-        (
-            crate::PausePolicy::Disabled,
-            crate::EarlyClosePolicy::default(),
-        ),
-        (
-            crate::PausePolicy::AuthorityControlled,
-            crate::EarlyClosePolicy::CreatorControlled,
-        ),
+    for early_close in [
+        crate::EarlyClosePolicy::default(),
+        crate::EarlyClosePolicy::CreatorControlled,
     ] {
         let mut message = create_message();
         if let Message::CreatePool {
-            pause_policy,
-            early_close_policy,
-            ..
+            early_close_policy, ..
         } = &mut message
         {
-            *pause_policy = pause;
             *early_close_policy = early_close;
         }
         let created = handle(&create_request(message)).unwrap();
         let created = answer_reads(created, &pool_state(), namespace(), [0, 0]).unwrap();
         let state = PoolAccount::decode(&created.post_state.unwrap()).unwrap();
-        assert_eq!(state.trade_control, crate::TradeControl::new(pause));
+        assert_eq!(state.trade_control, crate::TradeControl::Running);
         assert_eq!(
             state.early_close,
             crate::EarlyCloseControl::new(early_close)
@@ -495,16 +486,23 @@ fn creation_rejects_timestamp_conversion_overflow_even_before_deferred_funding()
 }
 
 #[test]
-fn retained_fee_is_immutable_through_factory_creation_and_activation() {
+fn creator_fee_is_immutable_through_factory_creation_and_activation() {
     for rate in [0, 125, 9999] {
         let mut message = create_message();
-        if let Message::CreatePool { sell_fee_bps, .. } = &mut message {
-            *sell_fee_bps = rate;
+        if let Message::CreatePool {
+            creator_fee_bps,
+            creator_fee_recipient,
+            ..
+        } = &mut message
+        {
+            *creator_fee_recipient = HOLDER;
+            *creator_fee_bps = rate;
         }
         let created = handle(&create_request(message.clone())).unwrap();
         let created = answer_reads(created, &pool_state(), namespace(), [0, 0]).unwrap();
         let state = PoolAccount::decode(created.post_state.as_ref().unwrap()).unwrap();
-        assert_eq!(state.pool.sell_fee_bps, rate);
+        assert_eq!(state.pool.creator_fee_bps, rate);
+        assert_eq!(state.creator_fee_recipient, HOLDER);
         assert_eq!(state.pool.initial_k, 100_000);
         let activated = answer_reads(
             start(&state, Message::ActivatePool { now: 1 }).unwrap(),
@@ -517,11 +515,11 @@ fn retained_fee_is_immutable_through_factory_creation_and_activation() {
             PoolAccount::decode(activated.post_state.as_ref().unwrap())
                 .unwrap()
                 .pool
-                .sell_fee_bps,
+                .creator_fee_bps,
             rate
         );
         let mut forged = state;
-        forged.pool.sell_fee_bps = if rate == 0 { 1 } else { 0 };
+        forged.pool.creator_fee_bps = if rate == 0 { 1 } else { 0 };
         let pending = crate::dispatch::Pending::new(forged, message, owner(), vec![]);
         assert!(matches!(
             pending.advance(Actor::new(pool_id(), PROGRAM)),
@@ -529,8 +527,11 @@ fn retained_fee_is_immutable_through_factory_creation_and_activation() {
         ));
     }
     let mut message = create_message();
-    if let Message::CreatePool { sell_fee_bps, .. } = &mut message {
-        *sell_fee_bps = 10_000;
+    if let Message::CreatePool {
+        creator_fee_bps, ..
+    } = &mut message
+    {
+        *creator_fee_bps = 10_000;
     }
     assert!(matches!(
         handle(&call(
@@ -541,4 +542,24 @@ fn retained_fee_is_immutable_through_factory_creation_and_activation() {
         )),
         Err(crate::Error::InvalidPool)
     ));
+}
+
+#[test]
+fn creation_rejects_missing_or_pool_creator_fee_recipient() {
+    for recipient in [AccountId::default(), pool_id()] {
+        let mut message = create_message();
+        if let Message::CreatePool {
+            creator_fee_bps,
+            creator_fee_recipient,
+            ..
+        } = &mut message
+        {
+            *creator_fee_bps = 100;
+            *creator_fee_recipient = recipient;
+        }
+        assert!(matches!(
+            handle(&create_request(message)),
+            Err(crate::Error::InvalidPool)
+        ));
+    }
 }

@@ -5,9 +5,7 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
     let mut env = fixed_factory_env_with_trade_mode(
         Some(200),
         factory_core::CreatorAllocationRelease::AfterSetup,
-        curve_core::PausePolicy::AuthorityControlled,
         lbp_core::EndingPolicy::Scheduled,
-        None,
         lbp_core::TradeMode::BuyAndSell,
     );
     let creator = env.creator();
@@ -94,8 +92,8 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
             fee_definition: COLLATERAL.to_bytes(),
             fee_amount: 4,
             fee_bps: 333,
-            retained_fee: 0,
-            sell_fee_bps: 0,
+            creator_fee: 0,
+            creator_fee_bps: 0,
             pricing_time: None,
         }]
     );
@@ -138,7 +136,7 @@ fn signed_common_sells_fixed_inventory_and_fee_surplus_isolation() {
 #[test]
 fn signed_common_sells_weighted_seed_fee_surplus_isolation() {
     let (mut state, factory, pool, launch, _escrow, key, actors, salt) =
-        weighted_factory_env_with_trade_mode(true, None, lbp_core::TradeMode::BuyAndSell);
+        weighted_factory_env_with_trade_mode(true, lbp_core::TradeMode::BuyAndSell);
     let creator = public_account_id(&key);
     let before = fixed_pool(&state, pool);
     state = state.with_public_accounts([token_holding(
@@ -214,8 +212,8 @@ fn signed_common_sells_weighted_seed_fee_surplus_isolation() {
             fee_definition: COLLATERAL.to_bytes(),
             fee_amount: quote.protocol_fee,
             fee_bps: 100,
-            retained_fee: 0,
-            sell_fee_bps: 0,
+            creator_fee: 0,
+            creator_fee_bps: 0,
             pricing_time: Some(150),
         }]
     );
@@ -276,9 +274,7 @@ fn signed_common_sells_selected_depletion_and_scheduled_refill() {
                 Some(200)
             },
             factory_core::CreatorAllocationRelease::AfterEnd,
-            curve_core::PausePolicy::Disabled,
             ending,
-            None,
             lbp_core::TradeMode::BuyAndSell,
         );
         let creator = env.creator();
@@ -433,32 +429,29 @@ fn signed_common_sells_controls_and_late_credit_rollback() {
 }
 
 #[test]
-fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
-    let retained_bps = 777;
+fn signed_fixed_and_weighted_trades_accrue_both_fees_at_live_rates() {
+    let creator_bps = 777;
     for weighted in [false, true] {
         let (mut state, factory, pool, launch, key, actors, salt, membership, now, namespace_bps) =
             if weighted {
                 let (state, factory, pool, launch, _, key, actors, salt) =
-                    weighted_factory_env_with_sell_fee(
+                    weighted_factory_env_with_creator_fee(
                         true,
-                        None,
                         lbp_core::TradeMode::BuyAndSell,
-                        retained_bps,
+                        creator_bps,
                     );
                 (
                     state, factory, pool, launch, key, actors, salt, None, 150, 100,
                 )
             } else {
-                let mut env = fixed_factory_env_with_sell_fee(
+                let mut env = fixed_factory_env_with_creator_fee(
                     Some(200),
                     factory_core::CreatorAllocationRelease::AfterEnd,
-                    curve_core::PausePolicy::AuthorityControlled,
                     lbp_core::EndingPolicy::Scheduled,
-                    None,
                     lbp_core::TradeMode::BuyAndSell,
-                    retained_bps,
+                    creator_bps,
                 );
-                env.buy(100, 156);
+                env.buy(100, 170);
                 (
                     env.state,
                     env.factory,
@@ -474,7 +467,13 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
             };
         let creator = public_account_id(&key);
         let initial = fixed_pool(&state, pool);
-        assert_eq!(initial.sell_fee_bps, retained_bps);
+        assert_eq!(initial.creator_fee_bps, creator_bps);
+        assert_eq!(initial.accrued_creator_fees, if weighted { 4 } else { 14 });
+        assert_eq!(initial.accrued_fees, if weighted { 1 } else { 6 });
+        assert_eq!(
+            initial.recorded_collateral,
+            if weighted { 145 } else { 150 }
+        );
         let quote = lbp_core::quote_trade(
             &initial,
             lbp_core::QuoteRequest::SellExactInput {
@@ -487,19 +486,19 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
         .unwrap();
         let ceil_fee = |bps: u16| (quote.gross_collateral * u128::from(bps)).div_ceil(10_000);
         assert_eq!(quote.protocol_fee, ceil_fee(namespace_bps));
-        assert_eq!(quote.retained_fee, ceil_fee(retained_bps));
+        assert_eq!(quote.creator_fee, ceil_fee(creator_bps));
         if weighted {
             assert!(
-                quote.protocol_fee + quote.retained_fee
-                    > (quote.gross_collateral * u128::from(namespace_bps + retained_bps))
+                quote.protocol_fee + quote.creator_fee
+                    > (quote.gross_collateral * u128::from(namespace_bps + creator_bps))
                         .div_ceil(10_000)
             );
         }
         assert_eq!(
             quote.amount_out,
-            quote.gross_collateral - quote.protocol_fee - quote.retained_fee
+            quote.gross_collateral - quote.protocol_fee - quote.creator_fee
         );
-        assert!(quote.retained_fee > 0);
+        assert!(quote.creator_fee > 0);
         let sell = if weighted {
             lbp_core::Message::SellWeightedExactInput {
                 amount_in: 40,
@@ -528,12 +527,16 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
         assert!(overflow == saved);
         let events = fixed_execute_events_at(&mut state, pool, &key, sell, now * 1_000).unwrap();
         let sale = fixed_pool(&state, pool);
-        assert_eq!(sale.sell_fee_bps, retained_bps);
+        assert_eq!(sale.creator_fee_bps, creator_bps);
         assert_eq!(
             sale.recorded_collateral,
-            initial.recorded_collateral - quote.gross_collateral + quote.retained_fee
+            initial.recorded_collateral - quote.gross_collateral
         );
         assert_eq!(sale.accrued_fees, initial.accrued_fees + quote.protocol_fee);
+        assert_eq!(
+            sale.accrued_creator_fees,
+            initial.accrued_creator_fees + quote.creator_fee
+        );
         assert_eq!(
             balance(&state, creator, COLLATERAL),
             collateral + quote.amount_out
@@ -576,8 +579,8 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
                 fee_definition: COLLATERAL.to_bytes(),
                 fee_amount: quote.protocol_fee,
                 fee_bps: namespace_bps,
-                retained_fee: quote.retained_fee,
-                sell_fee_bps: retained_bps,
+                creator_fee: quote.creator_fee,
+                creator_fee_bps: creator_bps,
                 pricing_time: if weighted { Some(now) } else { None },
             }
         );
@@ -596,7 +599,33 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
         let saved = state.clone();
         assert!(fixed_execute_events_at(&mut state, pool, &key, dust, now * 1_000).is_err());
         assert!(state == saved);
-        state = fixed_config(state, 10_000 - retained_bps, TREASURY, false);
+        let events = fixed_execute_events_at(
+            &mut state,
+            pool,
+            &key,
+            lbp_core::Message::CollectFees,
+            now * 1_000,
+        )
+        .unwrap();
+        assert_fee_collection(
+            &state,
+            &events,
+            LBP,
+            pool,
+            sale.accrued_fees,
+            sale.accrued_creator_fees,
+        );
+        let collected_creator_fee = sale.accrued_creator_fees;
+        let collected_protocol_fee = sale.accrued_fees;
+        let mut collected = sale;
+        collected.accrued_fees = 0;
+        collected.accrued_creator_fees = 0;
+        assert_eq!(fixed_pool(&state, pool), collected);
+        assert_eq!(
+            balance(&state, pool, COLLATERAL),
+            collected.recorded_collateral
+        );
+        state = fixed_config(state, 10_000 - creator_bps, TREASURY, false);
         let saved = state.clone();
         let sell = if weighted {
             lbp_core::Message::SellWeightedExactInput {
@@ -612,57 +641,61 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
         };
         assert!(
             matches!(fixed_execute_events_at(&mut state, pool, &key, sell, now * 1_000),
-            Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("InvalidFee"))
+            Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains("InvalidAmount"))
         );
         assert!(state == saved);
         let buy = if weighted {
             lbp_core::Message::BuyWeightedExactInput {
                 membership,
-                amount_in: 500,
+                amount_in: 20_000,
                 min_amount_out: 1,
             }
         } else {
             lbp_core::Message::BuyExactInput {
                 membership,
-                amount_in: 500,
+                amount_in: 20_000,
                 min_amount_out: 1,
                 now,
             }
         };
+        state = fund_capped_buy(state, creator);
         let before_buy = balance(&state, creator, launch);
         let before_payment = balance(&state, creator, COLLATERAL);
-        fixed_execute_at(&mut state, pool, &key, buy, now * 1_000).unwrap();
+        let events = fixed_execute_events_at(&mut state, pool, &key, buy, now * 1_000).unwrap();
+        assert_capped_buy(&events, LBP, pool);
         assert!(balance(&state, creator, launch) > before_buy);
-        assert_eq!(balance(&state, creator, COLLATERAL), before_payment - 500);
-        fixed_execute_at(
-            &mut state,
-            pool,
-            &key,
-            lbp_core::Message::CollectFees,
-            now * 1_000,
-        )
-        .unwrap();
+        assert_eq!(
+            balance(&state, creator, COLLATERAL),
+            before_payment - 20_000
+        );
+        let emergency = emergency_key();
+        let emergency_authority = public_account_id(&emergency);
         for paused in [true, false] {
             let control = if weighted {
-                factory_core::Message::SetWeightedPaused { creator, paused }
+                factory_core::Message::SetWeightedPaused {
+                    emergency_authority,
+                    paused,
+                }
             } else {
-                factory_core::Message::SetPaused { creator, paused }
+                factory_core::Message::SetPaused {
+                    emergency_authority,
+                    paused,
+                }
             };
-            factory_execute_at(
+            pause_at(
                 &mut state,
                 factory,
-                &actors,
-                &key,
-                salt,
-                launch,
-                pool,
+                Actor::new(pool, LBP),
+                &emergency,
                 control,
                 now * 1_000,
             )
             .unwrap();
         }
         let sale = fixed_pool(&state, pool);
-        assert_eq!(sale.sell_fee_bps, retained_bps);
+        assert_eq!(sale.creator_fee_bps, creator_bps);
+        assert_eq!(sale.accrued_creator_fees, 1_552);
+        assert_eq!(sale.accrued_fees, 18_446);
         let collateral = balance(&state, creator, COLLATERAL);
         let end = sale.end_timestamp.unwrap();
         state = clock_state(state, end * 1_000);
@@ -671,7 +704,7 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
         } else {
             factory_core::Message::WithdrawFactoryProceeds { creator, now: end }
         };
-        factory_execute_at(
+        let events = factory_execute_events_at(
             &mut state,
             factory,
             &actors,
@@ -683,6 +716,17 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
             end * 1_000,
         )
         .unwrap();
+        assert_lbp_settlement_events(&events, pool, &sale, creator, TREASURY);
+        assert_eq!(
+            balance(&state, CREATOR_FEE_RECIPIENT, COLLATERAL),
+            collected_creator_fee + 1_552
+        );
+        assert_eq!(
+            balance(&state, TREASURY, COLLATERAL),
+            collected_protocol_fee + 18_446
+        );
+        let settled = fixed_pool(&state, pool);
+        assert_eq!((settled.accrued_fees, settled.accrued_creator_fees), (0, 0));
         assert_eq!(
             balance(&state, creator, COLLATERAL),
             collateral + sale.recorded_collateral
@@ -692,14 +736,14 @@ fn signed_retained_sells_fixed_and_weighted_accounting_and_live_fee_scope() {
 }
 
 #[test]
-fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
+fn signed_curve_trades_keep_creator_fees_out_of_reserves_and_k() {
     let mut env = curve_event_env_with_terms(curve_core::EndingPolicy::Either, Some(200), 777);
     let (pool, launch, trader) = (env.pool, env.launch, env.creator());
     let read = |state: &V03State| {
         PoolAccount::decode(state.get_account_by_id(pool).data.actor_state(CURVE)).unwrap()
     };
     let initial = read(&env.state);
-    assert_eq!(initial.pool.sell_fee_bps, 777);
+    assert_eq!(initial.pool.creator_fee_bps, 777);
     assert_eq!(initial.pool.initial_k, initial.pool.k);
     curve_execute_events_at(
         &mut env.state,
@@ -716,9 +760,11 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
     )
     .unwrap();
     let before = read(&env.state);
-    let mut without_retention = before.pool.clone();
-    without_retention.sell_fee_bps = 0;
-    let baseline = without_retention
+    assert_eq!(before.pool.creator_fees_accrued, 8);
+    assert_eq!(before.pool.real_reserve1, 82);
+    let mut without_creator_fee = before.pool.clone();
+    without_creator_fee.creator_fee_bps = 0;
+    let baseline = without_creator_fee
         .swap_exact_input(pool::ExactInputSwap {
             token_in: pool::TokenSide::Token0,
             amount_in: 300,
@@ -729,9 +775,9 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         })
         .unwrap();
     let namespace = (baseline.raw_amount_out * 1_000).div_ceil(10_000);
-    let retained = (baseline.raw_amount_out * 777).div_ceil(10_000);
-    let net = baseline.raw_amount_out - namespace - retained;
-    assert!(retained > 0);
+    let creator_fee = (baseline.raw_amount_out * 777).div_ceil(10_000);
+    let net = baseline.raw_amount_out - namespace - creator_fee;
+    assert!(creator_fee > 0);
     let collateral = balance(&env.state, trader, COLLATERAL);
     let tokens = balance(&env.state, trader, launch);
     let vault_collateral = balance(&env.state, pool, COLLATERAL);
@@ -756,19 +802,19 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
     let events = curve_execute_events_at(&mut env.state, pool, &env.key, sell, 1_000).unwrap();
     let after = read(&env.state);
     assert_eq!(after.pool.initial_k, initial.pool.initial_k);
+    assert_eq!(after.pool.k, initial.pool.initial_k);
     assert_eq!(
-        after.pool.k,
-        without_retention.k + without_retention.virtual_reserve0 * retained
+        after.pool.creator_fees_accrued,
+        before.pool.creator_fees_accrued + creator_fee
     );
-    assert!(after.pool.k > before.pool.k);
     assert_eq!(
         after.pool.virtual_reserve0 * after.pool.virtual_reserve1 - after.pool.k,
-        without_retention.virtual_reserve0 * without_retention.virtual_reserve1
-            - without_retention.k
+        without_creator_fee.virtual_reserve0 * without_creator_fee.virtual_reserve1
+            - without_creator_fee.k
     );
     assert_eq!(
         after.pool.real_reserve1,
-        before.pool.real_reserve1 - baseline.raw_amount_out + retained
+        before.pool.real_reserve1 - baseline.raw_amount_out
     );
     assert_eq!(
         after.pool.fees_accrued,
@@ -798,8 +844,8 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
             fee_definition: COLLATERAL.to_bytes(),
             fee_amount: namespace,
             fee_bps: 1_000,
-            retained_fee: retained,
-            sell_fee_bps: 777,
+            creator_fee,
+            creator_fee_bps: 777,
             pricing_time: None,
         }
     );
@@ -821,6 +867,24 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         .is_err()
     );
     assert!(env.state == saved);
+    let events = curve_execute_events_at(
+        &mut env.state,
+        pool,
+        &env.key,
+        CurveMessage::CollectFees,
+        1_000,
+    )
+    .unwrap();
+    assert_fee_collection(&env.state, &events, CURVE, pool, 14, 11);
+    let mut collected = after.clone();
+    collected.pool.fees_collected += 14;
+    collected.pool.fees_accrued = 0;
+    collected.pool.creator_fees_accrued = 0;
+    assert_eq!(read(&env.state), collected);
+    assert_eq!(
+        balance(&env.state, pool, COLLATERAL),
+        after.pool.real_reserve1
+    );
     env.state = fixed_config(env.state, 9_223, TREASURY, false);
     let saved = env.state.clone();
     assert!(
@@ -840,41 +904,30 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
         .is_err()
     );
     assert!(env.state == saved);
-    curve_execute_events_at(
+    env.state = fund_capped_buy(env.state, trader);
+    let events = curve_execute_events_at(
         &mut env.state,
         pool,
         &env.key,
         CurveMessage::SwapExactInput {
             membership: None,
             token_in: COLLATERAL,
-            amount_in: 100,
+            amount_in: 20_000,
             min_amount_out: 1,
             now: 1,
         },
         1_000,
     )
     .unwrap();
-    curve_execute_events_at(
-        &mut env.state,
-        pool,
-        &env.key,
-        CurveMessage::CollectFees,
-        1_000,
-    )
-    .unwrap();
+    assert_capped_buy(&events, CURVE, pool);
     for paused in [true, false] {
-        env.execute(
-            factory_core::Message::SetPaused {
-                creator: trader,
-                paused,
-            },
-            1_000,
-        )
-        .unwrap();
+        env.set_paused(paused, 1_000).unwrap();
     }
     let final_state = read(&env.state);
-    assert_eq!(final_state.pool.sell_fee_bps, 777);
+    assert_eq!(final_state.pool.creator_fee_bps, 777);
     assert_eq!(final_state.pool.initial_k, initial.pool.initial_k);
+    assert_eq!(final_state.pool.creator_fees_accrued, 1_552);
+    assert_eq!(final_state.pool.fees_accrued, 18_446);
     let collateral = balance(&env.state, trader, COLLATERAL);
     let tokens = balance(&env.state, trader, launch);
     let withdraw = factory_core::Message::WithdrawFactoryProceeds {
@@ -894,5 +947,19 @@ fn signed_retained_sells_curve_grows_k_without_consuming_rounding_slack() {
     );
     assert_eq!(balance(&env.state, pool, COLLATERAL), 0);
     assert_eq!(balance(&env.state, pool, launch), 0);
-    assert_eq!(read(&env.state).pool.initial_k, initial.pool.initial_k);
+    assert_eq!(
+        balance(&env.state, CREATOR_FEE_RECIPIENT, COLLATERAL),
+        11 + 1_552
+    );
+    assert_eq!(balance(&env.state, TREASURY, COLLATERAL), 14 + 18_446);
+    let settled = read(&env.state).pool;
+    assert_eq!(settled.initial_k, initial.pool.initial_k);
+    assert_eq!((settled.fees_accrued, settled.creator_fees_accrued), (0, 0));
+}
+
+fn fund_capped_buy(state: V03State, trader: AccountId) -> V03State {
+    state.with_public_accounts([
+        token_definition(COLLATERAL, "Collateral", 30_000),
+        token_holding(trader, COLLATERAL, 20_000),
+    ])
 }

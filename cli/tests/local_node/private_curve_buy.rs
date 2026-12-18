@@ -519,6 +519,7 @@ async fn prepare_private_buy(
             factory_program_id: journey.factory.parse()?,
             curve_program_id: programs.curve,
             launch_salt,
+            token_definition: sale.token,
             collateral_definition: collateral,
         },
         trader,

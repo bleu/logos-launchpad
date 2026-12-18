@@ -17,17 +17,19 @@ use super::{
 };
 
 #[test]
-fn sale_control_builders_keep_creator_signers_and_factory_relay_admission() {
+fn sale_controls_grant_pause_to_namespace_emergency_authority_and_close_to_creator() {
     let creator = AccountId::new([9; 32]);
-    let curve = build_set_factory_paused_invocation(sale(), creator, true);
-    let lbp = build_set_lbp_paused_invocation(lbp_sale(), creator, true);
-    for (call, close, namespace, salt, factory_program, engine, role) in [
+    let emergency_authority = AccountId::new([19; 32]);
+    let curve = build_set_factory_paused_invocation(sale(), emergency_authority, true);
+    let lbp = build_set_lbp_paused_invocation(lbp_sale(), emergency_authority, true);
+    for (call, close, namespace, salt, factory_program, engine, namespace_program, role) in [
         (
             &curve,
             build_close_factory_sale_invocation(sale(), creator),
             sale().namespace,
             sale().launch_salt,
             sale().factory_program_id,
+            sale().curve_program_id,
             sale().curve_program_id,
             factory_core::compute_curve_creator_role_pda(
                 sale().namespace,
@@ -42,6 +44,7 @@ fn sale_control_builders_keep_creator_signers_and_factory_relay_admission() {
             lbp_sale().launch_salt,
             lbp_sale().factory_program_id,
             lbp_sale().lbp_program_id,
+            lbp_sale().namespace_program_id,
             factory_core::compute_creator_role_pda(
                 lbp_sale().namespace,
                 lbp_sale().factory_program_id,
@@ -52,16 +55,20 @@ fn sale_control_builders_keep_creator_signers_and_factory_relay_admission() {
         let factory = factory_core::compute_factory_pda(namespace, factory_program, salt);
         assert_eq!(call.destination, Actor::new(factory, factory_program));
         assert_eq!(
-            call.signer_grants(),
+            close.signer_grants(),
             [Actor::new(
                 creator,
                 curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
             )]
         );
         assert_eq!(
+            call.signer_grants(),
+            [Actor::new(emergency_authority, namespace_program)]
+        );
+        assert_eq!(
             call.instruction,
             factory_core::Message::SetPaused {
-                creator,
+                emergency_authority,
                 paused: true
             }
         );
@@ -70,28 +77,27 @@ fn sale_control_builders_keep_creator_signers_and_factory_relay_admission() {
             factory_core::Message::CloseSale { creator }
         );
         assert_eq!(close.destination, call.destination);
-        assert_eq!(close.signer_grants(), call.signer_grants());
-        assert!(call.actors.contains(&Actor::new(
-            creator,
-            curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID
-        )));
-        for actor in [
-            Actor::new(factory, engine),
-            Actor::new(role, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
+        let role = Actor::new(role, curve_core::AUTHORITY_PROGRAM_ACCOUNT_ID);
+        assert!(!call.actors.contains(&role));
+        let config = Actor::new(
+            curve_core::compute_config_pda(namespace, namespace_program),
+            namespace_program,
+        );
+        let relay = Actor::new(factory, engine);
+        for (invocation, actor) in [
+            (call, config),
+            (call, relay),
+            (&close, relay),
+            (&close, role),
         ] {
-            for invocation in [call, &close] {
-                assert!(
-                    invocation
-                        .account_mentions()
-                        .iter()
-                        .any(|mention| mention.actor() == actor
-                            && !mention.authorizes
-                            && matches!(
-                                mention.identity,
-                                wallet::AccountIdentity::PublicPda { .. }
-                            ))
-                );
-            }
+            assert!(
+                invocation
+                    .account_mentions()
+                    .iter()
+                    .any(|mention| mention.actor() == actor
+                        && !mention.authorizes
+                        && matches!(mention.identity, wallet::AccountIdentity::PublicPda { .. }))
+            );
         }
     }
 }

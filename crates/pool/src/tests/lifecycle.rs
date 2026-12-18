@@ -12,7 +12,7 @@ fn final_exact_input_swap_closes_a_pool_configured_to_close_on_token0_depletion(
         virtual_reserve0: 100,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Depletion,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: Some(TokenSide::Token0),
     })
@@ -53,7 +53,7 @@ fn final_exact_output_swap_closes_a_pool_configured_to_close_on_token0_depletion
         virtual_reserve0: 100,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Depletion,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: Some(TokenSide::Token0),
     })
@@ -74,6 +74,75 @@ fn final_exact_output_swap_closes_a_pool_configured_to_close_on_token0_depletion
 }
 
 #[test]
+fn buying_the_last_token_for_one_unit_allows_settlement_on_depletion() {
+    let mut pool = Pool::create(PoolCreateParams {
+        token0_amount: 800,
+        token1_amount: 0,
+        virtual_reserve0: 1_000,
+        virtual_reserve1: 10,
+        ending_policy: EndingPolicy::Depletion,
+        creator_fee_bps: 0,
+        close_timestamp: None,
+        close_on_depletion: Some(TokenSide::Token0),
+    })
+    .unwrap();
+    let buy = |amount_out, max_amount_in| ExactOutputSwap {
+        token_in: TokenSide::Token1,
+        amount_out,
+        max_amount_in,
+        pool_fee_bps: 0,
+        protocol_fee_bps: 0,
+        now: 1,
+    };
+
+    assert_eq!(pool.swap_exact_output(buy(799, 40)).unwrap().amount_in, 40);
+    assert_eq!(pool.withdraw_reserves(1), Err(WithdrawError::StillOpen));
+    let last = pool.swap_exact_output(buy(1, 1)).unwrap();
+    assert_eq!((last.amount_in, last.amount_out), (1, 1));
+    assert_eq!(pool.lifecycle, PoolLifecycle::Closed);
+    assert_eq!(pool.withdraw_reserves(1), Ok((0, 41)));
+}
+
+#[test]
+fn scheduled_sale_charges_fees_on_the_full_rounding_remainder_and_waits_for_expiry() {
+    let mut pool = Pool::create(PoolCreateParams {
+        token0_amount: 150,
+        token1_amount: 0,
+        virtual_reserve0: 1_000,
+        virtual_reserve1: 10,
+        ending_policy: EndingPolicy::Scheduled,
+        close_timestamp: Some(42),
+        ..policy_params()
+    })
+    .unwrap();
+    let buy = |amount_out, max_amount_in| ExactOutputSwap {
+        token_in: TokenSide::Token1,
+        amount_out,
+        max_amount_in,
+        pool_fee_bps: 0,
+        protocol_fee_bps: 100,
+        now: 1,
+    };
+    assert_eq!(pool.swap_exact_output(buy(100, 3)).unwrap().amount_in, 3);
+    let before = pool.clone();
+    assert_eq!(
+        pool.swap_exact_output(buy(49, 2)),
+        Err(SwapError::InputTooSmall)
+    );
+    assert_eq!(
+        pool.swap_exact_output(buy(50, 1)),
+        Err(SwapError::SlippageExceeded)
+    );
+    assert_eq!(pool, before);
+
+    let last = pool.swap_exact_output(buy(50, 2)).unwrap();
+    assert_eq!((last.amount_in, last.protocol_fee), (2, 1));
+    assert_eq!(pool.withdraw_reserves(41), Err(WithdrawError::StillOpen));
+    assert_eq!(pool.withdraw_reserves(42), Ok((0, 3)));
+    assert_eq!(pool.collect_fees(), Ok((2, 0)));
+}
+
+#[test]
 fn expiry_allows_full_withdrawal_without_a_close_transaction_and_retires_the_pool() {
     let mut pool = Pool::create(PoolCreateParams {
         token0_amount: 800,
@@ -81,7 +150,7 @@ fn expiry_allows_full_withdrawal_without_a_close_transaction_and_retires_the_poo
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Scheduled,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: Some(42),
         close_on_depletion: None,
     })
@@ -104,7 +173,7 @@ fn swaps_are_rejected_at_the_close_timestamp_without_mutating_reserves() {
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Scheduled,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: Some(42),
         close_on_depletion: None,
     })
@@ -132,7 +201,7 @@ fn manual_close_allows_full_withdrawal_for_a_pool_without_expiry() {
         virtual_reserve0: 1000,
         virtual_reserve1: 100,
         ending_policy: EndingPolicy::Manual,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: None,
         close_on_depletion: None,
     })
@@ -222,16 +291,16 @@ fn immutable_rate_and_initial_invariant_are_validated() {
     for rate in [10_000, u16::MAX] {
         assert_eq!(
             Pool::create(PoolCreateParams {
-                sell_fee_bps: rate,
+                creator_fee_bps: rate,
                 ..policy_params()
             }),
-            Err(CreateError::InvalidSellFee)
+            Err(CreateError::InvalidCreatorFee)
         );
     }
     for case in 0..5 {
         let mut pool = Pool::create(policy_params()).unwrap();
         match case {
-            0 => pool.sell_fee_bps = 10_000,
+            0 => pool.creator_fee_bps = 10_000,
             1 => pool.initial_k = 0,
             2 => pool.initial_k = pool.k + 1,
             3 => pool.k += 1,
@@ -279,7 +348,7 @@ fn selected_reserve_and_expiry_are_independent_ending_facts() {
     for side in [TokenSide::Token0, TokenSide::Token1] {
         let mut pool = Pool::create(PoolCreateParams {
             ending_policy: EndingPolicy::Either,
-            sell_fee_bps: 0,
+            creator_fee_bps: 0,
             close_on_depletion: Some(side),
             close_timestamp: Some(42),
             ..policy_params()
@@ -305,7 +374,7 @@ fn selected_reserve_and_expiry_are_independent_ending_facts() {
 fn cleared_reserves_never_supply_depletion_evidence_for_stored_closure() {
     let mut pool = Pool::create(PoolCreateParams {
         ending_policy: EndingPolicy::Either,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_on_depletion: Some(TokenSide::Token0),
         close_timestamp: Some(42),
         ..policy_params()
@@ -322,7 +391,7 @@ fn cleared_reserves_never_supply_depletion_evidence_for_stored_closure() {
 fn scheduled_sellout_stays_open_and_rejects_early_withdrawal() {
     let mut pool = Pool::create(PoolCreateParams {
         ending_policy: EndingPolicy::Scheduled,
-        sell_fee_bps: 0,
+        creator_fee_bps: 0,
         close_timestamp: Some(42),
         ..policy_params()
     })

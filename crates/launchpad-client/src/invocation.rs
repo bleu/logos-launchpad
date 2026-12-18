@@ -75,6 +75,20 @@ impl<I> PublicInvocation<I> {
         }
         self
     }
+    pub(super) fn with_fee_holdings(
+        self,
+        treasury: AccountId,
+        recipient: AccountId,
+        collateral: AccountId,
+    ) -> Self {
+        let call = self.with_ata_holding(treasury, collateral);
+        if recipient == AccountId::default() {
+            call
+        } else {
+            call.with_ata_holding(recipient, collateral)
+        }
+    }
+
     pub(super) fn with_ata_holding(self, owner: AccountId, definition: AccountId) -> Self {
         self.with_actor(token_custody::token_actor(token_custody::holding_address(
             owner, definition,
@@ -123,6 +137,42 @@ pub(super) struct FactoryPoolAddresses {
     pub(super) token_definition: AccountId,
     pub(super) creator_escrow: AccountId,
     pub(super) pool: AccountId,
+}
+
+pub(super) fn pause_invocation(
+    namespace: AccountId,
+    namespace_program: AccountId,
+    salt: [u8; 32],
+    factory: Actor,
+    pool: Actor,
+    emergency_authority: AccountId,
+    paused: bool,
+) -> PublicInvocation<factory_core::Message> {
+    let signer = Actor::new(emergency_authority, namespace_program);
+    let config = curve_core::compute_config_pda(namespace, namespace_program);
+    invocation(
+        factory,
+        vec![
+            signer,
+            Actor::new(config, namespace_program),
+            Actor::new(factory.account_id, pool.program_account_id),
+            pool,
+            clock_actor(),
+        ],
+        vec![signer],
+        factory_core::Message::SetPaused {
+            emergency_authority,
+            paused,
+        },
+    )
+    .with_pda(
+        factory.program_account_id,
+        factory_core::compute_factory_seed(namespace, salt),
+    )
+    .with_pda(
+        namespace_program,
+        curve_core::compute_config_pda_seed(namespace),
+    )
 }
 
 /// Builds a nomination signed by the current holder. An all-zero `next` cancels the nomination.

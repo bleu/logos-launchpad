@@ -54,7 +54,8 @@ fn custom_trade_fixture(
     let (factory, mut launch) = lbp_state(weighted);
     launch.creation_stage = LbpCreationStage::Complete;
     launch.trade_mode = TradeMode::BuyAndSell;
-    launch.sell_fee_bps = 500;
+    launch.creator_fee_bps = 500;
+    launch.creator_fee_recipient = id(87);
     if weighted {
         launch.start_timestamp = 10;
         launch.end_timestamp = Some(110);
@@ -85,7 +86,7 @@ fn custom_trade_fixture(
         &mut node,
         launch.pool_id,
         launch.collateral_definition_id,
-        pool.recorded_collateral + pool.accrued_fees,
+        pool.recorded_collateral + pool.accrued_fees + pool.accrued_creator_fees,
     );
     node
 }
@@ -238,7 +239,7 @@ async fn weighted_buy_checks_the_allowance_for_the_saved_pricing_block() {
         true,
         |launch| launch.per_block_token_limit = Some(400),
         |pool| {
-            pool.block_allocation.record(11, 6).unwrap();
+            pool.block_allocation.record(11, 16).unwrap();
         },
     );
     save_clock(&mut node, 11, 60_000);
@@ -255,7 +256,7 @@ async fn weighted_buy_checks_the_allowance_for_the_saved_pricing_block() {
     let (code, result) = price(&node, &["--collateral", "100"]).await;
     assert_eq!(code, 0, "{result}");
     assert_eq!(result["pricing_time"], 60);
-    assert_eq!(result["amount_out"], 395);
+    assert_eq!(result["amount_out"], 385);
 }
 
 #[tokio::test]
@@ -272,7 +273,7 @@ async fn weighted_trades_do_not_price_from_surplus_or_sell_against_the_seed() {
 
     let (code, quote) = price(&node, &["--collateral", "100"]).await;
     assert_eq!(code, 0, "{quote}");
-    assert_eq!(quote["amount_out"], 395);
+    assert_eq!(quote["amount_out"], 385);
     for args in [
         ["--sell", "--tokens", "50"],
         ["--sell", "--collateral", "3"],
@@ -319,12 +320,10 @@ async fn lbp_buy_only_sales_reject_both_sell_forms() {
 async fn fixed_price_paused_and_frozen_sales_do_not_quote() {
     let mut node = custom_trade_fixture(
         false,
-        |launch| {
-            launch.pause_policy = launchpad_client::PausePolicy::AuthorityControlled;
-        },
+        |_| {},
         |pool| pool.trade_control = launchpad_client::TradeControl::Paused,
     );
-    let (code, result) = price(&node, &["--collateral", "257"]).await;
+    let (code, result) = price(&node, &["--collateral", "271"]).await;
     assert_eq!(code, 1, "{result}");
     assert!(
         result["error"]["message"]
@@ -335,7 +334,7 @@ async fn fixed_price_paused_and_frozen_sales_do_not_quote() {
 
     node = trade_fixture(false);
     save_namespace_config(&mut node, true);
-    let (code, result) = price(&node, &["--collateral", "257"]).await;
+    let (code, result) = price(&node, &["--collateral", "271"]).await;
     assert_eq!(code, 1, "{result}");
     assert_eq!(result["error"]["category"], "namespace_frozen");
 }
@@ -357,7 +356,7 @@ async fn allowlisted_buy_can_be_quoted_but_needs_membership_before_approval() {
     );
     let (code, quote) = price(&node, &["--tokens", "100"]).await;
     assert_eq!(code, 0, "{quote}");
-    assert_eq!(quote["amount_in"], 256);
+    assert_eq!(quote["amount_in"], 270);
     let (code, result, _) = write_trade(&node, "buy", &["--tokens", "100"], |_| {
         panic!("proofless buy must not ask for approval")
     })
@@ -370,7 +369,7 @@ async fn allowlisted_buy_can_be_quoted_but_needs_membership_before_approval() {
 #[tokio::test]
 async fn fixed_price_does_not_partially_fill_an_oversized_buy() {
     let node = trade_fixture(false);
-    let (code, result) = price(&node, &["--collateral", "2044"]).await;
+    let (code, result) = price(&node, &["--collateral", "2160"]).await;
     assert_eq!(code, 1, "{result}");
     assert!(
         result["error"]["message"]
@@ -397,8 +396,8 @@ async fn weighted_price_explains_a_saved_second_outside_the_sale_window() {
 #[tokio::test]
 async fn weighted_price_uses_the_saved_chain_second() {
     let mut node = trade_fixture(true);
-    // 100 in, 2 in fees. The collateral and token weights are 40:60, then 50:50.
-    for (millis, second, expected_tokens) in [(10_999, 10, 292), (60_999, 60, 395)] {
+    // 100 in, 7 in fees. The collateral and token weights are 40:60, then 50:50.
+    for (millis, second, expected_tokens) in [(10_999, 10, 283), (60_999, 60, 385)] {
         save_clock(&mut node, 11, millis);
         let (code, quote) = price(&node, &["--collateral", "100"]).await;
 
@@ -413,12 +412,13 @@ async fn weighted_price_uses_the_saved_chain_second() {
 #[tokio::test]
 async fn fixed_price_quote_spends_the_full_input_without_a_wallet() {
     let node = trade_fixture(false);
-    let (code, quote) = price(&node, &["--collateral", "257"]).await;
+    let (code, quote) = price(&node, &["--collateral", "271"]).await;
 
     assert_eq!(code, 0, "{quote}");
     assert_eq!(quote["engine"], "fixed-price");
-    assert_eq!(quote["amount_in"], 257);
+    assert_eq!(quote["amount_in"], 271);
     assert_eq!(quote["namespace_fee"], 6);
+    assert_eq!(quote["creator_fee"], 14);
     assert_eq!(quote["amount_out"], 100);
     assert_eq!(quote["min_amount_out"], 99);
     assert_eq!(node.sent_count(), 0);
@@ -514,7 +514,7 @@ async fn a_clock_change_after_approval_does_not_replace_the_weighted_trade() {
         sent_instruction(&node, hash).await,
         lbp_core::Message::BuyWeightedExactInput {
             amount_in: 100,
-            min_amount_out: 392,
+            min_amount_out: 382,
             membership: None
         }
     ));
@@ -614,7 +614,7 @@ async fn weighted_exact_output_buy_sends_the_reviewed_cap() {
     .await;
 
     assert_eq!(code, 0, "{result}");
-    assert!(review.contains("Spend 35 collateral; receive 200 launch tokens"));
+    assert!(review.contains("Spend 37 collateral; receive 200 launch tokens"));
     assert!(review.contains("Maximum spend: 38 collateral (explicit limit)"));
     assert!(matches!(
         sent_instruction(&node, hash).await,
@@ -637,13 +637,13 @@ async fn weighted_exact_input_buy_sends_the_reviewed_floor() {
 
     assert_eq!(code, 0, "{result}");
     assert!(review.contains("Saved chain second: 60"));
-    assert!(review.contains("Spend 100 collateral; receive 395 launch tokens"));
-    assert!(review.contains("Minimum receipt: 392 launch tokens (100 bps slippage)"));
+    assert!(review.contains("Spend 100 collateral; receive 385 launch tokens"));
+    assert!(review.contains("Minimum receipt: 382 launch tokens (100 bps slippage)"));
     assert!(matches!(
         sent_instruction(&node, hash).await,
         lbp_core::Message::BuyWeightedExactInput {
             amount_in: 100,
-            min_amount_out: 392,
+            min_amount_out: 382,
             membership: None
         }
     ));
@@ -685,7 +685,7 @@ async fn fixed_price_exact_input_sell_floors_the_net_receipt() {
 
     assert_eq!(code, 0, "{result}");
     assert!(review.contains("Spend 100 launch tokens; receive 232 collateral"));
-    assert!(review.contains("Namespace fee: 5 collateral; retained sell fee: 13 collateral"));
+    assert!(review.contains("Namespace fee: 5 collateral; creator fee: 13 collateral"));
     assert!(review.contains("Minimum receipt: 230 collateral (100 bps slippage)"));
     assert!(matches!(
         sent_instruction(&node, hash).await,
@@ -706,7 +706,7 @@ async fn fixed_price_buy_reports_the_direction_of_the_failed_limit() {
             "slippage_cap",
         ),
         (
-            ["--collateral", "257", "--min-tokens", "101"],
+            ["--collateral", "271", "--min-tokens", "101"],
             "slippage_floor",
         ),
     ] {
@@ -728,19 +728,19 @@ async fn fixed_price_exact_output_buy_caps_the_full_debit() {
     let (code, result, review) = write_trade(
         &node,
         "buy",
-        &["--tokens", "100", "--max-collateral", "260"],
+        &["--tokens", "100", "--max-collateral", "275"],
         |_| Ok(true),
     )
     .await;
 
     assert_eq!(code, 0, "{result}");
-    assert!(review.contains("Spend 256 collateral; receive 100 launch tokens"));
-    assert!(review.contains("Maximum spend: 260 collateral (explicit limit)"));
+    assert!(review.contains("Spend 270 collateral; receive 100 launch tokens"));
+    assert!(review.contains("Maximum spend: 275 collateral (explicit limit)"));
     assert!(matches!(
         sent_instruction(&node, hash).await,
         lbp_core::Message::BuyExactOutput {
             amount_out: 100,
-            max_amount_in: 260,
+            max_amount_in: 275,
             membership: None,
             ..
         }
@@ -752,7 +752,7 @@ async fn fixed_price_buy_sends_the_reviewed_floor() {
     let mut node = trade_fixture(false);
     let hash = HashType([51; 32]);
     node.acknowledge(hash, Some(TransactionReceipt::EXEMPT));
-    let (code, result, review) = write_trade(&node, "buy", &["--collateral", "257"], |_| {
+    let (code, result, review) = write_trade(&node, "buy", &["--collateral", "271"], |_| {
         assert_eq!(node.sent_count(), 0);
         Ok(true)
     })
@@ -760,13 +760,13 @@ async fn fixed_price_buy_sends_the_reviewed_floor() {
 
     assert_eq!(code, 0, "{result}");
     assert_eq!(result["status"], "executed");
-    assert!(review.contains("Spend 257 collateral; receive 100 launch tokens"));
+    assert!(review.contains("Spend 271 collateral; receive 100 launch tokens"));
     assert!(review.contains("Minimum receipt: 99 launch tokens (100 bps slippage)"));
     assert_eq!(node.sent_count(), 1);
     assert!(matches!(
         sent_instruction(&node, hash).await,
         lbp_core::Message::BuyExactInput {
-            amount_in: 257,
+            amount_in: 271,
             min_amount_out: 99,
             membership: None,
             ..
@@ -791,6 +791,7 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
             factory_program_id: factory.program_account_id,
             lbp_program_id: launch.lbp_program_id,
             namespace_program_id: id(5),
+            token_definition: launch.token_definition_id,
             collateral_definition: launch.collateral_definition_id,
             launch_salt: launch.launch_salt,
         };
@@ -823,11 +824,11 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
 
         for (i, (flags, limit)) in [
             (
-                ["--tokens", "100", "--max-collateral", "260"],
-                "Maximum spend: 260 collateral",
+                ["--tokens", "100", "--max-collateral", "275"],
+                "Maximum spend: 275 collateral",
             ),
             (
-                ["--collateral", "257", "--min-tokens", "99"],
+                ["--collateral", "271", "--min-tokens", "99"],
                 "Minimum receipt: 99 launch tokens",
             ),
         ]
@@ -856,7 +857,7 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
                     Message::BuyExactOutput {
                         membership,
                         amount_out: 100,
-                        max_amount_in: 260,
+                        max_amount_in: 275,
                         ..
                     },
                 )
@@ -866,7 +867,7 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
                     Message::BuyWeightedExactOutput {
                         membership,
                         amount_out: 100,
-                        max_amount_in: 260,
+                        max_amount_in: 275,
                     },
                 )
                 | (
@@ -874,7 +875,7 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
                     1,
                     Message::BuyExactInput {
                         membership,
-                        amount_in: 257,
+                        amount_in: 271,
                         min_amount_out: 99,
                         ..
                     },
@@ -884,7 +885,7 @@ async fn lbp_buys_read_membership_files_for_both_amount_forms() {
                     1,
                     Message::BuyWeightedExactInput {
                         membership,
-                        amount_in: 257,
+                        amount_in: 271,
                         min_amount_out: 99,
                     },
                 ) => membership,

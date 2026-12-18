@@ -1,3 +1,7 @@
+use curve_core::token_custody::{
+    token::{TokenDefinition, TokenState},
+    token_actor,
+};
 use factory_core::{
     FactoryState, LbpCreationStage, LbpLaunchState, LbpSetupMode, compute_factory_pda,
 };
@@ -9,8 +13,8 @@ use wallet::WalletSequencerClient;
 use crate::curve::{validate_factory_pool, validate_factory_state};
 use crate::lbp::{validate_lbp_factory_state, validate_lbp_pool_binding};
 use crate::{
-    BuyPolicy, ClientError, CreationStage, EarlyClosePolicy, EndingPolicy, FactorySale,
-    GraduationHook, GraduationPolicy, LbpSale, PausePolicy, Result, SettlementStage, TradeMode,
+    BuyPolicy, ClientError, CreationStage, EarlyClosePolicy, EndingPolicy, FactorySale, LbpSale,
+    Result, SettlementStage, TradeMode,
 };
 
 mod resolver;
@@ -47,18 +51,20 @@ pub struct SavedSaleTerms {
     pub collateral: AccountId,
     pub creator_role: AccountId,
     pub sale_inventory: u128,
-    pub graduation_reserve: u128,
     pub creator_allocation: u128,
+    pub deposit: u128,
+    /// Total supply and authority at sale creation.
     pub total_supply: u128,
+    pub mint_authority: Option<AccountId>,
+    pub current_total_supply: u128,
+    pub current_mint_authority: Option<AccountId>,
     pub buy_policy: BuyPolicy,
-    pub pause_policy: PausePolicy,
     pub early_close_policy: EarlyClosePolicy,
     pub ending_policy: EndingPolicy,
     pub trade_mode: TradeMode,
-    pub sell_fee_bps: u16,
+    pub creator_fee_bps: u16,
+    pub creator_fee_recipient: AccountId,
     pub per_block_token_limit: Option<u128>,
-    pub graduation_hook: Option<GraduationHook>,
-    pub graduation_policy: GraduationPolicy,
     pub end_timestamp: Option<u64>,
 }
 
@@ -95,6 +101,8 @@ pub struct LbpSaleInfo {
 
 #[derive(Debug)]
 pub struct LbpPoolObservation {
+    pub accrued_fees: u128,
+    pub accrued_creator_fees: u128,
     pub funded: bool,
     pub early_close_exercised: bool,
     pub paused: bool,
@@ -138,11 +146,12 @@ pub async fn load_sale_info(
             let weighted = matches!(selection, SaleSelection::Weighted(_));
             let state = decode_lbp_launch(sale, weighted, &bytes)?;
             let pool = if state.creation_stage == LbpCreationStage::Complete {
-                Some(load_lbp_pool(transport, sale, &state, factory).await?)
+                Some(load_lbp_pool(transport, sale, &state).await?)
             } else {
                 None
             };
-            Ok(lbp_info(factory, state, pool.as_ref()))
+            let current = read_definition(transport, state.token_definition_id).await?;
+            Ok(lbp_info(factory, state, pool.as_ref(), current))
         }
     }
 }
@@ -160,7 +169,21 @@ async fn curve_sale_info(
     } else {
         None
     };
-    curve_info(factory, state, pool)
+    let current = read_definition(transport, state.token_definition_id).await?;
+    curve_info(factory, state, pool, current)
+}
+
+async fn read_definition(
+    client: &impl WalletSequencerClient,
+    definition: AccountId,
+) -> Result<TokenDefinition> {
+    let bytes = crate::wallet_ops::read_actor_with_client(client, token_actor(definition))
+        .await
+        .map_err(|source| ClientError::ReadTokenDefinition { definition, source })?;
+    match borsh::from_slice(&bytes) {
+        Ok(TokenState::Definition(current)) => Ok(current),
+        _ => Err(ClientError::InvalidTokenDefinition(definition)),
+    }
 }
 
 pub(super) enum SavedFactorySale {
@@ -174,7 +197,7 @@ pub(super) async fn load_funded_sale(
     deployment: AccountId,
     salt: [u8; 32],
 ) -> Result<SavedFactorySale> {
-    let (factory, sale) = read_saved_factory_sale(transport, namespace, deployment, salt).await?;
+    let sale = read_saved_factory_sale(transport, namespace, deployment, salt).await?;
     match &sale {
         SavedFactorySale::Curve(sale, state) => {
             if state.creation_stage != CreationStage::Active {
@@ -189,9 +212,7 @@ pub(super) async fn load_funded_sale(
         }
         SavedFactorySale::Lbp(sale, state) => {
             if state.creation_stage != LbpCreationStage::Complete
-                || !load_lbp_pool(transport, *sale, state, factory)
-                    .await?
-                    .funded
+                || !load_lbp_pool(transport, *sale, state).await?.funded
             {
                 return Err(ClientError::PoolFundingPending);
             }
@@ -200,13 +221,13 @@ pub(super) async fn load_funded_sale(
     Ok(sale)
 }
 
-pub(super) async fn read_saved_factory_sale(
+async fn read_saved_factory_sale(
     transport: &impl WalletSequencerClient,
     namespace: AccountId,
     deployment: AccountId,
     salt: [u8; 32],
-) -> Result<(AccountId, SavedFactorySale)> {
-    let (factory, bytes) = read_sale_factory(transport, namespace, deployment, salt).await?;
+) -> Result<SavedFactorySale> {
+    let (_, bytes) = read_sale_factory(transport, namespace, deployment, salt).await?;
     if let Ok(state) = LbpLaunchState::decode(&bytes) {
         let sale = LbpSale {
             namespace,
@@ -214,10 +235,11 @@ pub(super) async fn read_saved_factory_sale(
             factory_program_id: deployment,
             lbp_program_id: state.lbp_program_id,
             launch_salt: salt,
+            token_definition: state.token_definition_id,
             collateral_definition: state.collateral_definition_id,
         };
         validate_lbp_factory_state(sale, &state)?;
-        return Ok((factory, SavedFactorySale::Lbp(sale, Box::new(state))));
+        return Ok(SavedFactorySale::Lbp(sale, Box::new(state)));
     }
     let state = decode_curve_launch(&bytes)?;
     let sale = FactorySale {
@@ -225,10 +247,11 @@ pub(super) async fn read_saved_factory_sale(
         factory_program_id: deployment,
         curve_program_id: state.curve_program_id,
         launch_salt: salt,
+        token_definition: state.token_definition_id,
         collateral_definition: state.collateral_definition_id,
     };
     validate_factory_state(sale, &state)?;
-    Ok((factory, SavedFactorySale::Curve(sale, Box::new(state))))
+    Ok(SavedFactorySale::Curve(sale, Box::new(state)))
 }
 
 pub(super) async fn load_curve_pool(
@@ -258,6 +281,7 @@ fn curve_info(
     factory: AccountId,
     state: FactoryState,
     pool: Option<curve_core::PoolAccount>,
+    current: TokenDefinition,
 ) -> Result<SaleInfo> {
     let pool = pool
         .map(|saved| -> Result<_> {
@@ -292,18 +316,19 @@ fn curve_info(
             collateral: state.collateral_definition_id,
             creator_role: state.creator_role_id,
             sale_inventory: state.sale_reserve,
-            graduation_reserve: state.graduation_reserve,
             creator_allocation: state.creator_allocation,
+            deposit: state.deposit,
             total_supply: state.total_supply,
+            mint_authority: state.mint_authority,
+            current_total_supply: current.total_supply,
+            current_mint_authority: current.authority,
             buy_policy: state.buy_policy,
-            pause_policy: state.pause_policy,
             early_close_policy: state.early_close_policy,
             ending_policy: state.ending_policy,
             trade_mode: state.trade_mode,
-            sell_fee_bps: state.sell_fee_bps,
+            creator_fee_bps: state.creator_fee_bps,
+            creator_fee_recipient: state.creator_fee_recipient,
             per_block_token_limit: state.per_block_token_limit,
-            graduation_hook: state.graduation_hook,
-            graduation_policy: state.graduation_policy,
             end_timestamp: state.end_timestamp,
         },
         setup_stage: state.creation_stage,
@@ -372,7 +397,6 @@ pub(super) async fn load_lbp_pool(
     transport: &impl WalletSequencerClient,
     sale: LbpSale,
     launch: &LbpLaunchState,
-    factory: AccountId,
 ) -> Result<lbp_core::PoolAccount> {
     let pool_actor = Actor::new(launch.pool_id, sale.lbp_program_id);
     let account = transport
@@ -388,14 +412,13 @@ pub(super) async fn load_lbp_pool(
     let state =
         lbp_core::PoolAccount::decode(account.data.actor_state(sale.lbp_program_id).as_ref())
             .map_err(ClientError::DecodeLbpPool)?;
-    validate_lbp_snapshot(sale, launch, factory, &state)?;
+    validate_lbp_snapshot(sale, launch, &state)?;
     Ok(state)
 }
 
 fn validate_lbp_snapshot(
     sale: LbpSale,
     launch: &LbpLaunchState,
-    factory: AccountId,
     state: &lbp_core::PoolAccount,
 ) -> Result<()> {
     validate_lbp_pool_binding(sale, state)?;
@@ -419,12 +442,6 @@ fn validate_lbp_snapshot(
         ) => (collateral_seed, token_weight_start, token_weight_end) == (seed, start, end),
         _ => false,
     };
-    let adapter = launch.graduation_hook.as_ref().map(|hook| {
-        Actor::new(
-            factory_core::compute_graduation_pda(hook.program_id, factory),
-            hook.program_id,
-        )
-    });
     if !mode_matches
         || state.price != launch.price
         || state.start_timestamp != launch.start_timestamp
@@ -433,14 +450,12 @@ fn validate_lbp_snapshot(
         || state.creator_allocation != launch.creator_allocation
         || state.creator_allocation_release != launch.allocation_release
         || state.buy_policy != launch.buy_policy
-        || state.trade_control.policy() != launch.pause_policy
         || state.early_close.policy() != launch.early_close_policy
         || state.ending_policy != launch.ending_policy
         || state.trade_mode != launch.trade_mode
-        || state.sell_fee_bps != launch.sell_fee_bps
+        || state.creator_fee_bps != launch.creator_fee_bps
+        || state.creator_fee_recipient != launch.creator_fee_recipient
         || state.block_allocation.limit != launch.per_block_token_limit
-        || state.graduation_adapter != adapter
-        || state.graduation_policy != launch.graduation_policy
     {
         return Err(ClientError::FactorySaleMismatch);
     }
@@ -451,8 +466,11 @@ fn lbp_info(
     factory: AccountId,
     state: LbpLaunchState,
     pool: Option<&lbp_core::PoolAccount>,
+    current: TokenDefinition,
 ) -> SaleInfo {
     let pool = pool.map(|state| LbpPoolObservation {
+        accrued_fees: state.accrued_fees,
+        accrued_creator_fees: state.accrued_creator_fees,
         funded: state.funded,
         early_close_exercised: state.early_close.is_exercised(),
         paused: state.trade_control.is_paused(),
@@ -462,14 +480,14 @@ fn lbp_info(
     match state.mode {
         LbpSetupMode::FixedPrice => SaleInfo::FixedPrice(FixedPriceSaleInfo {
             price: state.price,
-            sale: lbp_sale_info(factory, state, pool),
+            sale: lbp_sale_info(factory, state, pool, current),
         }),
         LbpSetupMode::Weighted {
             collateral_seed,
             token_weight_start,
             token_weight_end,
         } => SaleInfo::Weighted(WeightedSaleInfo {
-            sale: lbp_sale_info(factory, state, pool),
+            sale: lbp_sale_info(factory, state, pool, current),
             collateral_seed,
             token_weight_start,
             token_weight_end,
@@ -481,6 +499,7 @@ fn lbp_sale_info(
     factory: AccountId,
     state: LbpLaunchState,
     pool: Option<LbpPoolObservation>,
+    current: TokenDefinition,
 ) -> LbpSaleInfo {
     LbpSaleInfo {
         terms: SavedSaleTerms {
@@ -494,18 +513,19 @@ fn lbp_sale_info(
             collateral: state.collateral_definition_id,
             creator_role: state.creator_role_id,
             sale_inventory: state.sale_inventory,
-            graduation_reserve: state.graduation_reserve,
             creator_allocation: state.creator_allocation,
+            deposit: state.deposit,
             total_supply: state.total_supply,
+            mint_authority: state.mint_authority,
+            current_total_supply: current.total_supply,
+            current_mint_authority: current.authority,
             buy_policy: state.buy_policy,
-            pause_policy: state.pause_policy,
             early_close_policy: state.early_close_policy,
             ending_policy: state.ending_policy,
             trade_mode: state.trade_mode,
-            sell_fee_bps: state.sell_fee_bps,
+            creator_fee_bps: state.creator_fee_bps,
+            creator_fee_recipient: state.creator_fee_recipient,
             per_block_token_limit: state.per_block_token_limit,
-            graduation_hook: state.graduation_hook,
-            graduation_policy: state.graduation_policy,
             end_timestamp: state.end_timestamp,
         },
         setup_stage: state.creation_stage,

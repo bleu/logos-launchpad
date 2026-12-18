@@ -758,3 +758,27 @@ fn fixed_exact_time_edges_apply_to_both_buy_forms() {
         }
     }
 }
+
+#[test]
+fn fixed_quotes_charge_both_fees_before_pricing_buys() {
+    use lbp_core::{QuoteRequest, quote_trade};
+    let (_, mut state) = super::fixture::funded();
+    state.creator_fee_bps = 1000;
+    for request in [
+        QuoteRequest::BuyExactInput {
+            collateral_in: 100,
+            min_tokens_out: 58,
+        },
+        QuoteRequest::BuyExactOutput {
+            tokens_out: 58,
+            max_collateral_in: 100,
+        },
+    ] {
+        let quote = quote_trade(&state, request, 300, 100).unwrap();
+        assert_eq!((quote.amount_in, quote.amount_out), (100, 58));
+        assert_eq!(
+            (quote.net_collateral, quote.protocol_fee, quote.creator_fee),
+            (87, 3, 10)
+        );
+    }
+}
