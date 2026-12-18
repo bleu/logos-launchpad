@@ -8,10 +8,13 @@ source verify/actor-tools.env
 
 fail() { printf 'demo-standalone: %s\n' "$1" >&2; exit 1; }
 private_buy=false
+direct_buy=false
+unset LAUNCHPAD_PRIVATE_PAYMENT_PROGRAM_ACCOUNT
 case "$#:${1:-}" in
   0:) ;;
   1:--private-curve-buy) private_buy=true ;;
-  *) fail 'usage: LEZ_SRC=/path/to/lez bash verify/demo-standalone.sh [--private-curve-buy]' ;;
+  1:--direct-curve-buy) private_buy=true; direct_buy=true ;;
+  *) fail 'usage: LEZ_SRC=/path/to/lez bash verify/demo-standalone.sh [--private-curve-buy|--direct-curve-buy]' ;;
 esac
 [ -n "${LEZ_SRC:-}" ] || fail "set LEZ_SRC to a checkout at $ACTOR_LEZ_REV"
 lez="$(cd "$LEZ_SRC" && pwd -P)" || fail 'cannot open LEZ_SRC'
@@ -143,14 +146,16 @@ export CURVE_EMERGENCY_AUTHORITY="$(account_hex "$treasury")"
 
 build vendor --release --manifest-path third-party/lez-programs/Cargo.toml -p token-methods -p ata-methods
 build compat --release --manifest-path packages/lez-compat/methods/Cargo.toml
+methods_target=methods
+if $direct_buy; then methods_target=direct-methods; fi
 methods_feature=standalone-test
 if $private_buy; then methods_feature=private-buy-check; fi
-build methods --release --manifest-path methods/Cargo.toml --features "$methods_feature"
+build "$methods_target" --release --manifest-path methods/Cargo.toml --features "$methods_feature"
 build cli -p launchpad-cli --features standalone-test --bin launchpad --example deploy_local_guest
 
 vendor_guests="$cache/vendor/riscv-guest"
 compat_guests="$cache/compat/riscv-guest/lez-compat-methods/lez-compat-guests"
-app_guests="$cache/methods/riscv-guest/launchpad_methods/launchpad_programs"
+app_guests="$cache/$methods_target/riscv-guest/launchpad_methods/launchpad_programs"
 guest_suffix=riscv32im-risc0-zkvm-elf/release
 token_bin="$vendor_guests/token-methods/token-guest/$guest_suffix/token.bin"
 ata_bin="$vendor_guests/ata-methods/ata-guest/$guest_suffix/ata.bin"
@@ -159,6 +164,17 @@ factory_bin="$app_guests/$guest_suffix/factory.bin"
 curve_bin="$app_guests/$guest_suffix/curve.bin"
 lbp_bin="$app_guests/$guest_suffix/lbp.bin"
 deploy="$cache/cli/debug/examples/deploy_local_guest"
+
+if $direct_buy; then
+  # Pin the exact guest from the first build before rebuilding the pool.
+  export LAUNCHPAD_LOCAL_DIRECT_BUY_ELF="$scratch/direct_curve_buy.bin"
+  cp "$app_guests/$guest_suffix/direct_curve_buy.bin" "$LAUNCHPAD_LOCAL_DIRECT_BUY_ELF"
+  build cli -p launchpad-cli --features standalone-test --example private_payment_pin
+  pin="$("$cache/cli/debug/examples/private_payment_pin" "$LAUNCHPAD_LOCAL_DIRECT_BUY_ELF")"
+  [[ "$pin" =~ ^[a-f0-9]{64}$ ]] || fail 'invalid private payment account'
+  export LAUNCHPAD_PRIVATE_PAYMENT_PROGRAM_ACCOUNT="$pin"
+  build "$methods_target" --release --manifest-path methods/Cargo.toml --features "$methods_feature"
+fi
 
 install_guest() {
   local name="$1" expected="$2" output="$scratch/$1.json"
@@ -207,6 +223,7 @@ if $private_buy; then
   export LAUNCHPAD_LOCAL_TOKEN_ELF="$token_bin" LAUNCHPAD_LOCAL_ATA_ELF="$ata_bin"
   export LAUNCHPAD_LOCAL_PRIVATE_BUY_ELF="$app_guests/$guest_suffix/private_curve_buy_check.bin"
   test_name='journeys::sales::private_curve_buy::demonstrate_private_curve_buy_on_standalone_lez'
+  if $direct_buy; then test_name='journeys::sales::private_curve_buy::direct::direct_buy_on_standalone_lez'; fi
   run_test --no-run
   if ! run_test "$test_name" -- --exact --ignored --test-threads=1 > /dev/null 2>&1; then
     stage='start' result='private bonding-curve buy failed'
@@ -215,6 +232,8 @@ if $private_buy; then
       if [[ "$label" == rollback-* ]]; then result='private bonding-curve buy rollback unverified'; fi
       if [[ "$label" == lost-reply-* ]]; then result='private bonding-curve buy recovery unverified'; fi
       case "$label" in
+        direct-setup|direct-exact-input|direct-exact-output|direct-price-move|direct-send|\
+        direct-receipt|direct-balances|direct-claim-output|direct-claim-change) stage="$label" ;;
         setup) stage='sale setup' ;;
         private-setup) stage='private Token holding setup and funding' ;;
         mixed-send) stage='mixed transaction submission' ;;
@@ -242,6 +261,9 @@ if $private_buy; then
     if [ -f "$scratch/private-error" ]; then
       label="$(< "$scratch/private-error")"
       case "$label" in
+        'Unauthorized'|'InvalidMessage'|'InvalidState'|'InvalidPool'|'InvalidToken'|'Underfunded'|'WrongAccount'|\
+        'expected a buy'|'expected a private buy'|'insufficient balance'|'curve operation failed'|'ATA owner must authorize'|\
+        'assertion failed: input.from.is_none()'|'assertion failed: input.grants.contains'|'sender holding must authorize'|\
         'invalid mixed input'|'execution rules rejected a guest call'|'execution budget exceeded'|\
         'unknown guest program'|'guest execution failed'|'proof build failed'|'mixed transaction build failed'|\
         'node rejected submission'|'wallet could not submit the mixed transaction') reason=": $label" ;;
@@ -251,6 +273,10 @@ if $private_buy; then
   fi
   [ -f "$scratch/private-stage" ] && [ "$(< "$scratch/private-stage")" = complete ] \
     || fail 'private bonding-curve buy did not complete'
+  if $direct_buy; then
+    printf 'Direct bonding-curve buy passed on the local node in RISC0 development mode\n'
+    exit 0
+  fi
   printf 'Private bonding-curve buy, separate claims, rollback, and lost-reply recovery passed on the local node in RISC0 development mode\n'
 else
   run_test demonstrate_sale_journeys_on_standalone_lez -- --ignored --nocapture --test-threads=1
