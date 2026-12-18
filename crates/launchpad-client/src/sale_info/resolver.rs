@@ -254,7 +254,7 @@ async fn resolve_lbp_pool(
         return Err(ClientError::FactorySaleMismatch);
     }
     validate_lbp_factory_state(sale, &factory)?;
-    validate_lbp_snapshot(sale, &factory, factory_actor.account_id, &pool)?;
+    validate_lbp_snapshot(sale, &factory, &pool)?;
     let selection = match factory.mode {
         LbpSetupMode::FixedPrice => SaleSelection::FixedPrice(sale),
         LbpSetupMode::Weighted { .. } => SaleSelection::Weighted(sale),

@@ -190,17 +190,12 @@ impl Pending {
                 expiry,
             );
         }
-        if let Message::Settle {
-            route,
-            creator,
-            adapter,
-        } = self.message
-        {
+        if let Message::Settle { creator } = self.message {
             let expiry = self.state.close_time_bound()?;
             return crate::lbp_settlement::apply(
                 self.state,
                 receiver,
-                (route, creator, adapter),
+                creator,
                 config.treasury,
                 self.balances,
                 expiry,
@@ -537,16 +532,15 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
         }
         validate_trade_window(&state, &message)?;
     }
-    let buyer = if let Message::Settle {
-        route,
-        creator,
-        adapter,
-    } = message
-    {
+    let buyer = if let Message::Settle { creator } = message {
         if input.from != Some(Actor::new(state.factory_owner, state.factory_program_id)) {
             return Err(Error::Unauthorized);
         }
-        crate::lbp_settlement::validate_route(&state, route, creator, adapter)?;
+        crate::lbp_settlement::validate_creator(creator)?;
+        state
+            .settlement_progress
+            .ensure_available()
+            .map_err(|_| Error::InvalidState)?;
         creator
     } else if let Message::SettleFixedPrice { creator, .. } = message {
         if state.mode != PoolMode::FixedPrice {
@@ -557,7 +551,6 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
         {
             return Err(Error::Unauthorized);
         }
-        crate::lbp_settlement::validate_saved_route(&state, crate::SettlementRoute::Manual)?;
         if state.settlement_progress.is_complete() {
             return Ok(state.response());
         }
@@ -567,7 +560,6 @@ pub(super) fn begin(input: &ReceiveInput, message: Message) -> Result<Response, 
         if creator == AccountId::default() {
             return Err(Error::Unauthorized);
         }
-        crate::lbp_settlement::validate_saved_route(&state, crate::SettlementRoute::Manual)?;
         if state.settlement_progress.is_complete() {
             return curve_core::with_time_bounds(state.response(), state.close_time_bound()?, None)
                 .map_err(|_| Error::InvalidTerms);
@@ -761,7 +753,7 @@ fn settlement_payout(
     balances: [u128; 3],
     expiry: Option<u64>,
 ) -> Result<Response, Error> {
-    let plan = crate::lbp_settlement::plan(&state, crate::SettlementRoute::Manual)?;
+    let plan = crate::lbp_settlement::plan(&state)?;
     if balances[1] < plan.eligible.launch_tokens {
         return Err(Error::Underfunded);
     }
@@ -777,16 +769,14 @@ fn settlement_payout(
         response
     };
     Ok(
-        custody_effects(response, &state, receiver, creator, None, treasury, &plan).event(
-            state.event(
-                receiver,
-                SaleEventKindV1::Settlement {
-                    step: SettlementStepV1::Completed,
-                    route: Some(crate::events::settlement_route(plan.progress)),
-                    effects: vec![],
-                },
-            ),
-        ),
+        custody_effects(response, &state, receiver, creator, treasury, &plan).event(state.event(
+            receiver,
+            SaleEventKindV1::Settlement {
+                step: SettlementStepV1::Completed,
+                route: Some(curve_core::events::SettlementRouteV1::Manual),
+                effects: vec![],
+            },
+        )),
     )
 }
 
@@ -795,7 +785,6 @@ pub(super) fn custody_effects(
     state: &PoolAccount,
     receiver: Actor,
     creator: AccountId,
-    adapter: Option<Actor>,
     treasury: AccountId,
     plan: &crate::lbp_settlement::CustodyPlan,
 ) -> Response {
@@ -813,7 +802,7 @@ pub(super) fn custody_effects(
         receiver,
         state.token_definition_id,
         creator,
-        plan.payouts.creator.launch_tokens,
+        plan.eligible.launch_tokens,
     );
     let response = payout(
         response,
@@ -821,29 +810,9 @@ pub(super) fn custody_effects(
         receiver,
         state.collateral_definition_id,
         creator,
-        plan.payouts.creator.collateral,
+        plan.eligible.collateral,
     );
-    let response = if let Some(adapter) = adapter {
-        let response = payout(
-            response,
-            state,
-            receiver,
-            state.token_definition_id,
-            adapter.account_id,
-            plan.payouts.adapter.launch_tokens,
-        );
-        payout(
-            response,
-            state,
-            receiver,
-            state.collateral_definition_id,
-            adapter.account_id,
-            plan.payouts.adapter.collateral,
-        )
-    } else {
-        response
-    };
-    crate::events::custody_events(response, state, receiver, creator, adapter, treasury, plan)
+    crate::events::custody_events(response, state, receiver, creator, treasury, plan)
 }
 
 #[cfg(test)]

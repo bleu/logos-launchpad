@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use factory_core::{CreationStage, FactoryState, GraduationPolicy, SettlementStage, TradeMode};
+use factory_core::{CreationStage, FactoryState, SettlementStage, TradeMode};
 use launchpad_client::{BuyPolicy, EndingPolicy, FactorySale, PausePolicy};
 use lee::AccountId;
 use lee_core::account::Actor;
@@ -61,7 +61,6 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
             TradeMode::BuyAndSell,
             0_u16,
             None::<u128>,
-            None::<factory_core::GraduationHook>,
             CreationStage::Depositing,
             SettlementStage::Unstarted,
             None::<u64>,
@@ -72,8 +71,6 @@ pub(super) fn curve_state(sale: FactorySale) -> FactoryState {
             definition,
             collateral,
             800_u128,
-            0_u128,
-            GraduationPolicy::default(),
             50_u128,
             850_u128,
             10_000_u128,

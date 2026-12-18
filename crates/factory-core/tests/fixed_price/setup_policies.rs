@@ -84,8 +84,6 @@ fn fixed_price_rejects_malformed_saved_terms_and_the_old_record_version() {
         state.ending_policy,
         state.trade_mode,
         state.sell_fee_bps,
-        state.graduation_hook,
-        state.graduation_policy,
     ))
     .unwrap()
     .len()
@@ -159,72 +157,6 @@ fn fixed_price_setup_and_allocation_reject_changed_pool_policies() {
             Some(Error::InvalidCustody)
         );
     }
-}
-
-#[test]
-fn fixed_price_hook_terms_survive_pool_preparation_and_reject_adapter_substitution() {
-    let mut value = inputs();
-    value.graduation_hook = Some(factory_core::GraduationHook {
-        program_id: id(9),
-        configuration: b"fixed".to_vec(),
-    });
-    let mut input = creation();
-    input.message = borsh::to_vec(&Message::CreateFixedPriceLbp {
-        inputs: value.clone(),
-    })
-    .unwrap();
-    let (_, response, setup) = mint_from(&input);
-    assert_eq!(
-        factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap())
-            .unwrap()
-            .graduation_hook,
-        value.graduation_hook
-    );
-    let (_, allocated) = continue_sale(
-        &setup,
-        &response,
-        factory_core::LbpCreationStage::Depositing,
-        1000,
-        0,
-        0,
-    );
-    let (_, prepared) = continue_sale(
-        &setup,
-        &allocated,
-        factory_core::LbpCreationStage::Allocated,
-        0,
-        800,
-        200,
-    );
-    let (mut input, mut response) = continue_sale(
-        &setup,
-        &prepared,
-        factory_core::LbpCreationStage::PoolPrepared,
-        0,
-        800,
-        200,
-    );
-    let state =
-        factory_core::LbpLaunchState::decode(response.post_state.as_ref().unwrap()).unwrap();
-    let mut pool = lbp_core::PoolAccount::decode(&prepared_pool(&state, input.receiver)).unwrap();
-    assert_eq!(
-        pool.graduation_adapter,
-        Some(Actor::new(
-            factory_core::compute_graduation_pda(id(9), input.receiver.account_id),
-            id(9)
-        ))
-    );
-    pool.graduation_adapter = None;
-    input = reply(&input, &response, borsh::to_vec(&pool).unwrap());
-    response = handle(&input).unwrap();
-    input = reply(&input, &response, holding(state.token_definition_id, 0));
-    response = handle(&input).unwrap();
-    input = reply(
-        &input,
-        &response,
-        holding(state.collateral_definition_id, 0),
-    );
-    assert_eq!(handle(&input).err(), Some(Error::InvalidCustody));
 }
 
 #[test]

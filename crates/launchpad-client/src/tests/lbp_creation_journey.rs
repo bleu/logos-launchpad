@@ -56,7 +56,6 @@ async fn fixed_price_creation_verifies_funding_and_the_saved_start() {
         let mut state = valid_lbp_factory_state(false);
         state.start_timestamp = saved_start;
         state.buy_policy = inputs.buy_policy.clone();
-        state.graduation_hook = None;
         state.allocation_release = release;
         state.creator_allocation_released = released;
         let actor = factory_actor(sale);
@@ -102,7 +101,6 @@ async fn lbp_creation_does_not_accept_an_unpaid_after_setup_allocation() {
     inputs.creator = signer;
     let mut state = valid_lbp_factory_state(false);
     state.buy_policy = inputs.buy_policy.clone();
-    state.graduation_hook = None;
     state.allocation_release = factory_core::CreatorAllocationRelease::AfterSetup;
     state.creator_allocation_released = false;
     let actor = factory_actor(sale);
@@ -140,7 +138,6 @@ async fn a_funded_lbp_sale_accepts_only_an_authorized_matching_repeat() {
     let mut state = valid_lbp_factory_state(false);
     state.buy_policy = inputs.buy_policy.clone();
     state.early_close_policy = inputs.early_close_policy;
-    state.graduation_hook = None;
     state.allocation_release = inputs.allocation_release;
     state.creator_allocation_released = true;
     let actor = factory_actor(sale);
@@ -324,13 +321,19 @@ async fn invalid_lbp_creation_terms_do_not_submit_a_transaction() {
     let (wallet, signer) = write_wallet(home.path(), transport.clone(), WriteTransport::new);
     let mut fixed = fixed_creation();
     fixed.creator = signer;
-    fixed.price.token_units = 0;
     let mut weighted = weighted_creation();
     weighted.creator = signer;
+    let mut fixed_overflow = fixed.clone();
+    fixed_overflow.creator_allocation = u128::MAX;
+    let mut weighted_overflow = weighted.clone();
+    weighted_overflow.creator_allocation = u128::MAX;
+    fixed.price.token_units = 0;
     weighted.end_timestamp = 8;
     for request in [
         LbpCreateRequest::FixedPrice(fixed),
         LbpCreateRequest::Weighted(weighted),
+        LbpCreateRequest::FixedPrice(fixed_overflow),
+        LbpCreateRequest::Weighted(weighted_overflow),
     ] {
         assert!(matches!(
             create_lbp_sale(&wallet, &factory, request).await,
@@ -399,7 +402,6 @@ async fn weighted_creation_preserves_the_explicit_schedule_and_seed() {
     let mut state = valid_lbp_factory_state(true);
     state.buy_policy = inputs.buy_policy.clone();
     state.pause_policy = inputs.pause_policy;
-    state.graduation_hook = None;
     state.allocation_release = inputs.allocation_release;
     state.creator_allocation_released = true;
     let actor = factory_actor(sale);

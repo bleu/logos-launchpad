@@ -267,14 +267,11 @@ fn curve_activation_grants_funding_only_to_the_factory_token_call() {
 }
 
 #[test]
-fn public_supply_and_address_rules_preserve_the_original_factory_contract() {
-    assert_eq!(required_deposit(800, 0, 100), Ok(900));
+fn public_deposit_and_address_rules_preserve_the_original_factory_contract() {
+    assert_eq!(required_deposit(800, 100), Ok(900));
+    assert_eq!(required_deposit(0, 100), Err(CreateError::SaleReserveZero));
     assert_eq!(
-        required_deposit(0, 0, 100),
-        Err(CreateError::SaleReserveZero)
-    );
-    assert_eq!(
-        required_deposit(u128::MAX, 0, 1),
+        required_deposit(u128::MAX, 1),
         Err(CreateError::SupplyOverflow)
     );
     assert_eq!(
@@ -503,13 +500,8 @@ fn curve_created_event_names_the_launch_and_immutable_terms_once() {
                 creator_role: *state.creator_role_id.value(),
                 token_definition: *state.token_definition_id.value(),
                 collateral_definition: *state.collateral_definition_id.value(),
-                graduation_reserve: state.graduation_reserve,
                 sale_inventory: 800,
                 creator_allocation: 100,
-                graduation_policy: GraduationPolicy {
-                    launch_bps: 0,
-                    collateral_bps: 0
-                },
                 collateral_seed: 0,
                 start_timestamp: None,
                 end_timestamp: Some(400),
@@ -602,52 +594,24 @@ fn curve_forwards_the_retained_fee_and_purchase_limit() {
 }
 
 #[test]
-fn curve_creation_rejects_invalid_shares_and_shares_without_an_adapter() {
-    for (hook, launch_bps, collateral_bps) in [
-        (false, 1, 0),
-        (false, 0, 1),
-        (true, 10001, 0),
-        (true, 0, 10001),
-    ] {
+fn creator_allocation_counts_toward_deposit_but_not_curve_pricing() {
+    for allocation in [0, 120, u128::MAX] {
         let mut input = creation();
         let mut command: Message = borsh::from_slice(&input.message).unwrap();
         if let Message::CreateFactoryPool {
-            graduation_hook_program_id,
-            graduation_policy,
-            ..
+            creator_allocation, ..
         } = &mut command
         {
-            *graduation_hook_program_id = hook.then_some(id(9));
-            *graduation_policy = GraduationPolicy {
-                launch_bps,
-                collateral_bps,
-            };
-        }
-        input.message = borsh::to_vec(&command).unwrap();
-        assert_eq!(handle(&input).err(), Some(Error::InvalidTerms));
-    }
-}
-
-#[test]
-fn graduation_reserve_is_in_initial_supply_but_not_curve_pricing() {
-    for reserve in [0, 120, u128::MAX] {
-        let mut input = creation();
-        let mut command: Message = borsh::from_slice(&input.message).unwrap();
-        if let Message::CreateFactoryPool {
-            graduation_reserve, ..
-        } = &mut command
-        {
-            *graduation_reserve = reserve;
+            *creator_allocation = allocation;
         }
         input.message = borsh::to_vec(&command).unwrap();
         let response = handle(&input);
-        if reserve == u128::MAX {
+        if allocation == u128::MAX {
             assert_eq!(response.err(), Some(Error::InvalidTerms));
         } else {
             let state =
                 FactoryState::decode(response.unwrap().post_state.as_ref().unwrap()).unwrap();
-            assert_eq!(state.graduation_reserve, reserve);
-            assert_eq!(state.deposit, 900 + reserve);
+            assert_eq!(state.deposit, 800 + allocation);
             assert_eq!(
                 (
                     state.sale_reserve,
@@ -658,11 +622,7 @@ fn graduation_reserve_is_in_initial_supply_but_not_curve_pricing() {
             );
         }
     }
-    assert_eq!(required_deposit(1, u128::MAX - 2, 1), Ok(u128::MAX));
-    assert_eq!(
-        required_deposit(1, u128::MAX - 2, 2),
-        Err(CreateError::SupplyOverflow)
-    );
+    assert_eq!(required_deposit(1, u128::MAX - 1), Ok(u128::MAX));
 }
 
 #[test]

@@ -9,7 +9,7 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Namespace | Independent launchpad identity with an `AccountId` administrator, protocol fee rate and treasury. Sales stay bound to their creation namespace. |
 | Namespace state | Logical administration and configuration state for one namespace. It does not select a registry, physical schema or cross-factory account owner. Its data-format version does not expose role-authority data. |
 | Role authority | Separate authority state for a namespace administrator or sale creator. Shared authority code does not share permissions. |
-| Emergency authority | Namespace role that controls swap freeze. |
+| Emergency authority | Namespace role that controls sale pause and namespace freeze. |
 | Treasury | Current namespace destination for collected protocol fees. |
 | Fixed-price sale | Sale with a positive exact price in collateral and launch-token smallest units. |
 | Bonding-curve sale | Sale that uses the curve pool for pricing and custody, with factory allocation and ending rules. |
@@ -18,31 +18,27 @@ This page defines the shared domain language. The [glossary](docs/glossary.md) e
 | Pool | Mechanism state and token custody. A curve pool holds one ordered token pair. Only the pinned factory can create a sale pool. |
 | Token0 / token1 | Ordered curve token roles. Bonding-curve sales use the launch token as token0 and collateral as token1. |
 | Real reserve | Tokens available to back swap output. Accrued fees are separate. |
-| Virtual reserve | Pricing-only curve state. The creation-time product is `initial_k`; curve pools can grow `k` through retained sell collateral. With no retained sell fee, `k == initial_k`. |
+| Virtual reserve | Pricing-only curve state. The curve uses the creation-time constant `k == initial_k` throughout the sale. |
 | Factory | Shared launch adapter for matching creation, allocation, namespace-binding and setup rules. It shares policy decisions without combining pricing state or custody. |
 | `D` | Purchasable bonding-curve sale allocation. |
-| `R` | Graduation reserve of launch tokens, separate from purchasable inventory, for all three sale types. The selected adapter defines its use; it does not promise DEX liquidity. See [reserve rules](docs/adr/0020-settlement-and-graduation.md#graduation-reserve). |
-| Graduation policy | Immutable adapter shares of unsold launch inventory and recorded collateral. The current creator receives the remainder. See [ADR 0020](docs/adr/0020-settlement-and-graduation.md). |
 | Weight checkpoint | Observation of a weighted sale's pricing second and token weight. It does not control pricing or settlement. |
 | Recorded collateral | Collateral counted by sale accounting, separate from the vault's actual balance. Unsolicited transfers are surplus. |
 | Pricing collateral | Weighted-sale collateral used for pricing. It includes the seed and net trade changes, but excludes accrued namespace fees and surplus. |
 | Weighted math | Independent arithmetic for weighted-sale pricing. It has no custody, namespace or sale policy. It is unaudited. |
-| Accrued fees | Collateral-denominated protocol fees owed to the treasury, separate from reserves and creator proceeds. |
-| Retained sell fee | Sell collateral kept in reserves or recorded proceeds. It is separate from collectible namespace fees. |
-| Fee collection | Permissionless transfer of all accrued fees to the current treasury. Repeating a completed collection cannot pay twice. |
+| Accrued fees | Collateral owed to the treasury and the creator fee recipient, separate from reserves and creator proceeds. |
+| Creator fee | Optional fee on buys and sells. The creator sets the rate and recipient at sale creation. |
+| Fee collection | Permissionless transfer of namespace fees to the current treasury and creator fees to the saved recipient. Repeating a completed collection cannot pay twice. |
 | Creator | Sale authority holder responsible for creation and permitted lifecycle actions. Each sale has a separate creator role. |
 | Participant | Person or client that uses the configured-sales app to trade. |
-| Settlement | Post-close collection of remaining fees and permitted transfers of allocations or proceeds. |
+| Settlement | Manual payout of unsold inventory and recorded collateral to the current creator after the sale ends. Remaining fees go to the current treasury. Creator allocation claims are separate. See [ADR 0020](docs/adr/0020-settlement-and-graduation.md). |
 | Ending policy | Immutable automatic `Scheduled`, `Depletion` or `Either` rule. Supported choices depend on the sale type. |
-| Early-close policy | Immutable creation option, off by default. When on, the current creator can end trading and make the saved settlement route available. See [ADR 0025](docs/adr/0025-sale-closing.md). |
-| Pause policy | Immutable choice to disable pause or allow the current creator to stop and resume trades. |
+| Early-close policy | Immutable creation option, off by default. When on, the current creator can end trading and permit settlement. See [ADR 0025](docs/adr/0025-sale-closing.md). |
+| Sale pause | The current emergency authority can stop and resume trades for one sale without changing its schedule. |
 | Trade mode | Immutable factory sale rule. `BuyOnly` permits both buy forms. `BuyAndSell` also permits both sell forms. See [trade modes](docs/adr/0021-modes-and-open-limits.md#sale-modes). |
 | Exact-output sell | Trade that pays a specified net collateral amount and caps the launch-token debit. |
-| Graduation hook | Public post-close call to an adapter saved at creation. |
-| Adapter custody | Adapter-owned PDA whose canonical ATAs receive hook payouts. |
 | Sale event | Versioned public program output for a committed change. It identifies the namespace, pricing engine and pool or launch. It does not prove indexer delivery or stored history. |
-| Graduated | Final factory state after successful hook transfers and callback. It does not prove DEX liquidity. |
-| Private route | Planned SDK-managed deshield, public trade and return of received tokens, unused input and unused gas to participant-controlled private accounts in one transaction. Actual fees are excluded. Public trade effects remain visible. |
+| Private route | Planned direct payment from a private Token holding to a public pool. The trade fixes the amounts at execution. The participant collects them separately. Public trade effects remain visible. |
+| Collection | The participant receives one trade's output and any change in private holdings. The CLI uses `claim <trade-id>` to resume pending transfers. |
 | Pricing engine | Bonding-curve, fixed-price or weighted calculation of trade amounts. Shared policies do not combine these calculations. |
 | Sale allowlist | Optional immutable buy policy. The actual trader must prove membership and control of an approved public trading account. Wallet address rotation is a privacy preference; approval permits repeat buys without a cap. |
 | Admin app | Separate Basecamp QML mini-app for namespace administration in `packages/launchpad/apps/admin/`. |
@@ -64,5 +60,3 @@ Public sale timestamps use Unix seconds. Lifecycle deadlines use LEZ inclusion-b
 The Launchpad SDK owns quotes, transaction construction and trade recovery. CLI and QML clients must not copy protocol logic. QML reads indexed data through a backend module API. Building a wallet is out of scope for Launchpad. The private route depends on a compatible Wallet Provider SDK for account selection, approval, signing, submission and private state sync. The shared core does not hold user keys. See the [system view](docs/architecture/system.md) and [private-route contract](docs/architecture/private-participation.md).
 
 An accepted internal design is not proof of implementation or external approval. Keep RFP departures and open decisions visible in the [ADR index](docs/adr/README.md). Keep execution coverage, unsupported private routes, clock restrictions and other readiness limits in the [workspace guide](docs/architecture/workspace-guide.md#execution-and-evidence-limits).
-
-The [distribution adapter](docs/adr/0036-graduation-adapter-delivery.md) uses immutable percentage lists for full adapter custody balances. Later permissionless distributions require successful graduation. It supports plain transfers only.

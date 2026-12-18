@@ -12,7 +12,6 @@ mod curve_trade_journey;
 mod curve_trades;
 mod fee_collection;
 mod fixtures;
-mod graduation;
 mod lbp_builders;
 mod lbp_creation_journey;
 mod lbp_quotes;

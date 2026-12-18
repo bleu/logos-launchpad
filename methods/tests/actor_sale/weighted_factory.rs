@@ -26,28 +26,11 @@ pub(super) fn weighted_factory_env_with_buy(
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
-    weighted_factory_env_with_hook(execute_buy, None)
-}
-
-fn weighted_factory_env_with_hook(
-    execute_buy: bool,
-    graduation_hook: Option<factory_core::GraduationHook>,
-) -> (
-    V03State,
-    AccountId, // factory
-    AccountId, // pool
-    AccountId, // launch (token definition)
-    AccountId, // escrow
-    PublicAccountSecret,
-    Vec<Actor>, // actors for factory transactions
-    [u8; 32],   // salt
-) {
-    weighted_factory_env_with_trade_mode(execute_buy, graduation_hook, lbp_core::TradeMode::BuyOnly)
+    weighted_factory_env_with_trade_mode(execute_buy, lbp_core::TradeMode::BuyOnly)
 }
 
 pub(super) fn weighted_factory_env_with_trade_mode(
     execute_buy: bool,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
 ) -> (
     V03State,
@@ -59,67 +42,13 @@ pub(super) fn weighted_factory_env_with_trade_mode(
     Vec<Actor>, // actors for factory transactions
     [u8; 32],   // salt
 ) {
-    weighted_factory_env_with_sell_fee(execute_buy, graduation_hook, trade_mode, 0)
+    weighted_factory_env_with_sell_fee(execute_buy, trade_mode, 0)
 }
 
 pub(super) fn weighted_factory_env_with_sell_fee(
     execute_buy: bool,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
     sell_fee_bps: u16,
-) -> (
-    V03State,
-    AccountId, // factory
-    AccountId, // pool
-    AccountId, // launch (token definition)
-    AccountId, // escrow
-    PublicAccountSecret,
-    Vec<Actor>, // actors for factory transactions
-    [u8; 32],   // salt
-) {
-    let policy = test_graduation_policy(graduation_hook.is_some());
-    weighted_factory_env_with_sell_fee_and_policy(
-        execute_buy,
-        graduation_hook,
-        trade_mode,
-        sell_fee_bps,
-        policy,
-    )
-}
-
-fn weighted_factory_env_with_sell_fee_and_policy(
-    execute_buy: bool,
-    graduation_hook: Option<factory_core::GraduationHook>,
-    trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
-    graduation_policy: factory_core::GraduationPolicy,
-) -> (
-    V03State,
-    AccountId, // factory
-    AccountId, // pool
-    AccountId, // launch (token definition)
-    AccountId, // escrow
-    PublicAccountSecret,
-    Vec<Actor>, // actors for factory transactions
-    [u8; 32],   // salt
-) {
-    weighted_factory_env_with_reserve(
-        execute_buy,
-        graduation_hook,
-        trade_mode,
-        sell_fee_bps,
-        graduation_policy,
-        0,
-    )
-}
-
-pub(super) fn weighted_factory_env_with_reserve(
-    execute_buy: bool,
-    graduation_hook: Option<factory_core::GraduationHook>,
-    trade_mode: lbp_core::TradeMode,
-    sell_fee_bps: u16,
-    graduation_policy: factory_core::GraduationPolicy,
-    graduation_reserve: u128,
 ) -> (
     V03State,
     AccountId, // factory
@@ -132,11 +61,8 @@ pub(super) fn weighted_factory_env_with_reserve(
 ) {
     weighted_factory_env_with_salt(
         execute_buy,
-        graduation_hook,
         trade_mode,
         sell_fee_bps,
-        graduation_policy,
-        graduation_reserve,
         [24; 32],
         curve_core::EarlyClosePolicy::Disabled,
     )
@@ -144,11 +70,8 @@ pub(super) fn weighted_factory_env_with_reserve(
 
 pub(super) fn weighted_factory_env_with_salt(
     execute_buy: bool,
-    graduation_hook: Option<factory_core::GraduationHook>,
     trade_mode: lbp_core::TradeMode,
     sell_fee_bps: u16,
-    graduation_policy: factory_core::GraduationPolicy,
-    graduation_reserve: u128,
     salt: [u8; 32],
     early_close_policy: curve_core::EarlyClosePolicy,
 ) -> (
@@ -196,7 +119,7 @@ pub(super) fn weighted_factory_env_with_salt(
             ]
             .map(|(address, program)| (address, program, true)),
         )
-        .with_public_accounts(creator_inventory(creator, 1_000 + graduation_reserve))
+        .with_public_accounts(creator_inventory(creator, 1_000))
         .with_public_accounts([
             token_definition(COLLATERAL, "Collateral", 10_000),
             token_holding(creator, COLLATERAL, 1000),
@@ -242,13 +165,10 @@ pub(super) fn weighted_factory_env_with_salt(
                 ending_policy: lbp_core::EndingPolicy::Scheduled,
                 trade_mode,
                 sell_fee_bps,
-                graduation_policy,
-                graduation_hook,
                 namespace: NAMESPACE,
                 launch_salt: salt,
                 token_definition_id: launch,
                 uri: "https://example.test/weighted".into(),
-                graduation_reserve,
                 sale_inventory: 800,
                 creator_allocation: 200,
                 collateral_seed: 100,

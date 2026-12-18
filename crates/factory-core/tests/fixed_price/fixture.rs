@@ -14,13 +14,10 @@ pub(super) fn inputs() -> FixedPriceInputs {
         ending_policy: factory_core::EndingPolicy::Either,
         trade_mode: factory_core::TradeMode::BuyOnly,
         sell_fee_bps: 0,
-        graduation_hook: None,
-        graduation_policy: factory_core::GraduationPolicy::default(),
         namespace: id(40),
         launch_salt: [3; 32],
         token_definition_id: id(51),
         uri: "https://example.test/launch.json".into(),
-        graduation_reserve: 0,
         sale_inventory: 800,
         creator_allocation: 200,
         price: FixedPrice {
@@ -100,13 +97,6 @@ pub(super) fn prepared_pool(
         ending_policy: state.ending_policy,
         trade_mode: state.trade_mode,
         sell_fee_bps: state.sell_fee_bps,
-        graduation_policy: state.graduation_policy,
-        graduation_adapter: state.graduation_hook.as_ref().map(|hook| {
-            Actor::new(
-                factory_core::compute_graduation_pda(hook.program_id, factory.account_id),
-                hook.program_id,
-            )
-        }),
         namespace: state.namespace,
         namespace_program_id: state.namespace_program_id,
         factory_program_id: factory.program_account_id,

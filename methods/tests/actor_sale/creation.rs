@@ -61,7 +61,7 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
                 ]
                 .map(|(address, program)| (address, program, true)),
             )
-            .with_public_accounts(creator_inventory(creator, 1_050))
+            .with_public_accounts(creator_inventory(creator, 1_000))
             .with_public_accounts([
                 token_definition(COLLATERAL, "Collateral", 10_000),
                 token_holding(creator, COLLATERAL, 99),
@@ -109,13 +109,10 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
                 ending_policy,
                 trade_mode: lbp_core::TradeMode::BuyOnly,
                 sell_fee_bps: 0,
-                graduation_policy: factory_core::GraduationPolicy::default(),
-                graduation_hook: None,
                 namespace: NAMESPACE,
                 launch_salt: salt,
                 token_definition_id: launch,
                 uri: "https://example.test/weighted".into(),
-                graduation_reserve: 50,
                 sale_inventory: 800,
                 creator_allocation: 200,
                 collateral_seed: 100,
@@ -195,10 +192,10 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
         assert!(donated == before);
 
         state = state.with_public_accounts([token_holding(creator, COLLATERAL, 100)]);
-        // Even an immediate allocation must be part of the full 1,050 token deposit.
+        // Even an immediate allocation must be part of the full 1,000 token deposit.
         let mut short = state
             .clone()
-            .with_public_accounts([token_holding(creator, launch, 1_049)]);
+            .with_public_accounts([token_holding(creator, launch, 999)]);
         let unchanged = short.clone();
         let rejected = execute_at(&mut short, creation.clone(), 100_000);
         assert!(
@@ -234,13 +231,14 @@ fn weighted_factory_single_public_setup_rolls_back_failed_funding() {
         assert_eq!(launch_state.creation_stage, LbpCreationStage::Complete);
         assert_eq!(launch_state.buy_policy, policy);
         assert_eq!(launch_state.token_definition_id, LAUNCH);
-        assert_eq!(launch_state.deposit, 1_050);
+        assert_eq!(launch_state.deposit, 1_000);
         assert_eq!(launch_state.total_supply, LAUNCH_SUPPLY);
         assert_eq!(launch_state.ending_policy, ending_policy);
         assert_eq!(launch_state.per_block_token_limit, Some(800));
         assert_eq!(balance(&state, pool, launch), 800);
         assert_eq!(balance(&state, pool, COLLATERAL), 141);
-        assert_eq!(balance(&state, mint, launch), 50);
+        assert_eq!(balance(&state, mint, launch), 0);
+        assert_eq!(token_supply(&state, launch), LAUNCH_SUPPLY);
         assert_eq!(balance(&state, creator, COLLATERAL), 0);
         if release == CreatorAllocationRelease::AfterSetup {
             assert_eq!(balance(&state, creator, launch), 200);
@@ -427,15 +425,11 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                     trade_mode: 0,
                     sell_fee_bps: 0,
                     per_block_token_limit: None,
-                    graduation_hook_program_id: None,
-                    graduation_hook_configuration: vec![],
                     namespace: NAMESPACE,
                     launch_salt: salt,
                     token_definition_id: launch,
                     uri: "https://example.test/curve".into(),
-                    graduation_reserve: 0,
                     sale_reserve: 800,
-                    graduation_policy: factory_core::GraduationPolicy::default(),
                     creator_allocation: 200,
                     virtual_token_reserve: 10_000,
                     virtual_collateral_reserve: 1_000,
@@ -462,13 +456,10 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                         ending_policy,
                         trade_mode: lbp_core::TradeMode::BuyOnly,
                         sell_fee_bps: 0,
-                        graduation_policy: factory_core::GraduationPolicy::default(),
-                        graduation_hook: None,
                         namespace: NAMESPACE,
                         launch_salt: salt,
                         token_definition_id: launch,
                         uri: "https://example.test/fixed".into(),
-                        graduation_reserve: 0,
                         sale_inventory: 800,
                         creator_allocation: 200,
                         price: lbp_core::FixedPrice {
@@ -496,13 +487,10 @@ fn factory_creation_rejects_invalid_ending_matrix_without_state_changes() {
                         ending_policy,
                         trade_mode: lbp_core::TradeMode::BuyOnly,
                         sell_fee_bps: 0,
-                        graduation_policy: factory_core::GraduationPolicy::default(),
-                        graduation_hook: None,
                         namespace: NAMESPACE,
                         launch_salt: salt,
                         token_definition_id: launch,
                         uri: "https://example.test/weighted".into(),
-                        graduation_reserve: 0,
                         sale_inventory: 800,
                         creator_allocation: 200,
                         collateral_seed: 100,
@@ -567,15 +555,11 @@ fn curve_short_setup_is_atomic_and_enforces_exclusive_expiry() {
         trade_mode: 1,
         sell_fee_bps: 0,
         per_block_token_limit: None,
-        graduation_hook_program_id: None,
-        graduation_hook_configuration: vec![],
         namespace: NAMESPACE,
         launch_salt: salt,
         token_definition_id: launch,
         uri: "https://example.test/curve".into(),
         sale_reserve: 800,
-        graduation_reserve: 0,
-        graduation_policy: factory_core::GraduationPolicy::default(),
         creator_allocation: 0,
         virtual_token_reserve: 1000,
         virtual_collateral_reserve: 100,
@@ -700,8 +684,6 @@ fn standalone_signer_cannot_prepare_fixed_price_or_weighted_pools() {
             ending_policy: lbp_core::EndingPolicy::Scheduled,
             trade_mode: lbp_core::TradeMode::BuyOnly,
             sell_fee_bps: 0,
-            graduation_adapter: None,
-            graduation_policy: lbp_core::GraduationPolicy::default(),
             namespace: NAMESPACE,
             namespace_program_id: CURVE,
             factory_program_id: FACTORY,
@@ -728,8 +710,6 @@ fn standalone_signer_cannot_prepare_fixed_price_or_weighted_pools() {
             ending_policy: lbp_core::EndingPolicy::Scheduled,
             trade_mode: lbp_core::TradeMode::BuyOnly,
             sell_fee_bps: 0,
-            graduation_adapter: None,
-            graduation_policy: lbp_core::GraduationPolicy::default(),
             namespace: NAMESPACE,
             namespace_program_id: CURVE,
             factory_program_id: FACTORY,

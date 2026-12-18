@@ -64,7 +64,7 @@ fn shared_pause_controls_keep_separate_messages_and_weighted_aliases() {
                 creator: AccountId::new([5; 32]),
                 paused,
             },
-            &format!("0d{}{suffix}", "05".repeat(32)),
+            &format!("0c{}{suffix}", "05".repeat(32)),
         );
     }
     for module in ["curve", "lbp"] {
@@ -78,7 +78,7 @@ fn shared_pause_controls_keep_separate_messages_and_weighted_aliases() {
     assert_eq!(
         variant("factory", "Message", "SetPaused"),
         json!({
-            "tag":13,"name":"SetPaused","fields":[
+            "tag":12,"name":"SetPaused","fields":[
                 {"name":"creator","type":"AccountId"},{"name":"paused","type":"bool"}
             ]
         })
@@ -148,7 +148,7 @@ fn early_close_messages_append_to_each_program() {
         factory_core::Message::CloseSale {
             creator: AccountId::new([5; 32]),
         },
-        &format!("0f{}", "05".repeat(32)),
+        &format!("0e{}", "05".repeat(32)),
     );
     for (module, tag) in [("curve", 17), ("lbp", 22)] {
         assert_eq!(
@@ -158,7 +158,7 @@ fn early_close_messages_append_to_each_program() {
     }
     assert_eq!(
         variant("factory", "Message", "CloseSale"),
-        json!({"tag":15,"name":"CloseSale","fields":[{"name":"creator","type":"AccountId"}]})
+        json!({"tag":14,"name":"CloseSale","fields":[{"name":"creator","type":"AccountId"}]})
     );
 }
 

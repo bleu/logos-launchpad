@@ -31,12 +31,6 @@ impl Cli {
     pub(super) fn validate_route(&self) -> Result<()> {
         if let Command::CreateSale(args) = &self.command {
             args.validate_engine_flags()?;
-            let graduation = args.graduation_policy();
-            if args.graduation_hook_program_id.is_none()
-                && (graduation.launch_bps != 0 || graduation.collateral_bps != 0)
-            {
-                eyre::bail!("nonzero graduation percentages require --graduation-hook-program-id");
-            }
             let start = match args.identity.engine {
                 Engine::BondingCurve => None,
                 Engine::Weighted => args.start_at,
@@ -88,13 +82,6 @@ pub(super) enum Command {
     /// Accept a funded curve sale's creator nomination with the nominee's signing key.
     AcceptCreator(AcceptCreatorArgs),
     Withdraw(SaleCreatorArgs),
-    /// Execute or retry one public post-close graduation stage.
-    Graduate(GraduationArgs),
-    /// Encode, preview, initialize or run a distribution adapter.
-    Distribution {
-        #[command(subcommand)]
-        command: DistributionCommand,
-    },
     Claim(SaleCreatorArgs),
     /// Buy launch tokens with a fixed token amount or collateral budget.
     Buy(BuyArgs),
@@ -138,51 +125,6 @@ pub(super) enum Command {
     AcceptAdmin(AcceptAdminArgs),
     /// Permanently remove the namespace administrator. The emergency role stays in place.
     RenounceAdmin(RenounceAdminArgs),
-}
-
-#[derive(Debug, Subcommand)]
-pub(super) enum DistributionCommand {
-    Encode {
-        #[arg(long)]
-        file: PathBuf,
-    },
-    Preview {
-        #[arg(long)]
-        file: PathBuf,
-        #[arg(long)]
-        launch_balance: u128,
-        #[arg(long)]
-        collateral_balance: u128,
-    },
-    Initialize {
-        #[command(flatten)]
-        adapter: DistributionIdentity,
-        #[arg(long, value_enum)]
-        kind: DistributionKind,
-    },
-    Remaining {
-        #[command(flatten)]
-        adapter: DistributionIdentity,
-    },
-}
-#[derive(Debug, Args)]
-pub(super) struct DistributionIdentity {
-    #[arg(long)]
-    pub(super) adapter_program_path: PathBuf,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) adapter_program_account: lee::AccountId,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) factory_program_account: lee::AccountId,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) fee_payer: lee::AccountId,
-    #[command(flatten)]
-    pub(super) launch: LaunchArgs,
-}
-#[derive(Debug, Clone, Copy, clap::ValueEnum)]
-pub(super) enum DistributionKind {
-    Curve,
-    FixedPrice,
-    Weighted,
 }
 
 #[derive(Debug, Args)]
@@ -384,32 +326,11 @@ pub(super) struct CreateSaleArgs {
     /// Let the current creator close the sale early. The sale cannot reopen.
     #[arg(long)]
     allow_early_close: bool,
-    /// Saved adapter deployment address.
-    #[arg(long, value_parser = parse_public_account_id, requires_all = ["graduation_launch_bps", "graduation_collateral_bps"])]
-    pub(super) graduation_hook_program_id: Option<lee::AccountId>,
-    /// Saved opaque adapter configuration as hexadecimal bytes.
-    #[arg(long, value_parser = parse_hook_configuration, requires = "graduation_hook_program_id")]
-    graduation_hook_configuration: Option<HookConfiguration>,
-    /// Distribution rules as JSON. Check recipients for this sale before creation.
-    #[arg(
-        long,
-        requires = "graduation_hook_program_id",
-        conflicts_with = "graduation_hook_configuration"
-    )]
-    pub(super) distribution_configuration: Option<PathBuf>,
+
     #[arg(long)]
     uri: String,
     #[arg(long = "sale-reserve", alias = "d")]
     sale_reserve: u128,
-    /// Launch tokens kept outside trading for graduation or manual settlement.
-    #[arg(long, default_value_t = 0)]
-    graduation_reserve: u128,
-    /// Adapter share of unsold launch tokens, in basis points.
-    #[arg(long, value_parser = clap::value_parser!(u16).range(0..=10_000))]
-    graduation_launch_bps: Option<u16>,
-    /// Adapter share of recorded collateral, in basis points.
-    #[arg(long, value_parser = clap::value_parser!(u16).range(0..=10_000))]
-    graduation_collateral_bps: Option<u16>,
     #[arg(long = "creator-allocation")]
     creator_allocation: u128,
     /// Initial virtual launch tokens (bonding-curve only).
@@ -548,14 +469,11 @@ impl CreateSaleArgs {
             trade_mode: self.trade_mode.into(),
             sell_fee_bps: self.sell_fee_bps,
             per_block_token_limit: self.per_block_token_limit,
-            graduation_hook: self.prepared_graduation_hook(sale.namespace)?,
-            graduation_policy: self.graduation_policy(),
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
             token_definition_id: sale.token_definition,
             uri: self.uri.clone(),
             sale_inventory: self.sale_reserve,
-            graduation_reserve: self.graduation_reserve,
             creator_allocation: self.creator_allocation,
             price: FixedPrice {
                 collateral_units: self
@@ -579,8 +497,8 @@ impl CreateSaleArgs {
         sale: LbpSale,
         creator: lee::AccountId,
         buy_policy: BuyPolicy,
-    ) -> Result<WeightedInputs> {
-        Ok(WeightedInputs {
+    ) -> WeightedInputs {
+        WeightedInputs {
             buy_policy,
             pause_policy: self.pause_policy(),
             early_close_policy: self.early_close_policy(),
@@ -588,14 +506,11 @@ impl CreateSaleArgs {
             trade_mode: self.trade_mode.into(),
             sell_fee_bps: self.sell_fee_bps,
             per_block_token_limit: self.per_block_token_limit,
-            graduation_hook: self.prepared_graduation_hook(sale.namespace)?,
-            graduation_policy: self.graduation_policy(),
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
             token_definition_id: sale.token_definition,
             uri: self.uri.clone(),
             sale_inventory: self.sale_reserve,
-            graduation_reserve: self.graduation_reserve,
             creator_allocation: self.creator_allocation,
             collateral_seed: self.collateral_seed.expect("required for weighted"),
             token_weight_start: self.token_weight_start.expect("required for weighted"),
@@ -607,7 +522,7 @@ impl CreateSaleArgs {
             lbp_program_id: sale.lbp_program_id,
             collateral_definition_id: sale.collateral_definition,
             creator,
-        })
+        }
     }
 
     fn allocation_release(&self) -> CreatorAllocationRelease {
@@ -642,24 +557,6 @@ impl CreateSaleArgs {
         })
     }
 
-    fn graduation_policy(&self) -> launchpad_client::GraduationPolicy {
-        launchpad_client::GraduationPolicy {
-            launch_bps: self.graduation_launch_bps.unwrap_or(0),
-            collateral_bps: self.graduation_collateral_bps.unwrap_or(0),
-        }
-    }
-
-    pub(super) fn raw_graduation_hook(&self) -> Option<launchpad_client::GraduationHook> {
-        self.graduation_hook_program_id
-            .map(|program_id| launchpad_client::GraduationHook {
-                program_id,
-                configuration: self
-                    .graduation_hook_configuration
-                    .as_ref()
-                    .map_or_else(Vec::new, |configuration| configuration.0.clone()),
-            })
-    }
-
     pub(super) fn sale_request(&self) -> CreateSaleRequest {
         CreateSaleRequest {
             buy_policy: launchpad_client::BuyPolicy::Open,
@@ -669,11 +566,8 @@ impl CreateSaleArgs {
             trade_mode: self.trade_mode.into(),
             sell_fee_bps: self.sell_fee_bps,
             per_block_token_limit: self.per_block_token_limit,
-            graduation_hook: self.raw_graduation_hook(),
             uri: self.uri.clone(),
             sale_reserve: self.sale_reserve,
-            graduation_reserve: self.graduation_reserve,
-            graduation_policy: self.graduation_policy(),
             creator_allocation: self.creator_allocation,
             virtual_token_reserve: self
                 .virtual_token_reserve
@@ -822,20 +716,6 @@ pub(super) struct FactoryLaunchArgs {
 }
 
 #[derive(Debug, Args)]
-pub(super) struct GraduationArgs {
-    /// Admit saved distribution destinations and validate its typed configuration.
-    #[arg(long)]
-    pub(super) distribution: bool,
-    /// Current creator role holder. The factory verifies this hint through role authority.
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) creator_hint: lee::AccountId,
-    #[command(flatten)]
-    pub(super) sale: FactoryLaunchArgs,
-    #[arg(long, value_parser = parse_public_account_id)]
-    pub(super) fee_payer: lee::AccountId,
-}
-
-#[derive(Debug, Args)]
 pub(super) struct CollectFeesArgs {
     #[arg(long, value_parser = parse_public_account_id)]
     pub(super) fee_payer: lee::AccountId,
@@ -916,15 +796,6 @@ pub(super) fn parse_public_account_id(raw: &str) -> Result<lee::AccountId, Strin
 fn parse_private_account_id(raw: &str) -> Result<PrivateAccountId, String> {
     raw.parse()
         .map_err(|error: launchpad_client::ClientError| error.to_string())
-}
-
-#[derive(Debug, Clone)]
-struct HookConfiguration(Vec<u8>);
-
-fn parse_hook_configuration(raw: &str) -> Result<HookConfiguration, String> {
-    hex::decode(raw)
-        .map(HookConfiguration)
-        .map_err(|_| "hook configuration must be hexadecimal bytes".to_owned())
 }
 
 fn parse_positive_amount(raw: &str) -> Result<u128, String> {

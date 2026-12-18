@@ -109,6 +109,21 @@ fn create_sale_args(path: &Path, creator: AccountId, root: Option<&str>) -> Vec<
     args
 }
 
+#[tokio::test]
+async fn create_sale_rejects_supply_overflow_before_loading_the_program_or_wallet() {
+    let mut args = create_sale_args(Path::new("missing.elf"), id(8), None);
+    let index = args
+        .iter()
+        .position(|arg| arg == "--creator-allocation")
+        .unwrap();
+    args[index + 1] = u128::MAX.to_string();
+    let (code, output, _) = super::allowlist::run_offline(args).await;
+    let result: Value = serde_json::from_slice(&output).unwrap();
+    assert_eq!(code, 1, "{result}");
+    assert_eq!(result["submission"], "not_sent");
+    assert_eq!(result["error"]["category"], "factory_parameters");
+}
+
 #[test]
 fn create_sale_requires_an_explicit_engine() {
     let mut args = create_sale_args(Path::new("unused.elf"), id(8), None);

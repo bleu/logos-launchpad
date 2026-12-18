@@ -2,9 +2,7 @@ use crate::fixture::{
     CURVE, FACTORY, FactoryFixture, SALT, balance, declare, declare_mentions, execute_at,
     factory_fixture_with_supply, guest, holding, id, invocation_evidence, key, transfer_tokens,
 };
-use factory_core::{
-    CreationStage, GraduationPolicy, LbpCreationStage, LbpLaunchState, Message as FactoryMessage,
-};
+use factory_core::{CreationStage, LbpCreationStage, LbpLaunchState, Message as FactoryMessage};
 use launchpad_client::{
     CreateSaleRequest, ExactInputTradeTerms, FactorySale, LbpSale, PublicInvocation,
     build_create_fixed_price_invocation, build_create_sale_invocation,
@@ -149,11 +147,8 @@ fn curve_request() -> CreateSaleRequest {
         trade_mode: factory_core::TradeMode::BuyAndSell,
         sell_fee_bps: 777,
         per_block_token_limit: None,
-        graduation_hook: None,
         uri: "https://example.test/curve".into(),
         sale_reserve: 800,
-        graduation_reserve: 100,
-        graduation_policy: GraduationPolicy::default(),
         creator_allocation: 200,
         virtual_token_reserve: 2_000,
         virtual_collateral_reserve: 100,
@@ -189,8 +184,8 @@ fn sdk_curve_create_funds_the_canonical_sale() {
     assert_eq!(launch.token_definition_id, fixture.definition);
     assert_eq!(launch.total_supply, 1_200);
     assert_eq!(launch.mint_authority, None);
-    assert_eq!(launch.deposit, 1_100);
-    assert_eq!(balance(state, creator, fixture.definition), 100);
+    assert_eq!(launch.deposit, 1_000);
+    assert_eq!(balance(state, creator, fixture.definition), 200);
     let pool = curve_core::PoolAccount::decode(
         state
             .get_account_by_id(fixture.pool)
@@ -219,7 +214,7 @@ fn sdk_curve_create_funds_the_canonical_sale() {
 #[test]
 #[ignore = "requires fresh application, Role Authority, Token/ATA and clock ELFs"]
 fn signed_curve_creation_with_a_short_deposit_rolls_back_and_can_retry() {
-    let mut fixture = factory_fixture_with_supply(1_100);
+    let mut fixture = factory_fixture_with_supply(1_000);
     let signer = key(48);
     let holder = key(49);
     let creator = id(&signer);
@@ -233,7 +228,7 @@ fn signed_curve_creation_with_a_short_deposit_rolls_back_and_can_retry() {
         fixture.inclusion_timestamp_ms,
         "insufficient balance",
     );
-    assert_eq!(balance(&fixture.state, creator, definition), 1_099);
+    assert_eq!(balance(&fixture.state, creator, definition), 999);
     assert!(
         fixture
             .state
@@ -296,14 +291,11 @@ fn fixed_create(sale: LbpSale, creator: AccountId) -> PublicInvocation<FactoryMe
             ending_policy: lbp_core::EndingPolicy::Either,
             trade_mode: lbp_core::TradeMode::BuyOnly,
             sell_fee_bps: 0,
-            graduation_hook: None,
-            graduation_policy: GraduationPolicy::default(),
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
             token_definition_id: sale.token_definition,
             uri: "https://example.test/fixed".into(),
             sale_inventory: 800,
-            graduation_reserve: 100,
             creator_allocation: 200,
             price: lbp_core::FixedPrice {
                 collateral_units: 3,
@@ -336,14 +328,11 @@ fn weighted_create(
             ending_policy: lbp_core::EndingPolicy::Scheduled,
             trade_mode: lbp_core::TradeMode::BuyOnly,
             sell_fee_bps: 0,
-            graduation_hook: None,
-            graduation_policy: GraduationPolicy::default(),
             namespace: sale.namespace,
             launch_salt: sale.launch_salt,
             token_definition_id: sale.token_definition,
             uri: "https://example.test/weighted".into(),
             sale_inventory: 800,
-            graduation_reserve: 100,
             creator_allocation: 200,
             collateral_seed,
             token_weight_start: lbp_core::WEIGHT_TOTAL * 4 / 5,
@@ -377,7 +366,7 @@ fn assert_lbp_funded(
     assert_eq!(launch.creation_stage, LbpCreationStage::Complete);
     assert_eq!(launch.token_definition_id, fixture.definition);
     assert_eq!(launch.total_supply, 1_200);
-    assert_eq!(launch.deposit, 1_100);
+    assert_eq!(launch.deposit, 1_000);
     let pool = lbp_pool(fixture);
     assert_eq!(launch.pool_id, pool);
     let saved =
@@ -405,9 +394,9 @@ fn assert_lbp_funded(
         creator_collateral_left
     );
     assert_eq!(balance(state, pool, fixture.definition), 800);
-    assert_eq!(balance(state, creator, fixture.definition), 300);
+    assert_eq!(balance(state, creator, fixture.definition), 400);
     let mint = factory_core::compute_mint_pda(fixture.namespace, FACTORY, SALT);
-    assert_eq!(balance(state, mint, fixture.definition), 100);
+    assert_eq!(balance(state, mint, fixture.definition), 0);
     let escrow = factory_core::compute_escrow_pda(fixture.namespace, FACTORY, SALT);
     assert_eq!(balance(state, escrow, fixture.definition), 0);
 }

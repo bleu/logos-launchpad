@@ -117,8 +117,6 @@ pub(super) fn prepare(
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
                 sell_fee_bps: state.sell_fee_bps,
-                graduation_adapter: state.adapter(factory),
-                graduation_policy: state.graduation_policy,
                 namespace: state.namespace,
                 namespace_program_id: state.namespace_program_id,
                 factory_program_id: factory.program_account_id,
@@ -146,8 +144,6 @@ pub(super) fn prepare(
                 ending_policy: state.ending_policy,
                 trade_mode: state.trade_mode,
                 sell_fee_bps: state.sell_fee_bps,
-                graduation_adapter: state.adapter(factory),
-                graduation_policy: state.graduation_policy,
                 namespace: state.namespace,
                 namespace_program_id: state.namespace_program_id,
                 factory_program_id: factory.program_account_id,
@@ -180,9 +176,7 @@ pub(super) fn validate_completion(
 ) -> Result<(), Error> {
     validate_allocated_custody(state, values)?;
     let pool = lbp_core::PoolAccount::decode(&values[4]).map_err(|_| Error::InvalidState)?;
-    if pool.graduation_policy != state.graduation_policy
-        || pool.graduation_adapter != state.adapter(factory)
-        || pool.ending_policy != state.ending_policy
+    if pool.ending_policy != state.ending_policy
         || pool.trade_mode != state.trade_mode
         || pool.block_allocation.limit != state.per_block_token_limit
         || pool.sell_fee_bps != state.sell_fee_bps
@@ -299,7 +293,7 @@ pub(super) fn complete(
 }
 
 fn validate_allocated_custody(state: &LbpLaunchState, values: &[Vec<u8>]) -> Result<(), Error> {
-    if ata_balance(&values[1], state.token_definition_id)? != state.graduation_reserve
+    if ata_balance(&values[1], state.token_definition_id)? != 0
         || ata_balance(&values[2], state.token_definition_id)? != state.sale_inventory
         || ata_balance(&values[3], state.token_definition_id)? != state.creator_allocation
     {

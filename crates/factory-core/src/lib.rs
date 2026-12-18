@@ -12,16 +12,11 @@ use serde::{Deserialize, Serialize};
 
 mod curve;
 mod fee_collection;
-mod hook;
 mod lbp_setup;
 mod token_creation;
 pub use curve_core::{
     AUTHORITY_PROGRAM_ACCOUNT_ID, EarlyClosePolicy, EndingPolicy, PausePolicy, SettlementAmounts,
-    SettlementError, SettlementProgress, SettlementRoute, TOKEN_PROGRAM_ACCOUNT_ID,
-};
-pub use hook::{
-    AdapterMessage, AdapterState, GraduationIntent, GraduationIntentKind, GraduationRequest,
-    GraduationResult, handle_adapter,
+    SettlementError, SettlementProgress, TOKEN_PROGRAM_ACCOUNT_ID,
 };
 pub use lbp_core::{SettlementReceipt, SettlementReply};
 pub use lbp_setup::{
@@ -34,7 +29,6 @@ pub use lbp_setup::{
 
 use curve_core::SellFeeRate;
 pub use curve_core::TradeMode;
-pub use lbp_core::{GraduationPolicy, SettlementPayouts};
 
 pub const MAX_FEE_COLLECTION_SALES: usize = 3;
 
@@ -50,28 +44,20 @@ pub enum SettlementStage {
     Unstarted,
     Ready,
     Withdrawn { unsold: u128, collateral_due: u128 },
-    HookReady { unsold: u128, collateral_due: u128 },
     Complete,
-    Graduated,
 }
 impl SettlementStage {
     pub fn progress(self) -> SettlementProgress {
         match self {
-            Self::Unstarted | Self::Ready | Self::Withdrawn { .. } | Self::HookReady { .. } => {
+            Self::Unstarted | Self::Ready | Self::Withdrawn { .. } => {
                 SettlementProgress::Unselected
             }
             Self::Complete => SettlementProgress::ManualComplete,
-            Self::Graduated => SettlementProgress::Graduated,
         }
     }
     pub fn is_manual_settlement_complete(self) -> bool {
         self.progress().is_complete()
     }
-}
-#[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize, Serialize, Deserialize)]
-pub struct GraduationHook {
-    pub program_id: AccountId,
-    pub configuration: Vec<u8>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct FactoryState {
@@ -82,7 +68,6 @@ pub struct FactoryState {
     pub trade_mode: TradeMode,
     pub sell_fee_bps: u16,
     pub per_block_token_limit: Option<u128>,
-    pub graduation_hook: Option<GraduationHook>,
     pub creation_stage: CreationStage,
     pub settlement_stage: SettlementStage,
     pub end_timestamp: Option<u64>,
@@ -91,8 +76,6 @@ pub struct FactoryState {
     pub token_definition_id: AccountId,
     pub collateral_definition_id: AccountId,
     pub sale_reserve: u128,
-    pub graduation_reserve: u128,
-    pub graduation_policy: GraduationPolicy,
     pub creator_allocation: u128,
     pub deposit: u128,
     pub total_supply: u128,
@@ -166,21 +149,14 @@ impl FactoryState {
         self.response().send(call)
     }
     fn validate_terms(&self) -> Result<(), Error> {
-        if required_deposit(
-            self.sale_reserve,
-            self.graduation_reserve,
-            self.creator_allocation,
-        )
-        .map_err(|_| Error::InvalidState)?
+        if required_deposit(self.sale_reserve, self.creator_allocation)
+            .map_err(|_| Error::InvalidState)?
             != self.deposit
         {
             return Err(Error::InvalidState);
         }
         SellFeeRate::new(self.sell_fee_bps).map_err(|_| Error::InvalidState)?;
         curve_core::BlockAllocation::new(self.per_block_token_limit)
-            .map_err(|_| Error::InvalidState)?;
-        self.graduation_policy
-            .validate(self.graduation_hook.is_some())
             .map_err(|_| Error::InvalidState)?;
         validate_curve_policies(self.ending_policy, self.end_timestamp)
             .map_err(|_| Error::InvalidState)
@@ -229,15 +205,11 @@ pub enum Message {
         trade_mode: u8,
         sell_fee_bps: u16,
         per_block_token_limit: Option<u128>,
-        graduation_hook_program_id: Option<AccountId>,
-        graduation_hook_configuration: Vec<u8>,
         namespace: AccountId,
         launch_salt: [u8; 32],
         token_definition_id: AccountId,
         uri: String,
         sale_reserve: u128,
-        graduation_reserve: u128,
-        graduation_policy: GraduationPolicy,
         creator_allocation: u128,
         virtual_token_reserve: u128,
         virtual_collateral_reserve: u128,
@@ -258,9 +230,6 @@ pub enum Message {
     WithdrawFactoryProceeds {
         creator: AccountId,
         now: u64,
-    },
-    ExecuteGraduationHook {
-        creator_hint: Option<AccountId>,
     },
     CreateFixedPriceLbp {
         inputs: FixedPriceInputs,
@@ -339,10 +308,7 @@ pub enum Error {
     NotClosed,
     AlreadyClaimed,
     AlreadySettled,
-    HookNotConfigured,
-    ManualPayoutStarted,
     Overflow,
-    AdapterIntentMismatch,
     DuplicateFeeCollectionSale(AccountId),
     TooManyFeeCollectionSales,
 }
@@ -356,11 +322,6 @@ impl From<SettlementError> for Error {
     fn from(error: SettlementError) -> Self {
         match error {
             SettlementError::AlreadySettled => Self::AlreadySettled,
-            SettlementError::ManualPayoutStarted => Self::ManualPayoutStarted,
-            SettlementError::InvalidGraduationPolicy
-            | SettlementError::AdapterRequired
-            | SettlementError::RouteMismatch => Self::InvalidTerms,
-            SettlementError::Arithmetic => Self::Overflow,
         }
     }
 }
@@ -370,12 +331,11 @@ impl From<lez_compat_core::Error> for Error {
     }
 }
 
-pub fn required_deposit(sale: u128, reserve: u128, allocation: u128) -> Result<u128, CreateError> {
+pub fn required_deposit(sale: u128, allocation: u128) -> Result<u128, CreateError> {
     if sale == 0 {
         return Err(CreateError::SaleReserveZero);
     }
-    sale.checked_add(reserve)
-        .and_then(|amount| amount.checked_add(allocation))
+    sale.checked_add(allocation)
         .ok_or(CreateError::SupplyOverflow)
 }
 pub fn validate_curve_parameters(
@@ -449,15 +409,6 @@ pub fn compute_creator_role_pda(
 ) -> AccountId {
     AccountId::for_public_pda(&program, &compute_creator_role_seed(namespace, salt))
 }
-pub fn compute_graduation_seed(factory: AccountId) -> PdaSeed {
-    use risc0_zkvm::sha::{Impl, Sha256 as _};
-    let mut bytes = b"launchpad-graduation-v1".to_vec();
-    bytes.extend_from_slice(factory.value());
-    PdaSeed::new(Impl::hash_bytes(&bytes).as_bytes().try_into().unwrap())
-}
-pub fn compute_graduation_pda(adapter: AccountId, factory: AccountId) -> AccountId {
-    AccountId::for_public_pda(&adapter, &compute_graduation_seed(factory))
-}
 pub fn compute_curve_creator_role_seed(namespace: AccountId, salt: [u8; 32]) -> PdaSeed {
     seed(namespace, b"curve-creator-role", salt)
 }
@@ -530,40 +481,6 @@ fn ata_balance(bytes: &[u8], definition: AccountId) -> Result<u128, Error> {
     curve_core::token_custody::holding_balance(bytes, definition).ok_or(Error::InvalidCustody)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn reserve_payout(
-    response: Response,
-    factory: Actor,
-    namespace: AccountId,
-    salt: [u8; 32],
-    definition: AccountId,
-    recipient: AccountId,
-    amount: u128,
-    effects: &mut Vec<SettlementEffectV1>,
-) -> Response {
-    if amount == 0 {
-        return response;
-    }
-    let custody = compute_mint_pda(namespace, factory.program_account_id, salt);
-    effects.push(SettlementEffectV1::Payout {
-        definition: *definition.value(),
-        recipient: *recipient.value(),
-        purpose: PayoutPurposeV1::GraduationReserve,
-        liability_discharged: amount,
-        tokens_transferred: if recipient == custody { 0 } else { amount },
-    });
-    if recipient == custody {
-        return response;
-    }
-    curve_core::token_custody::transfer_from_pda(
-        response,
-        custody,
-        compute_mint_seed(namespace, salt),
-        definition,
-        recipient,
-        amount,
-    )
-}
 fn validate_window(
     ending: EndingPolicy,
     start: Option<u64>,
@@ -680,11 +597,6 @@ fn handle_inner(input: &ReceiveInput) -> Result<Response, Error> {
                 curve::begin_control(input, command)
             }
         }
-        message @ Message::ExecuteGraduationHook { .. }
-            if LbpLaunchState::decode(&input.pre_state).is_ok() =>
-        {
-            lbp_setup::begin_hook(input, message)
-        }
         message @ (Message::ClaimCreatorAllocation { .. }
         | Message::WithdrawFactoryProceeds { .. })
             if FixedPriceLaunchState::decode(&input.pre_state).is_ok() =>
@@ -692,8 +604,9 @@ fn handle_inner(input: &ReceiveInput) -> Result<Response, Error> {
             lbp_setup::begin_payout(input, message)
         }
         message @ Message::ClaimCreatorAllocation { .. } => curve::begin_claim(input, message),
-        message @ (Message::WithdrawFactoryProceeds { .. }
-        | Message::ExecuteGraduationHook { .. }) => curve::begin_settlement(input, message),
+        message @ Message::WithdrawFactoryProceeds { .. } => {
+            curve::begin_settlement(input, message)
+        }
         message @ Message::ContinueCreation { .. } => curve::begin(input, message),
         message @ Message::CreateFactoryPool { .. } => curve::create(input, message),
         Message::ReadState => {

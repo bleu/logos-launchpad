@@ -8,7 +8,7 @@ Publish versioned public program events for successful sale changes. `SaleEventV
 
 Use existing `lez-indexer-module` and block-explorer tooling; do not build a separate indexer. QML requests indexed listings, history and monitoring through a backend module read API, not direct indexer HTTP calls. The derived analytics view is excluded; history and monitoring remain in scope.
 
-Do not add persistent private participant IDs to events. Pool state and trade effects remain public. Failed or reverted transactions commit no sale events. Discarding pre-failure events departs from LP-0012 retention and has status `To be reviewed by Logos team`.
+Keep private account IDs and participant-local trade IDs out of events. Preserve the public trader on public trades. Omit trader identity on planned private trades. Pool state and trade effects remain public. Failed or reverted transactions commit no sale events. Discarding pre-failure events departs from LP-0012 retention and has status `To be reviewed by Logos team`.
 
 ## Reason and limits
 
@@ -16,7 +16,7 @@ Common schemas support shared consumers without merging sale state. Review paylo
 
 A local stock LEZ v0.4.1 indexer returned one public bonding-curve trade event from Testnet 0.4, block `12535`. The event matched its transaction. The decoded namespace, sale type and pool matched the original setup and buy. A test build of the configured-sales app displayed the trade through the shared core in Basecamp 0.3.2. It reported a connection error when the indexer endpoint was unavailable.
 
-A separate stock LEZ v0.4.1 indexer matched the public sale event and successful receipt for a local private-funded bonding-curve buy. The event matched the namespace, pool and amounts: 107 collateral units in and 100 launch-token units out. The test wallet verified the private returns separately.
+A separate stock LEZ v0.4.1 indexer matched the public sale event and successful receipt for the [local private-funded bonding-curve buy](../architecture/local-node-checks.md#private-bonding-curve-buy-check). The event matched the namespace, pool and amounts: 107 collateral units in and 100 launch-token units out. The test wallet verified returns in the buy transaction. This check did not cover deferred collection.
 
 ## Sources
 

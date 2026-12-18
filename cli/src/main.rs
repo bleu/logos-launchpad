@@ -23,7 +23,6 @@ use wallet::{WalletCore, WalletSequencerClient, config::WalletConfig};
 
 mod allowlist;
 mod args;
-mod distribution;
 mod lifecycle;
 mod profile;
 mod sale_info;
@@ -31,7 +30,7 @@ mod trade;
 mod tx_status;
 mod write_result;
 
-use args::{Cli, Command, ConfigArgs, DistributionCommand};
+use args::{Cli, Command, ConfigArgs};
 use profile::DeploymentProfile;
 use write_result::WriteSuccess;
 
@@ -166,7 +165,6 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
             | Command::AcceptCreator(_)
             | Command::Claim(_)
             | Command::Withdraw(_)
-            | Command::Graduate(_)
     );
     let public_write = show_pending_hint
         || matches!(
@@ -180,10 +178,6 @@ async fn run_command<R: WalletSequencerClient, C: WalletSequencerClient>(
                 | Command::CreateSale(_)
                 | Command::Buy(_)
                 | Command::Sell(_)
-                | Command::Distribution {
-                    command: DistributionCommand::Initialize { .. }
-                        | DistributionCommand::Remaining { .. },
-                }
         );
     let result = if let Command::TxStatus { hash } = cli.command {
         match read_client() {
@@ -326,11 +320,6 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
 ) -> Result<Option<WriteSuccess>> {
     let json = cli.json;
     cli.validate_route()?;
-    if let Command::Distribution { command } = &cli.command
-        && distribution::run_offline(command, json, output)?
-    {
-        return Ok(None);
-    }
     let namespace = cli.namespace.map(AccountLocation::account_id);
     let require_namespace = || {
         namespace.ok_or_else(|| {
@@ -338,9 +327,6 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         })
     };
     let receipt = match cli.command {
-        Command::Distribution { command } => {
-            distribution::run(require_namespace()?, command, open_wallet).await?
-        }
         Command::CreateToken(args) => {
             let factory =
                 load_deployment(&args.factory_program_path, args.factory_program_account)?;
@@ -396,9 +382,6 @@ async fn run<R: WalletSequencerClient, C: WalletSequencerClient>(
         }
         Command::Withdraw(args) => {
             lifecycle::withdraw_factory_proceeds(require_namespace()?, args, open_wallet).await?
-        }
-        Command::Graduate(args) => {
-            lifecycle::graduate(require_namespace()?, args, open_wallet).await?
         }
         Command::Claim(args) => {
             lifecycle::claim_creator_allocation(require_namespace()?, args, open_wallet).await?

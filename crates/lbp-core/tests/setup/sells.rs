@@ -305,15 +305,9 @@ fn fixed_sells_reject_unavailable_budget_limits_and_invalid_lifecycle() {
         quote_trade(&state, request, 10_000, 100),
         Err(Error::InvalidFee)
     );
-    for progress in [
-        lbp_core::SettlementProgress::ManualStarted,
-        lbp_core::SettlementProgress::ManualComplete,
-        lbp_core::SettlementProgress::Graduated,
-    ] {
-        let mut completed = state.clone();
-        completed.settlement_progress = progress;
-        assert_eq!(quote_trade(&completed, request, 0, 100), Err(Error::Closed));
-    }
+    let mut completed = state.clone();
+    completed.settlement_progress = lbp_core::SettlementProgress::ManualComplete;
+    assert_eq!(quote_trade(&completed, request, 0, 100), Err(Error::Closed));
     state.trade_control = lbp_core::TradeControl::Paused;
     assert_eq!(quote_trade(&state, request, 0, 100), Err(Error::Paused));
 }

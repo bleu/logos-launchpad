@@ -91,11 +91,6 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
     let mut pending = state.pending.take()?;
     Some((|| {
         state.validate(input.receiver)?;
-        if matches!(pending.command, Message::ExecuteGraduationHook { .. })
-            && pending.reads.is_empty()
-        {
-            return settlement::finish_graduation(input, state, pending);
-        }
         if pending.proof {
             let creator = match pending.command {
                 Message::CreateFactoryPool { creator, .. }
@@ -104,19 +99,10 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
                 | Message::WithdrawFactoryProceeds { creator, .. }
                 | Message::SetPaused { creator, .. }
                 | Message::CloseSale { creator } => creator,
-                Message::ExecuteGraduationHook { creator_hint } => {
-                    creator_hint.ok_or(Error::Unauthorized)?
-                }
                 _ => return Err(Error::InvalidState),
             };
             let role = Actor::new(state.creator_role_id, AUTHORITY_PROGRAM_ACCOUNT_ID);
-            if matches!(pending.command, Message::ExecuteGraduationHook { .. }) {
-                if authority::verify_resolved(input, role)? != creator {
-                    return Err(Error::Unauthorized);
-                }
-            } else {
-                authority::verify(input, role, creator)?;
-            }
+            authority::verify(input, role, creator)?;
             match pending.command {
                 Message::SetPaused { paused, .. } => {
                     return Ok(controls::forward(
@@ -173,9 +159,8 @@ pub(super) fn resume(input: &ReceiveInput) -> Option<Result<Response, Error>> {
             Message::ClaimCreatorAllocation { creator, .. } => {
                 settlement::finish_claim(input, state, creator, &pending.values)
             }
-            command @ (Message::WithdrawFactoryProceeds { .. }
-            | Message::ExecuteGraduationHook { .. }) => {
-                settlement::finish_payout(input, state, command, &pending.values)
+            Message::WithdrawFactoryProceeds { creator, now } => {
+                settlement::finish_payout(input, state, creator, now, &pending.values)
             }
             Message::ContinueCreation { now, .. } => {
                 creation::finish_stage(input, state, now, &pending.values)

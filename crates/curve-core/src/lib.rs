@@ -10,8 +10,8 @@ pub use sale_policy::block_allocation::BlockAllocation;
 pub use sale_policy::events;
 pub use sale_policy::{
     EarlyCloseControl, EarlyClosePolicy, EndingDecision, EndingError, EndingPolicy, EndingReason,
-    PausePolicy, SellFeeRate, SettlementAmounts, SettlementError, SettlementProgress,
-    SettlementRoute, TimeBounds, TradeControl, TradeMode,
+    PausePolicy, SellFeeRate, SettlementAmounts, SettlementError, SettlementProgress, TimeBounds,
+    TradeControl, TradeMode,
 };
 
 pub mod token_custody;

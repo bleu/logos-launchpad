@@ -190,7 +190,7 @@ fn inventory_payout_keeps_the_allocation_inclusion_bound_until_expiry() {
 fn zero_and_after_setup_allocations_never_emit_a_second_token_payout() {
     let (input, mut state) = completed();
     state.creator_allocation = 0;
-    state.deposit = state.sale_inventory + state.graduation_reserve;
+    state.deposit = state.sale_inventory;
     let pool = active_pool(&state, input.receiver);
     let response = claim_allocation(&input, &state, &pool, 200, 0).unwrap();
     assert!(
@@ -203,7 +203,7 @@ fn zero_and_after_setup_allocations_never_emit_a_second_token_payout() {
     assert_eq!(response.validity.timestamps.start(), Some(200_000));
     assert_eq!(response.validity.timestamps.end(), None);
     state.creator_allocation = 200;
-    state.deposit = state.sale_inventory + state.graduation_reserve + state.creator_allocation;
+    state.deposit = state.sale_inventory + state.creator_allocation;
     state.allocation_release = CreatorAllocationRelease::AfterSetup;
     state.creator_allocation_released = true;
     let pool = active_pool(&state, input.receiver);

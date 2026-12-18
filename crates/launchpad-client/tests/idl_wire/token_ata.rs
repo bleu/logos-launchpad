@@ -12,14 +12,14 @@ fn create_token_encodes_a_separate_salt_name_and_supply() {
             total_supply: 1_200,
         },
         &format!(
-            "10{}04000000424c5545b004{}",
+            "0f{}04000000424c5545b004{}",
             "03".repeat(32),
             "00".repeat(14)
         ),
     );
     assert_eq!(
         variant("factory", "Message", "CreateToken"),
-        json!({"tag":16,"name":"CreateToken","fields":[
+        json!({"tag":15,"name":"CreateToken","fields":[
             {"name":"token_salt","type":"[u8;32]"},
             {"name":"name","type":"String"},
             {"name":"total_supply","type":"u128"}

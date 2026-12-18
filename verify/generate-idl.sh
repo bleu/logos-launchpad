@@ -24,8 +24,6 @@ cargo +"$ACTOR_RUST_VERSION" run --quiet --manifest-path packages/lez-compat/Car
   pool=crates/pool/src/lib.rs \
   factory=crates/factory-core/src/lib.rs \
   lbp_setup=crates/factory-core/src/lbp_setup.rs \
-  hook=crates/factory-core/src/hook.rs \
-  distribution_adapter=crates/distribution-adapter/src/lib.rs \
   lbp=crates/lbp-core/src/lib.rs \
   block_allocation=crates/sale-policy/src/block_allocation.rs \
   lbp_settlement=crates/lbp-core/src/settlement.rs \

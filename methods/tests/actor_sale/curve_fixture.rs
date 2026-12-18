@@ -147,59 +147,12 @@ pub(super) fn buy(
         .map(|_| ())
 }
 
-pub(super) fn curve_factory_env(
-    hook: bool,
-    configuration: Vec<u8>,
-    policy_terms: factory_core::GraduationPolicy,
-) -> FixedFactoryEnv {
-    curve_factory_env_with_adapter(
-        hook,
-        configuration,
-        policy_terms,
-        launchpad_methods::GRADUATION_FAULT_ADAPTER_ELF,
-    )
-}
-
-fn curve_factory_env_with_adapter(
-    hook: bool,
-    configuration: Vec<u8>,
-    policy_terms: factory_core::GraduationPolicy,
-    adapter_elf: &'static [u8],
-) -> FixedFactoryEnv {
-    curve_factory_env_with_reserve(hook, configuration, policy_terms, adapter_elf, 0)
-}
-
-pub(super) fn curve_factory_env_with_reserve(
-    hook: bool,
-    configuration: Vec<u8>,
-    policy_terms: factory_core::GraduationPolicy,
-    adapter_elf: &'static [u8],
-    graduation_reserve: u128,
-) -> FixedFactoryEnv {
-    curve_factory_env_with_fee(
-        hook,
-        configuration,
-        policy_terms,
-        adapter_elf,
-        graduation_reserve,
-        [24; 32],
-        0,
-        curve_core::EarlyClosePolicy::Disabled,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
 pub(super) fn curve_factory_env_with_fee(
-    hook: bool,
-    configuration: Vec<u8>,
-    policy_terms: factory_core::GraduationPolicy,
-    adapter_elf: &'static [u8],
-    graduation_reserve: u128,
     salt: [u8; 32],
     protocol_fee_bps: u16,
     early_close_policy: curve_core::EarlyClosePolicy,
 ) -> FixedFactoryEnv {
-    let mut env = curve_factory_fixture(salt, 4_200 + graduation_reserve);
+    let mut env = curve_factory_fixture(salt, 4_200);
     let creator = env.creator();
     let pool = env.pool;
     let launch = env.launch;
@@ -212,15 +165,11 @@ pub(super) fn curve_factory_env_with_fee(
         trade_mode: 0,
         sell_fee_bps: 0,
         per_block_token_limit: None,
-        graduation_hook_program_id: hook.then_some(LBP_HOOK_PROGRAM),
-        graduation_hook_configuration: configuration,
         namespace: NAMESPACE,
         launch_salt: salt,
         token_definition_id: launch,
         uri: "https://example.test/curve".into(),
-        graduation_reserve,
         sale_reserve: 4_000,
-        graduation_policy: policy_terms,
         creator_allocation: 200,
         virtual_token_reserve: 10_000,
         virtual_collateral_reserve: 1_000,
@@ -237,14 +186,7 @@ pub(super) fn curve_factory_env_with_fee(
     assert_eq!(stored.early_close_policy, early_close_policy);
     assert_eq!(stored.ending_policy, curve_core::EndingPolicy::Scheduled);
     assert_eq!(stored.sell_fee_bps, 0u16);
-    env.state = clock_state(env.state, 100_000).with_programs_at([(
-        LBP_HOOK_PROGRAM,
-        Program::new(Cow::Borrowed(adapter_elf)).unwrap(),
-        true,
-    )]);
-    if hook {
-        initialize_lbp_adapter(&mut env, factory_core::GraduationIntentKind::Curve);
-    }
+    env.state = clock_state(env.state, 100_000);
     if protocol_fee_bps != 0 {
         env.state = fixed_config(env.state, protocol_fee_bps, TREASURY, false);
     }
@@ -404,7 +346,7 @@ pub(super) fn curve_factory_setup_case(
                 ]
                 .map(|(address, program)| (address, program, true)),
             )
-            .with_public_accounts(creator_inventory(creator, 4_400))
+            .with_public_accounts(creator_inventory(creator, 4_300))
             .with_public_accounts([
                 token_definition(COLLATERAL, "Collateral", 10_000),
                 token_holding(creator, COLLATERAL, 1_000),
@@ -443,7 +385,7 @@ pub(super) fn curve_factory_setup_case(
         }
     }
     let sale_reserve = 4_000;
-    let (graduation_reserve, creator_allocation) = (100, 200);
+    let creator_allocation = 200;
     let create = factory_core::Message::CreateFactoryPool {
         buy_policy: policy.clone(),
         pause_policy: curve_core::PausePolicy::Disabled,
@@ -452,15 +394,11 @@ pub(super) fn curve_factory_setup_case(
         trade_mode: u8::from(sell_fee_bps > 0),
         sell_fee_bps,
         per_block_token_limit: None,
-        graduation_hook_program_id: None,
-        graduation_hook_configuration: vec![],
         namespace: NAMESPACE,
         launch_salt: salt,
         token_definition_id: launch,
         uri: "https://example.test/curve".into(),
-        graduation_reserve,
         sale_reserve,
-        graduation_policy: factory_core::GraduationPolicy::default(),
         creator_allocation,
         virtual_token_reserve: 10_000,
         virtual_collateral_reserve: 1_000,
@@ -520,10 +458,10 @@ pub(super) fn curve_factory_setup_case(
     assert_eq!(balance(&state, pool, launch), sale_reserve);
     assert_eq!(balance(&state, pool, COLLATERAL), 0);
     assert_eq!(balance(&state, factory, launch), 0);
-    assert_eq!(balance(&state, mint, launch), graduation_reserve);
+    assert_eq!(balance(&state, mint, launch), 0);
     assert_eq!(balance(&state, escrow, launch), creator_allocation);
     assert_eq!(factory_state.token_definition_id, LAUNCH);
-    assert_eq!(factory_state.deposit, 4_300);
+    assert_eq!(factory_state.deposit, 4_200);
     assert_eq!(factory_state.total_supply, LAUNCH_SUPPLY);
     assert_eq!(token_supply(&state, launch), LAUNCH_SUPPLY);
     assert_eq!(balance(&state, creator, launch), 100);

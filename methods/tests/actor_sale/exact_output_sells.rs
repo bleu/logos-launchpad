@@ -12,7 +12,6 @@ fn signed_exact_output_sell_fixed_price_pays_exact_collateral() {
         factory_core::CreatorAllocationRelease::AfterEnd,
         curve_core::PausePolicy::AuthorityControlled,
         lbp_core::EndingPolicy::Scheduled,
-        None,
         lbp_core::TradeMode::BuyAndSell,
         RETAINED_BPS,
     );
@@ -105,12 +104,8 @@ fn signed_exact_output_sell_curve_pays_exact_collateral() {
 
 #[test]
 fn signed_exact_output_sell_weighted_keeps_pricing_time_and_inclusion_window_separate() {
-    let (before, _, pool, launch, _, key, _, _) = weighted_factory_env_with_sell_fee(
-        true,
-        None,
-        lbp_core::TradeMode::BuyAndSell,
-        RETAINED_BPS,
-    );
+    let (before, _, pool, launch, _, key, _, _) =
+        weighted_factory_env_with_sell_fee(true, lbp_core::TradeMode::BuyAndSell, RETAINED_BPS);
     let trader = public_account_id(&key);
     let sell = |max_amount_in| lbp_core::Message::SellWeightedExactOutput {
         amount_out: RECEIPT,

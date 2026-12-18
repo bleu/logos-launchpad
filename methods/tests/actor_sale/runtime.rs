@@ -60,17 +60,6 @@ pub(super) fn token_ata_programs() -> [(AccountId, Program, bool); 2] {
     ]
 }
 
-pub(super) fn test_graduation_policy(adapter: bool) -> factory_core::GraduationPolicy {
-    if adapter {
-        factory_core::GraduationPolicy {
-            launch_bps: 2_500,
-            collateral_bps: 6_000,
-        }
-    } else {
-        factory_core::GraduationPolicy::default()
-    }
-}
-
 pub(super) fn holding(owner: AccountId, definition: AccountId) -> Actor {
     token_actor(holding_address(owner, definition))
 }
@@ -289,31 +278,8 @@ pub(super) fn factory_execute_events_at(
     instruction: factory_core::Message,
     timestamp: u64,
 ) -> Result<Vec<lee_core::program::TransactionEvent>, lee::error::LeeError> {
-    let graduation = matches!(
-        instruction,
-        factory_core::Message::ExecuteGraduationHook { .. }
-    );
     let transaction =
         factory_transaction(state, factory, actors, key, salt, launch, pool, instruction);
-    if graduation {
-        assert!(
-            transaction
-                .message
-                .public_context
-                .actors
-                .values()
-                .all(|authority| matches!(authority, Authority::None)),
-            "graduation must not have application signer grants"
-        );
-        assert!(
-            transaction.message.nonces.is_empty(),
-            "graduation must not use signer nonces"
-        );
-        assert!(
-            transaction.witness_set.entries().is_empty(),
-            "graduation must not have witnesses"
-        );
-    }
     state.transition_from_public_transaction(&transaction, 1, timestamp)
 }
 
@@ -329,10 +295,6 @@ pub(super) fn factory_transaction(
     instruction: factory_core::Message,
 ) -> PublicTransaction {
     let creator = public_account_id(key);
-    let graduation = matches!(
-        instruction,
-        factory_core::Message::ExecuteGraduationHook { .. }
-    );
     let grants = match instruction {
         factory_core::Message::CreateFactoryPool { .. }
         | factory_core::Message::CreateFixedPriceLbp { .. }
@@ -342,17 +304,10 @@ pub(super) fn factory_transaction(
             Actor::new(creator, factory_core::AUTHORITY_PROGRAM_ACCOUNT_ID),
         ],
     };
-    let nonces = if graduation {
-        BTreeMap::new()
-    } else {
-        BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)])
-    };
+    let nonces = BTreeMap::from([(creator, state.get_account_by_id(creator).nonce)]);
     let mut message = Message::try_new(
         Actor::new(factory, FACTORY),
-        declarations(
-            actors.iter().copied(),
-            if graduation { &[] } else { &grants },
-        ),
+        declarations(actors.iter().copied(), &grants),
         nonces,
         instruction,
     )
@@ -369,15 +324,6 @@ pub(super) fn factory_transaction(
                 lbp_core::compute_pool_pda_seed(NAMESPACE, launch, COLLATERAL, factory)
             },
         });
-    let adapter = factory_core::compute_graduation_pda(LBP_HOOK_PROGRAM, factory);
-    if actors.contains(&Actor::new(adapter, LBP_HOOK_PROGRAM)) {
-        message
-            .admission_evidence
-            .push(lee::PublicAccountEvidence::Pda {
-                program: LBP_HOOK_PROGRAM,
-                seed: factory_core::compute_graduation_seed(factory),
-            });
-    }
     let mint = factory_core::compute_mint_pda(NAMESPACE, FACTORY, salt);
     let escrow = factory_core::compute_escrow_pda(NAMESPACE, FACTORY, salt);
     for owner in [
@@ -388,7 +334,6 @@ pub(super) fn factory_transaction(
         creator,
         TREASURY,
         NEXT_TREASURY,
-        adapter,
     ] {
         for definition in [launch, COLLATERAL] {
             if actors.contains(&holding(owner, definition)) {
@@ -398,8 +343,7 @@ pub(super) fn factory_transaction(
             }
         }
     }
-    let keys = [key];
-    let witnesses = test_witnesses(&message, if graduation { &[] } else { &keys });
+    let witnesses = test_witnesses(&message, &[key]);
     PublicTransaction::new(message, witnesses)
 }
 
@@ -601,4 +545,25 @@ pub(super) fn allowlist_for(
         }),
         path,
     )
+}
+
+pub(super) fn reject_factory(
+    env: &mut FixedFactoryEnv,
+    instruction: factory_core::Message,
+    timestamp: u64,
+    reason: &str,
+) {
+    let before = env.state.clone();
+    let creator = env.creator();
+    let nonce = env.state.get_account_by_id(creator).nonce;
+    let result = env.execute(instruction, timestamp);
+    assert!(
+        matches!(&result, Err(lee::error::LeeError::ProgramExecutionFailed(error)) if error.contains(reason)),
+        "expected {reason}, got {result:?}"
+    );
+    assert!(
+        env.state == before,
+        "rejected factory call changed runtime state"
+    );
+    assert_eq!(env.state.get_account_by_id(creator).nonce, nonce);
 }

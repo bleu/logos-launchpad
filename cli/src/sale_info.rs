@@ -137,9 +137,7 @@ pub(super) fn show(
                 SettlementStage::Unstarted => "unstarted",
                 SettlementStage::Ready => "ready",
                 SettlementStage::Withdrawn { .. } => "withdrawn",
-                SettlementStage::HookReady { .. } => "hook_ready",
                 SettlementStage::Complete => "complete",
-                SettlementStage::Graduated => "graduated",
             },
             "creator_allocation_claimed": info.creator_allocation_claimed,
             "initial_virtual_token_reserve": info.initial_virtual_token_reserve,
@@ -194,7 +192,6 @@ fn terms(terms: &SavedSaleTerms) -> Value {
         "collateral_definition": terms.collateral.to_string(),
         "creator_role": terms.creator_role.to_string(),
         "sale_inventory": terms.sale_inventory,
-        "graduation_reserve": terms.graduation_reserve,
         "creator_allocation": terms.creator_allocation,
         "deposit": terms.deposit,
         "total_supply": terms.total_supply,
@@ -208,12 +205,6 @@ fn terms(terms: &SavedSaleTerms) -> Value {
         "trade_mode": TradeModeArg::from(terms.trade_mode),
         "sell_fee_bps": terms.sell_fee_bps,
         "per_block_token_limit": terms.per_block_token_limit,
-        "graduation_hook": terms.graduation_hook.as_ref().map(|hook| json!({
-            "program_id": hook.program_id.to_string(),
-            "configuration": hex::encode(&hook.configuration),
-        })),
-        "graduation_launch_bps": terms.graduation_policy.launch_bps,
-        "graduation_collateral_bps": terms.graduation_policy.collateral_bps,
         "end_timestamp": terms.end_timestamp,
     })
 }
@@ -221,9 +212,7 @@ fn terms(terms: &SavedSaleTerms) -> Value {
 fn settlement_progress(progress: LbpSettlementProgress) -> &'static str {
     match progress {
         LbpSettlementProgress::Unselected => "unselected",
-        LbpSettlementProgress::ManualStarted => "manual_started",
         LbpSettlementProgress::ManualComplete => "manual_complete",
-        LbpSettlementProgress::Graduated => "graduated",
     }
 }
 

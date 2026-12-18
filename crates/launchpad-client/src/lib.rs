@@ -6,7 +6,6 @@ mod curve;
 mod curve_trade;
 mod error;
 mod fee_collection;
-mod graduation;
 mod invocation;
 mod lbp;
 mod lifecycle;
@@ -25,7 +24,6 @@ mod write_transport;
 mod tests;
 
 pub mod allowlist;
-pub mod distribution;
 
 pub use curve::{
     CreateSaleRequest, build_buy_invocation, build_buy_with_collateral_invocation,
@@ -41,8 +39,8 @@ pub use curve_core::{
 pub use error::{ClientError, Result};
 pub use factory_core::{
     CreationStage, CreatorAllocationRelease, EarlyClosePolicy, FixedPrice, FixedPriceInputs,
-    GraduationHook, GraduationPolicy, LbpCreationStage, MAX_FEE_COLLECTION_SALES, SaleStart,
-    SettlementPayouts, SettlementStage, TradeMode, WeightedInputs,
+    LbpCreationStage, MAX_FEE_COLLECTION_SALES, SaleStart, SettlementStage, TradeMode,
+    WeightedInputs,
 };
 pub use fee_collection::{FeeCollectionReceipt, collect_fees};
 pub use lbp_core::{
@@ -50,10 +48,6 @@ pub use lbp_core::{
     TradeQuote as LbpTradeQuote,
 };
 
-pub use graduation::{
-    GraduationReceipt, GraduationRequest, GraduationStage, GraduationTarget,
-    build_graduation_invocation, graduate,
-};
 pub use invocation::{
     PublicInvocation, build_accept_role_invocation, build_nominate_role_invocation,
 };

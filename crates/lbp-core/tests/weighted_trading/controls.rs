@@ -311,44 +311,39 @@ fn common_weighted_resume_keeps_namespace_freeze_for_both_buys() {
 fn weighted_completed_progress_blocks_controls_and_both_buy_forms() {
     use lbp_core::SettlementProgress;
     let (mut input, mut state) = funded();
-    for progress in [
-        SettlementProgress::ManualComplete,
-        SettlementProgress::Graduated,
+    state.settlement_progress = SettlementProgress::ManualComplete;
+    input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
+    input.pre_state = borsh::to_vec(&state).unwrap().into();
+    for message in [
+        Message::SetPaused { paused: false },
+        Message::SetWeightedPaused { paused: false },
     ] {
-        state.settlement_progress = progress;
-        input.from = Some(Actor::new(state.factory_owner, state.factory_program_id));
-        input.pre_state = borsh::to_vec(&state).unwrap().into();
-        for message in [
-            Message::SetPaused { paused: false },
-            Message::SetWeightedPaused { paused: false },
-        ] {
-            input.message = borsh::to_vec(&message).unwrap();
-            assert_eq!(handle(&input).err(), Some(lbp_core::Error::Closed));
-        }
-        input.from = Some(Actor::new(id(50), id(8)));
-        for message in [
-            Message::BuyWeightedExactInput {
-                membership: None,
-                amount_in: 50,
-                min_amount_out: 1,
-            },
-            Message::BuyWeightedExactOutput {
-                membership: None,
-                amount_out: 500,
-                max_amount_in: 1000,
-            },
-        ] {
-            assert_eq!(
-                operation(
-                    &input,
-                    &state,
-                    message,
-                    config(100, id(43), false),
-                    [100, state.remaining_inventory, 1000]
-                )
-                .err(),
-                Some(lbp_core::Error::Closed)
-            );
-        }
+        input.message = borsh::to_vec(&message).unwrap();
+        assert_eq!(handle(&input).err(), Some(lbp_core::Error::Closed));
+    }
+    input.from = Some(Actor::new(id(50), id(8)));
+    for message in [
+        Message::BuyWeightedExactInput {
+            membership: None,
+            amount_in: 50,
+            min_amount_out: 1,
+        },
+        Message::BuyWeightedExactOutput {
+            membership: None,
+            amount_out: 500,
+            max_amount_in: 1000,
+        },
+    ] {
+        assert_eq!(
+            operation(
+                &input,
+                &state,
+                message,
+                config(100, id(43), false),
+                [100, state.remaining_inventory, 1000]
+            )
+            .err(),
+            Some(lbp_core::Error::Closed)
+        );
     }
 }

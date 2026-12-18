@@ -18,9 +18,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use wallet::HOME_DIR_ENV_VAR;
 
-use super::{
-    CREATOR_ALLOCATION, GRADUATION_RESERVE, INVENTORY, Journey, actor_state, number, required,
-};
+use super::{CREATOR_ALLOCATION, INVENTORY, Journey, actor_state, number, required};
 use crate::{check_receipt, launchpad_command, local_wallet_config};
 
 impl Journey {
@@ -39,11 +37,7 @@ impl Journey {
         for actor in [Actor::new(launch, factory), Actor::new(pool, curve)] {
             assert!(actor_state(client, actor).await?.is_empty());
         }
-        let allocations = [
-            (pool, INVENTORY),
-            (escrow, CREATOR_ALLOCATION),
-            (mint, GRADUATION_RESERVE),
-        ];
+        let allocations = [(pool, INVENTORY), (escrow, CREATOR_ALLOCATION), (mint, 0)];
         for (owner, _) in allocations {
             assert_eq!(self.holding(owner, definition).await?, 0);
         }
@@ -71,8 +65,6 @@ impl Journey {
             "ipfs://local-recovery-sale",
             "--sale-reserve",
             &INVENTORY.to_string(),
-            "--graduation-reserve",
-            &GRADUATION_RESERVE.to_string(),
             "--creator-allocation",
             &CREATOR_ALLOCATION.to_string(),
             "--ending-policy",
