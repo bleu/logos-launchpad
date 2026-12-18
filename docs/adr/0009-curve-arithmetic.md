@@ -22,7 +22,7 @@ On a sell, let `r` be retained collateral and `V_token'` the updated virtual lau
 
 ### Real backing
 
-Let `B` be the collateral vault balance, `C` the real collateral reserve, and `F` the accrued namespace fees. At activation, `C` and `F` are zero and the launch-token vault covers the sale inventory `D`. The [graduation reserve `R`](0020-settlement-and-graduation.md#graduation-reserve) stays outside the pool and cannot back a trade. The balance changes below apply to trades between a participant account and a separate pool account.
+Let `B` be the collateral vault balance, `C` the real collateral reserve, and `F` the accrued namespace fees. At activation, `C` and `F` are zero and the launch-token vault covers the sale inventory `D`. The balance changes below apply to trades between a participant account and a separate pool account.
 
 | Operation | Why backing is preserved |
 | --- | --- |
