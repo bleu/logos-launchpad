@@ -20,9 +20,11 @@ The [LEZ v0.4.1 wallet](https://github.com/logos-blockchain/logos-execution-zone
 
 ## Recovery and privacy
 
-Each claim can cost a network fee. Tokens cannot be spent until collected. A failed collection must never cause a second purchase. The [participation contract](../architecture/private-participation.md) defines approval, recovery and the checks needed before support can be claimed.
+The LEZ wallet owns private transaction history, manual collection and recovery. It can match pending messages to the participant's private holdings. A second history in Launchpad could disagree with the wallet after a lost reply or a restart. Neither the SDK nor the CLI keeps a private transaction journal or offers a participant claim command. Public transaction recovery and creator allocation claims stay in Launchpad.
 
-Keep proving and keys local to the participant. Amounts and timing remain visible. Removing the public intermediary does not guarantee unlinkability or shorter proving times. The [existing local check](../architecture/local-node-checks.md#private-bonding-curve-buy-check) exercises the earlier route in development mode. It does not verify direct payments or [wallet support](0029-wallet-integration.md).
+The SDK requests submission once through the wallet and reports the status and transaction hash when available. Never repeat a private transaction automatically. The participant checks uncertain outcomes in the wallet and uses it to collect each outstanding message. Each claim can cost a network fee. Tokens cannot be spent until collected. See the [participation contract](../architecture/private-participation.md) for the required checks.
+
+Keep proving and keys local to the participant. Amounts and timing remain visible. Removing the public intermediary does not guarantee unlinkability or shorter proving times. The [existing local check](../architecture/local-node-checks.md#private-bonding-curve-buy-check) uses a temporary public trader in development mode. It tests separate Token claims but does not verify direct private payment or [wallet recovery](0029-wallet-integration.md).
 
 ## Sources
 

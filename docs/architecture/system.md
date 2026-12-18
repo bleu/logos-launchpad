@@ -39,6 +39,8 @@ Namespace settings, fee treasuries and the emergency authority are state or acco
 
 The CLI uses the Launchpad client to call LEZ. The planned admin app is for namespace administration. The planned configured-sales app is for creators and participants. Planned QML reads go through the shared-core backend module API. Wallet and indexer integration remain pending. Indexed data can lag; programs enforce current state.
 
+In the planned [private route](private-participation.md), the Launchpad SDK asks the LEZ wallet to submit the trade once. Clients display the status and transaction hash when available. The participant uses the wallet for private history, manual collection and recovery.
+
 ## Flows and contracts
 
 - [Creation and private-purchase flows](sequence-diagrams/README.md)

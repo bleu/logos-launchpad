@@ -88,10 +88,14 @@ pub(super) enum Command {
     /// Accept a funded curve sale's creator nomination with the nominee's signing key.
     AcceptCreator(AcceptCreatorArgs),
     Withdraw(SaleCreatorArgs),
+    /// Claim the creator allocation. Participants collect private trade returns in the LEZ wallet.
     Claim(SaleCreatorArgs),
     /// Buy launch tokens with a fixed token amount or collateral budget.
     Buy(BuyArgs),
-    /// Private purchase request; unsupported on the actor development base.
+    /// Private purchases are not supported.
+    ///
+    /// If a confirmed trade has pending collection, use the LEZ wallet to collect the output
+    /// and any change separately. Do not repeat the purchase.
     PrivateBuy(PrivateBuyArgs),
     /// Sell a fixed amount of launch tokens or receive an exact collateral amount.
     Sell(SellArgs),
@@ -649,7 +653,7 @@ pub(super) struct PrivateBuyArgs {
     /// Owned private account that receives the purchased launch tokens.
     #[arg(long = "to-private", value_parser = parse_private_account_id)]
     pub(super) to_private: PrivateAccountId,
-    /// Native units required for the transient public account's transaction fees.
+    /// Native units reserved for transaction fees.
     #[arg(long = "gas-reserve")]
     pub(super) gas_reserve: u128,
     #[arg(long = "factory-program-path")]

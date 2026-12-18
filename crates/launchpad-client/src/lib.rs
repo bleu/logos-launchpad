@@ -11,8 +11,6 @@ mod lbp;
 mod lifecycle;
 mod namespace;
 mod namespace_builders;
-mod private_attempt;
-mod private_collection;
 mod private_holding;
 mod quotes;
 mod sale_info;
@@ -73,13 +71,6 @@ pub use namespace_builders::{
     build_accept_admin_invocation, build_initialize_namespace_invocation,
     build_nominate_admin_invocation, build_renounce_admin_invocation, build_update_fee_invocation,
     build_update_treasury_invocation,
-};
-pub use private_attempt::{
-    PrivateAttempt, PrivateAttemptError, PrivateAttemptJournal, PrivateAttemptStatus,
-    PrivateSubmission,
-};
-pub use private_collection::{
-    PrivateReturns, PrivateStep, PrivateTradeProgress, PrivateTradeSession,
 };
 #[cfg(feature = "standalone-test")]
 pub use private_holding::{DirectCurveBuy, prepare_direct_curve_buy};

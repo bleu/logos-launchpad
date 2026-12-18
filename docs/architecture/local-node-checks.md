@@ -34,9 +34,7 @@ The deferred check uses another exact-output buy. The SDK prepares missing priva
 
 The rollback check uses a separate sale and a fresh public trader. The final Token transfer asks for one unit more than the public collateral holding contains. The check matches that call to a failed receipt in the inclusion block and verifies that the sale, pool, vaults, and public and private Token holdings stay unchanged. The runner keeps raw node traces and private wallet data out of its logs.
 
-The lost-reply check drops the submission reply after the node accepts the buy. A fresh process opens the disposable wallet and the SDK's local attempt record. It finds the original receipt and syncs both private Token returns without a second buy.
-
-The check uses `RISC0_DEV_MODE=1` and a public fee payer. It checks local execution, inclusion, and recovery. It does not check real proof verification, base-chain finality, private gas refunds, or Wallet Provider approval. The product route remains disabled.
+The check uses `RISC0_DEV_MODE=1` and a public fee payer. It checks local execution and inclusion. It does not check real proof verification, base-chain finality, private gas refunds, or Wallet Provider approval. The product route remains disabled.
 
 ## Direct private payment check
 
@@ -51,8 +49,6 @@ The runner pins the payment guest in a standalone build of the bonding curve. Th
 A third buy allows no price change. After another buyer moves the price, the node rejects the transaction. The check verifies that the buyer keeps the payment, the pool and both vaults stay unchanged, and neither destination receives a credit.
 
 The check uses a public fee payer and `RISC0_DEV_MODE=1`. It does not verify private fee refunds, real proofs or finality. Ordinary builds reject direct private buys.
-
-The test controls the price change and can calculate the expected credits. A wallet that restarts after a confirmed buy cannot use a new quote to recover those amounts. The pinned LEZ receipt reports success and fees. Pending Token messages do not identify the transaction that created them. Until the SDK can verify the pool event for that transaction, collection stays pending. See the [recovery test](../../crates/launchpad-client/tests/private_collection.rs).
 
 ## Start the node
 

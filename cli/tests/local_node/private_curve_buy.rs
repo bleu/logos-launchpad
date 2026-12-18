@@ -36,9 +36,6 @@ use crate::configure_namespace;
 #[cfg(feature = "standalone-test")]
 #[path = "private_curve_buy/direct.rs"]
 mod direct;
-#[cfg(feature = "standalone-test")]
-#[path = "private_curve_buy/lost_reply.rs"]
-mod lost_reply;
 #[path = "../../../methods/guest/src/private_curve_buy_check.rs"]
 mod request;
 
@@ -103,8 +100,6 @@ async fn demonstrate_private_curve_buy_on_standalone_lez() -> Result<()> {
     .await?;
     check_deferred_returns(&mut journey, &profile, &programs, change).await?;
     check_rollback(&mut journey, &profile, &programs, change).await?;
-    #[cfg(feature = "standalone-test")]
-    lost_reply::check(journey, &profile, &programs, change).await?;
     stage("complete")
 }
 
