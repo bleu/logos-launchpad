@@ -12,8 +12,8 @@ Read [CONTEXT.md](../../CONTEXT.md) for terms. See the [workspace guide](../arch
 | [0004](0004-upstream-patterns.md) | AMM patterns without a fork | Accepted |
 | [0006](0006-namespaces-and-authority.md) | Namespaces and separate role authority | Accepted |
 | [0007](0007-typed-sale-inputs.md) | Typed immutable sale inputs | Logos review pending |
-| [0008](0008-curve-allocation-and-close.md) | Curve allocations | Logos review pending |
-| [0009](0009-curve-arithmetic.md) | Curve arithmetic and backing | Fixed pricing constant |
+| [0008](0008-curve-allocation-and-close.md) | Curve allocations and creation checks | Logos review pending |
+| [0009](0009-curve-arithmetic.md) | Curve arithmetic and backing | Final buy rule accepted internally; final buy rule needs Logos review |
 | [0010](0010-weighted-integer-arithmetic.md) | Weighted integer arithmetic | Accepted; unaudited |
 | [0011](0011-weighted-precision.md) | Weighted precision | Accepted; unaudited |
 | [0012](0012-weighted-series.md) | Weighted series | Accepted; unaudited |

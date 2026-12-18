@@ -17,7 +17,7 @@ Use the same pricing, custody, [fees](../adr/0015-fee-accounting.md) and sale co
 | Exact-input sell in `BuyAndSell` | Specified launch tokens | Net collateral after fees, at least the minimum |
 | Exact-output sell in `BuyAndSell` | Maximum launch tokens | Requested net collateral and any launch tokens above the actual debit |
 
-For example, if the maximum is 10 and the gross cost is 9, return 1 to the private input holding. Do not deduct either trade fee twice. Reject a cost above 10. Payment, pool updates and native LEZ deferred messages must all commit or all roll back. Pending amounts are no longer available for trading, fee collection, settlement or graduation.
+For example, if the maximum is 10 and the gross cost is 9, return 1 to the private input holding. Do not deduct either trade fee twice. Reject a cost above 10. Payment, pool updates and native LEZ deferred messages must all commit or all roll back. Pending amounts are no longer available for trading, fee collection or settlement.
 
 ## Collection
 
