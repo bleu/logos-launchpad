@@ -42,7 +42,7 @@ All engines use collateral namespace fees and immutable factory trade modes. See
 
 The shared buy allowlist uses `crates/eligibility-policy`, pre-approved public account batches and repeated authorized purchases. Setup preserves the initial policy. [Public execution evidence](../architecture/allowlist-proof.md#public-execution-evidence) does not supply private holdings or complete private routes; normal weighted builds use the pinned upstream clock under [ADR 0026](0026-lbp-clock-and-poke.md).
 
-Creation fixes `PausePolicy` as disabled or creator-controlled. The current creator requests pause through the factory. Authenticate every call, including retries. Pause blocks swaps but permits fees and safe settlement. Resume cannot move the schedule, clear emergency freeze or reopen an ended sale. Authorized unchanged controls emit no change event.
+The factory checks the current [emergency authority](0028-token-custody-and-freeze.md#namespace-emergency-control) on every pause and resume request, including retries. Authorized unchanged controls emit no change event. See [ADR 0025](0025-sale-closing.md) for ending and settlement rules.
 
 ## Program events
 

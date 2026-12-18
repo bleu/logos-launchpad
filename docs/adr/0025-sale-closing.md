@@ -32,7 +32,7 @@ Early close stops trading permanently and emits one close event. It does not mov
 
 RFP-015 asks for creator close. The creation option makes this permission visible to participants before they trade. Using one rule for all sale types means a weighted sale can settle before its scheduled end after early close. RFP-016 ties withdrawal to the scheduled end, so this difference needs Logos review.
 
-The submitted curve proposal lists an enforced minimum duration under Soft-3. RFP-015 calls for enough time for the private route. Defer the minimum until the private route works and we can measure its proof and inclusion latency. The previous five-minute value had no measured basis. Short public sales are possible in the interim. Creator pause and depletion can also shorten trading.
+The submitted curve proposal lists an enforced minimum duration under Soft-3. RFP-015 calls for enough time for the private route. Defer the minimum until the private route works and we can measure its proof and inclusion latency. The previous five-minute value had no measured basis. Short public sales are possible in the interim. Sale pause and depletion can also shorten trading.
 
 Trading and payout eligibility must follow the same saved policy. Local guest checks cover transfers, rollback and retries, not live clock support, private execution or production readiness. See [workspace evidence](../architecture/workspace-guide.md#execution-and-evidence-limits) and [fee policy](0015-fee-accounting.md).
 

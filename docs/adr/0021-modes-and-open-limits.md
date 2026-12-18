@@ -10,7 +10,7 @@ Exact-input fixed-price buys spend the full input and round output down. Exact-o
 
 [Setup](0032-fixed-price-lbp-setup.md) defines fixed-price start-now and scheduled bounds. Weighted sales require an explicit scheduled start, a later schedule end and canonical clock time at or before start. There is no weighted start-now option without trusted clock reads. [ADR 0026](0026-lbp-clock-and-poke.md) defines interpolation. [ADR 0025](0025-sale-closing.md) defines sale expiry and the pending decision on minimum duration.
 
-Optional [pause](0031-shared-launch-factory.md#policy-contract) belongs to the current creator, including before start. Authenticate repeated calls; unchanged calls emit no event. Pause does not stop weights or move the end. Resume cannot reopen an ended sale or clear freeze. It grants no sale control to namespace administrators.
+The [emergency authority](0028-token-custody-and-freeze.md#namespace-emergency-control) can pause a funded sale even before its start. Pause does not stop weight changes or move the end.
 
 Allowlist admission gates buys only. A permitted sell can replenish inventory under `Scheduled`; selected depletion is final and rejects later sells. Settlement payouts cannot create depletion evidence.
 

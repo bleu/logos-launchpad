@@ -59,7 +59,7 @@ Run upstream private-route probes by hand in a separate checkout when you evalua
 
 ## CLI sale creation, reads and public write results
 
-Run `launchpad <command> --help` for flags. See the ADRs for [role handover](../adr/0006-namespaces-and-authority.md), [ending rules](../adr/0025-sale-closing.md) and [payouts](../adr/0020-settlement-and-graduation.md). Creator pause and namespace freeze are separate controls. The current creator withdraws proceeds after the sale ends.
+Run `launchpad <command> --help` for flags. See the ADRs for [role handover](../adr/0006-namespaces-and-authority.md), [ending rules](../adr/0025-sale-closing.md) and [payouts](../adr/0020-settlement-and-graduation.md). The current implementation still uses optional creator pause. [ADR 0028](../adr/0028-token-custody-and-freeze.md) assigns sale pause to the emergency authority. The current creator withdraws proceeds after the sale ends.
 
 This example uses a disposable local namespace, deployed programs, funded test accounts and a trusted Factory binary. Set the variables to values from that environment. Use a fresh 32-byte hex sale salt.
 

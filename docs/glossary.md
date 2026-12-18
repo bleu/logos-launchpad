@@ -34,7 +34,7 @@ This page explains technical terms. [CONTEXT.md](../CONTEXT.md) defines the doma
 | Ending policy | The fixed rule that ends trading and permits settlement: `Scheduled`, `Depletion` or `Either`. Weighted sales require a schedule end. See [ADR 0025](adr/0025-sale-closing.md). |
 | Expiry / end timestamp | The configured end used by `Scheduled` or as the fallback for `Either`. |
 | `poke` | A permissionless weighted-sale call that reads the pricing clock and records the current token weight as an observer checkpoint without changing the price schedule. |
-| Pause / freeze | Controls that stop specified actions. Their platform integration and policy remain separate from namespace administration. |
+| Pause / freeze | Pause stops trades for one sale. Freeze stops trades for all sales in a namespace. See [ADR 0028](adr/0028-token-custody-and-freeze.md). |
 | Allowlist / proof / nullifier | An approved set of public trading accounts; evidence of membership or control; and a value that prevents private state from being spent twice. See the [allowlist design](architecture/allowlist-proof.md) for privacy and repeat-buy rules. |
 | Dust / oversized trade / input envelope | Very small trades, trades that are too large, and the tested range of values that an implementation accepts safely. |
 

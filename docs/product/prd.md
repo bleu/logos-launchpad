@@ -15,7 +15,7 @@ The admin app handles namespace administration. The configured-sales app handles
 | Actor | Goal | Rule |
 | --- | --- | --- |
 | Namespace administrator | Set the fee rate and treasury in separate operations; manage administration | Each sale keeps its creation namespace. Administration does not grant creator rights ([0006](../adr/0006-namespaces-and-authority.md)) |
-| Emergency authority | Freeze or unfreeze swaps in a namespace | Separate from creator pause and namespace administration ([0028](../adr/0028-token-custody-and-freeze.md)) |
+| Emergency authority | Pause or resume one sale, or freeze or unfreeze all swaps in a namespace | Separate from creator and administrator rights ([0028](../adr/0028-token-custody-and-freeze.md)) |
 | Creator | Configure and fund a sale | Immutable typed inputs and shared setup policies; separate pricing and custody ([0031](../adr/0031-shared-launch-factory.md)) |
 | Participant | Inspect, quote and trade | A fresh quote does not reserve a price. Use an explicit slippage limit; sell only when the trade mode permits ([0017](../adr/0017-quotes-and-slippage.md), [0021](../adr/0021-modes-and-open-limits.md)) |
 | Participant | Use a sale allowlist | Prove membership and control of an approved public trader. Wallet preparation and private execution remain pending ([allowlist design](../architecture/allowlist-proof.md)) |
@@ -54,7 +54,7 @@ These checks define the expected public flows for all three sale types in the sa
 | Configured sales: approve a trade | Before approval, the participant sees quoted input and output, fees, the current price, price impact, and the maximum input or minimum receipt. The app submits the approved limit. If the required input exceeds the maximum or the receipt falls below the minimum, the trade fails. The app reports why and does not retry automatically. A `BuyOnly` sale does not offer a sell action. |
 | Configured sales: buy on an allowlisted sale | An approved public trading account can buy with its matching membership proof when the other trade checks pass. A missing proof or one for a different account or sale does not permit a buy. Before approval, the app shows that the trading address and its proof are public. |
 | Configured sales: close early | Early close is off by default and can only be enabled at creation. The app shows the saved policy to participants. Only the current creator of an enabled sale can close it early. After close, the app shows that trading has ended. See [ADR 0025](../adr/0025-sale-closing.md). |
-| Configured sales: manage and settle | The current creator can pause and resume trades if the sale permits pause and has not ended. Settlement is unavailable until the sale ends. The app then offers manual settlement only to the current creator. A retry cannot pay twice. |
+| Configured sales: manage and settle | Settlement is unavailable until the sale ends. The app then offers manual settlement only to the current creator. A retry cannot pay twice. |
 | Configured sales: inspect and collect fees | The app shows the accrued fees for each sale. Any caller can collect them for one sale or several sales in the configured namespace. The fees go to the current treasury. Collecting again with no new accrual makes no second payment. |
 | Configured sales: browse sales and history | The app shows its configured namespace and its fee rate and treasury. Listings and purchase history include only that namespace. Stale listings do not override current trade or settlement rules. |
 
